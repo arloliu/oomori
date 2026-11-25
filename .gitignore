@@ -1,0 +1,16 @@
+/tmp/
+/dist/
+
+*.test
+*.out
+*.prof
+*.pprof
+*.cov
+.coverage
+
+.vscode
+.idea
+*.code-workspace
+
+/.claude/settings.local.json
+/.codegraph/

@@ -1,0 +1,121 @@
+# oomori specification
+
+This document states what oomori must do.
+It changes only when the repository owner decides something;
+every such decision is listed in the [decision log](#decision-log).
+How the requirements are met is in [design.md](design.md).
+
+## Purpose
+
+oomori is a Go library that provides a runtime memory guard.
+A process asks it, at run time and at very low cost, whether an allocation of a given size is safe to make.
+The process may also reserve that size before allocating.
+
+The guard greatly reduces the chance of an out-of-memory kill.
+It does not guarantee that one never happens:
+allocations the guard is not asked about, other processes and kernel memory can all exceed its estimate.
+
+## Target environments
+
+Both production environments have equal weight.
+
+| Environment | cgroup | Kernel |
+|---|---|---|
+| Ubuntu 20.04 as a Kubernetes v1.23 node | v1 | 5.4 |
+| Ubuntu 24.04 as a Kubernetes v1.31 node | v2 | 6.8 (the release kernel; the version on the actual nodes is not confirmed) |
+
+Windows and macOS are development machines, not production targets.
+On them oomori reads host memory only,
+and that code is verified by compilation and by tests on fixtures, never by running it on those systems.
+On any other platform the package compiles and the functions return `errors.ErrUnsupported`;
+the guard admits every request and says so in its statistics.
+
+## Requirements
+
+1. **Queries are cheap.**
+   Callers ask at high frequency, often once per message they handle.
+   A query reads an in-memory snapshot that a background sampler refreshes; it never reads a file or makes a system call.
+2. **Reservations.**
+   A caller can reserve a size before allocating and release it afterwards,
+   so that concurrent callers do not all pass against the same snapshot.
+   Reservation is non-blocking by default.
+3. **cgroup v1 and v2, both fully supported.**
+4. **Limits come from the whole cgroup hierarchy, not the leaf alone.**
+   The room left is computed at every level the process can see, and the level with the least room decides.
+   Where an ancestor is not visible, oomori uses whatever signal the kernel still provides.
+   Under systemd this covers the service and its parent slices.
+5. **Page cache does not count as used memory.**
+   Usage is the working set: usage minus inactive file pages.
+6. **Total memory function.**
+   It returns the most memory the process can use:
+   the cgroup limit when one applies, otherwise the memory of the machine.
+   On a machine with 8 GB where the process is limited to 2 GiB, it returns 2 GiB.
+   It can serve directly as the limit source of `automemlimit/memlimit`.
+7. **Available memory function.**
+   It returns how much memory is left right now, the same number the guard computes internally.
+   It needs no guard to be created first.
+   It does not include the Go runtime limit and takes no option to include it.
+8. **Testable on real kernels.**
+   Both cgroup versions are tested on the target kernels in a virtual machine or a container.
+9. **Pure Go as far as possible; no cgo.**
+
+## Non-goals
+
+- A guarantee that the process is never killed for lack of memory.
+- Triggering garbage collection on the query path.
+- Setting `GOMEMLIMIT`.
+  That is left to `automemlimit/memlimit`;
+  oomori supplies the total memory function it needs and only reads the current limit.
+- Coordinating reservations across processes.
+  Each process has its own guard, and guards in the same cgroup do not see each other's reservations.
+- Using `go:linkname` to read Go runtime internals.
+- On Windows and macOS: detecting container or job limits, running out-of-memory experiments, and verifying the code by execution.
+
+## Starting parameters
+
+These are starting points given by the owner, to be tuned by measurement.
+The plans in [plans/](plans/) that tune them say which value each experiment settles.
+
+| Topic | Starting point |
+|---|---|
+| Sampling interval | 100–250 ms |
+| Query path | atomic snapshot plus compare-and-swap |
+| `GOMEMLIMIT` | set by the caller through `memlimit`; the documented recommendation starts at 75–85% of the total memory function's result |
+| Safety margin | 15–20% |
+| Reservation | non-blocking by default |
+| Large allocation | re-read the cgroup status when the size is above a threshold |
+| Garbage collection | never triggered on the query path |
+
+## Failure modes this library exists to avoid
+
+The implementation that oomori replaces in its first consumer showed these defects.
+Each one is a requirement stated as its negation.
+
+- On cgroup v2 it read only the leaf,
+  so a leaf without a limit fell back to the memory of the machine and a limit on a parent slice was ignored.
+- On cgroup v1 it read a fixed directory instead of resolving the cgroup of the process, and did not recognise the "no limit" value.
+- It compared a per-process limit with the usage of the whole cgroup, so the margin it had was accidental.
+- It set `GOMEMLIMIT` on every refresh and as a side effect of being imported.
+- It refreshed every 30 seconds, so allocations made in between were invisible.
+- It checked without reserving, so concurrent callers all passed against the same number.
+- Its paths were fixed, so it could not be tested against a fixture tree.
+- Before a fix, it counted page cache as used memory and rejected requests while memory was in fact available.
+
+The first consumer calls the guard once per message on its hot path, and runs a second process with its own guard in the same cgroup.
+
+## Decision log
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-11-24 | The library is a separate repository, module path `github.com/arloliu/oomori`. | Owner's choice. |
+| 2026-11-25 | cgroup v1 and v2 are both fully supported. | Both production environments are in use; this replaces the earlier answer that v1 was the primary target. |
+| 2026-11-25 | oomori does not set `GOMEMLIMIT`; it provides a cgroup-aware total memory function instead. | Setting the limit is already done well by `automemlimit/memlimit`, which accepts a custom limit source. |
+| 2026-11-25 | No reservation coordination across processes. | The sampled cgroup usage plus the safety margin is expected to cover it; an experiment checks that. |
+| 2026-11-25 | No `go:linkname`. | It forces a link flag on every user and a per-Go-version audit of runtime internals. |
+| 2026-11-25 | Linux is the target; Windows and macOS keep a host memory reader, verified without execution. | The development environment can cross-compile for them but cannot run them. |
+| 2026-11-25 | "Available memory" in the total memory function means the total the process can use; the amount left is a separate function. | Both are needed, and the guard computes the second one anyway. |
+| 2026-11-25 | The available memory function excludes the Go runtime limit and has no option for it. | How the Go runtime layer should be judged is still open, the limit is a soft one, and no caller needs the combined number without a guard. |
+| 2026-11-25 | macOS reads host memory through `shirou/gopsutil`, imported only in files built for macOS. | Reading available memory needs a Mach call the standard library does not wrap; a Linux build neither compiles nor downloads the dependency. |
+| 2026-11-25 | The behaviour of the latest `automemlimit` release is compared with the older ones on real kernels. | The first consumer has to choose a version, and the comparison shows what the total memory function still adds. |
+| 2026-11-25 | Tracked documents are in English and never name the first consumer. | Repository rule on language and on sensitive data. |
+| 2026-11-25 | Apache License 2.0. | Owner's choice. |
