@@ -67,9 +67,10 @@ budget = min(rawAvailable, headroom_go) − safetyMargin
 
 | Deployment | Visible levels | Ancestor limits | Ancestor usage | Evidence |
 |---|---|---|---|---|
-| process or systemd service on the host | every level | read per level | read per level | cgroup v2: [measured](research/2026-11-25-cgroup-v2-host-observations.md) on 6.17, host only; cgroup v1: unverified |
-| cgroup v1 container or pod | its own level only | `hierarchical_memory_limit` gives the least limit of the whole hierarchy | not visible | [measured](research/2026-11-24-cgroup-v1-container-visibility.md) on kernels 5.4 and 6.1 with simulated mounts, not on a real Kubernetes node |
-| cgroup v2 container or pod | expected: its own level only | expected: not visible | expected: not visible | unverified; settled by [plans/001-real-kernel-harness.md](plans/001-real-kernel-harness.md) |
+| process or systemd service on the host | every level | read per level | read per level | cgroup v2: [measured](research/2026-11-25-cgroup-v2-host-observations.md) on 6.17, host only; cgroup v1: every level was read from the node on 5.4 in the [pod](research/2026-11-25-k8s-1.23-pod-visibility.md) and [Docker](research/2026-11-25-docker-podman-visibility.md) measurements |
+| cgroup v1 container or pod, privileged or not | its own level only | `hierarchical_memory_limit` gives the least limit of the whole hierarchy | not visible | [measured](research/2026-11-25-k8s-1.23-pod-visibility.md) on 5.4 in a Kubernetes v1.23 pod with containerd and the systemd cgroup driver; [earlier](research/2026-11-24-cgroup-v1-container-visibility.md) on 5.4 and 6.1 with mounts set up by hand |
+| cgroup v2 container or pod in its own cgroup namespace | its own level only | not visible | not visible | [measured](research/2026-11-25-k8s-1.31-pod-visibility.md) on 6.8 in a Kubernetes v1.31 pod, and [under Docker and Podman](research/2026-11-25-docker-podman-visibility.md) |
+| cgroup v2 container in the cgroup namespace of the host | every level | read per level | read per level | the same two measurements: a privileged pod under containerd, and `--cgroupns=host` under Docker and Podman |
 
 Inside a container with a single visible level the formula reduces to:
 
@@ -80,21 +81,52 @@ headroom     = limit − workingSet of the visible level
 rawAvailable = min(headroom, MemAvailable)
 ```
 
-What a cgroup v2 pod can see is the largest unknown in this design.
+One rule finds the directory in every measured case:
+take the path from `/proc/self/cgroup` relative to the root field of the mount, then join it to the mount point.
+
+| Measured case | Path in `/proc/self/cgroup` | Root field of the mount | Result |
+|---|---|---|---|
+| own cgroup namespace, cgroup v1 or v2 | `/` | `/` | the mount point |
+| namespace of the host, cgroup v2 | the path as the node sees it | `/` | that path under the mount point |
+| namespace of the host, cgroup v1 | the path as the node sees it | that same path | the mount point |
+
+Joining the path to the mount point without the first step gives a directory that does not exist in the third case.
+
+Which namespace a container gets is the engine's choice and cannot be inferred:
+under containerd a privileged cgroup v2 pod shares the namespace of the node,
+while a privileged Docker or Podman container keeps its own.
+For a container in its own namespace the cgroup driver changes the path on the node and nothing the container can see.
+
+Measured with a kubelet on containerd, with Docker under both cgroup drivers,
+and on cgroup v2 with Podman as root under both managers and rootless
+([report](research/2026-11-25-docker-podman-visibility.md)).
+Podman on cgroup v1, rootless Docker and a kubelet on Docker are unverified;
+[plans/001-real-kernel-harness.md](plans/001-real-kernel-harness.md) covers them.
 
 ## Known blind spots
 
 These follow from the visibility table and go into the user documentation.
 
-- When the limit comes from an ancestor, such as a pod, the usage of the other containers under that ancestor is not visible.
+- When the limit comes from an ancestor, the usage of everything else under that ancestor is not visible.
+  On Kubernetes that ancestor is `kubepods.slice`, or the pod.
   The process's own usage is only a lower bound of the ancestor's usage, so the headroom is optimistic.
   Only the safety margin covers this.
 - The usage of other pods on the node shows up only in the host-wide `MemAvailable`.
-- On cgroup v2 an ancestor's limit may not be visible at all.
-  On a 6.17 host, `memory.stat` has no counterpart of `hierarchical_memory_limit`,
-  and no other file in the cgroup directory reports an ancestor's limit
-  ([measured](research/2026-11-25-cgroup-v2-host-observations.md) on 6.17, host only).
-  The target kernel 6.8 and the view from inside a container are unverified.
+- On cgroup v2 an ancestor's limit is not visible from inside a container that has its own cgroup namespace
+  ([measured](research/2026-11-25-k8s-1.31-pod-visibility.md) on 6.8).
+  `memory.stat` has no counterpart of `hierarchical_memory_limit`,
+  and no other file in the cgroup directory reports an ancestor's limit.
+- In Kubernetes the invisible ancestors are the pod, the quality-of-service slice and `kubepods.slice`.
+  The pod has a limit only when every container has one, and it is their sum, so it is never the lower limit.
+  Its room can still run out first, by what is charged to the pod outside its containers;
+  only the safety margin covers that.
+  `kubepods.slice` carries the limit of the node:
+  with the defaults of kubeadm it equals `MemTotal`, so a container without a limit still gets the right total.
+- A node that reserves memory for the system sets the limit of `kubepods.slice` below `MemTotal`
+  ([measured](research/2026-11-25-k8s-reserved-memory.md) with 512 MiB reserved).
+  On cgroup v1 a container without a limit still finds it in `hierarchical_memory_limit`.
+  On cgroup v2 it finds nothing, and the total oomori computes is too high by the reserved amount.
+  See the [open question](#open-questions) on a limit the process cannot see.
 - cgroup v1 with `memory.use_hierarchy` set to 0 is not handled.
   oomori assumes it is 1, which is what systemd sets at boot on the target.
 
@@ -108,7 +140,7 @@ These follow from the visibility table and go into the user documentation.
 | usage | `memory.current` | `memory.usage_in_bytes` |
 | page cache | `inactive_file` in `memory.stat` | `total_inactive_file` in `memory.stat` |
 | kill count | `oom_kill` in `memory.events` | `memory.oom_control` (unverified across kernel versions) |
-| root cgroup | the real root has no `memory.max` or `memory.current` (measured on 6.17); the root of a cgroup namespace is expected to have them (unverified) | the files exist but describe the whole machine (unverified) |
+| root cgroup | the real root has no `memory.max` or `memory.current` (measured on 6.17 and 6.8); the root of a cgroup namespace has them, and `/proc/self/cgroup` reads `0::/` there (measured on 6.8) | the files exist but describe the whole machine (unverified) |
 | ancestor limits apply | always | only when `memory.use_hierarchy` of the root is 1 (measured on 5.4) |
 
 The rule for a missing limit file is: read it when it exists, treat the level as unlimited when it does not.
@@ -263,11 +295,11 @@ type Reservation interface {
 Each one names the plan whose experiments settle it.
 A recommendation is not a decision.
 
-1. **A cgroup v2 pod's view.**
-   Is only its own level visible?
-   Does that level have `memory.max` and `memory.current`?
-   Is there any signal of an ancestor's limit?
-   Can memory pressure information (`memory.pressure`) stand in for an invisible ancestor?
+1. **A signal for an invisible ancestor on cgroup v2.**
+   A container sees its own level only, and that level has `memory.pressure`
+   ([measured](research/2026-11-25-k8s-1.31-pod-visibility.md)).
+   Whether it rises when an ancestor's limit, not the container's own, causes the reclaim is not measured.
+   If it does, it can stand in for the ancestor the container cannot see.
    Settled by [plans/001-real-kernel-harness.md](plans/001-real-kernel-harness.md).
 2. **Double counting.**
    Reserved memory that has since been allocated appears both in the sampled usage and in `reserved`.
@@ -310,3 +342,14 @@ A recommendation is not a decision.
 11. **The threshold for a large allocation.**
     Above which size a request re-reads the cgroup status, and what that costs.
     Implemented in plan 003, chosen in plan 004.
+12. **How the caller supplies a limit the process cannot see.**
+    On cgroup v2 a container in its own cgroup namespace finds no report of an ancestor's limit,
+    under Kubernetes, Docker or Podman alike.
+    The owner has decided that the design keeps an optional safe path for a pod without a memory limit.
+    Recommendation: the caller supplies an upper bound, and oomori takes the lesser of it and what it reads.
+    In Kubernetes the pod can pass `limits.memory` through the downward API;
+    for a container without a limit the kubelet gives the allocatable memory of the node
+    ([measured](research/2026-11-25-k8s-reserved-memory.md)).
+    Undecided: whether the bound is an option, an environment variable or both,
+    and how the total memory function takes it while keeping the signature `memlimit` expects.
+    Raised with the owner in [plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).

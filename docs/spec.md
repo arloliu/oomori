@@ -24,6 +24,9 @@ Both production environments have equal weight.
 | Ubuntu 20.04 as a Kubernetes v1.23 node | v1 | 5.4 |
 | Ubuntu 24.04 as a Kubernetes v1.31 node | v2 | 6.8 (the release kernel; the version on the actual nodes is not confirmed) |
 
+These two are what is tested first.
+Requirement 10 extends support to every other container environment on Linux.
+
 Windows and macOS are development machines, not production targets.
 On them oomori reads host memory only,
 and that code is verified by compilation and by tests on fixtures, never by running it on those systems.
@@ -58,6 +61,14 @@ the guard admits every request and says so in its statistics.
 8. **Testable on real kernels.**
    Both cgroup versions are tested on the target kernels in a virtual machine or a container.
 9. **Pure Go as far as possible; no cgo.**
+10. **Any container environment.**
+    oomori works however the process was started:
+    directly on a host, as a systemd service, in a Docker or Podman container, or in a Kubernetes pod,
+    with any container runtime and either cgroup driver.
+    It assumes no particular layout of the hierarchy and no particular configuration of the node.
+    Where a limit that applies to the process cannot be read from inside its container,
+    oomori offers an optional safe path for it,
+    and the documentation names the case and says how to use that path.
 
 ## Non-goals
 
@@ -119,3 +130,5 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-11-25 | The behaviour of the latest `automemlimit` release is compared with the older ones on real kernels. | The first consumer has to choose a version, and the comparison shows what the total memory function still adds. |
 | 2026-11-25 | Tracked documents are in English and never name the first consumer. | Repository rule on language and on sensitive data. |
 | 2026-11-25 | Apache License 2.0. | Owner's choice. |
+| 2026-11-25 | The design keeps an optional safe path for a pod that has no memory limit. | Production pods set a limit, so the common case needs nothing; without one, on cgroup v2, a limit on an ancestor cannot be read from inside the container. |
+| 2026-11-25 | oomori supports any container environment — Docker, Podman, Kubernetes — rather than one known node configuration. | How production nodes are configured, for example whether they reserve memory, is not known in advance, and a library must not depend on it. |

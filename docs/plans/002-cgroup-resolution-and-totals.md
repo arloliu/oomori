@@ -32,6 +32,8 @@ Depends on [001-real-kernel-harness.md](001-real-kernel-harness.md) for what a c
 - [ ] `AvailableMemory`: the same cases, plus page cache excluded from usage.
 - [ ] Ask the owner whether `memory.high` counts as a limit and whether swap counts as available;
       `docs/design.md` has the recommendations.
+- [ ] Ask the owner how a caller supplies an upper bound for a limit the process cannot see,
+      then implement it; `docs/design.md` has the recommendation.
 - [ ] Add oomori's functions to the real-kernel `automemlimit` comparison from plan 001.
 - [ ] Godoc, `doc.go` and `README.md` for the exported functions.
 
@@ -43,6 +45,8 @@ Depends on [001-real-kernel-harness.md](001-real-kernel-harness.md) for what a c
 - Every parser has a fuzz target that runs clean.
 - On both target kernels, `TotalMemory` gives the right answer in every scenario of the `automemlimit` comparison.
 - The comparison says whether `automemlimit` v1.0.2 alone would have been enough.
+- With an upper bound supplied by the caller, both functions return the lesser of the bound and what they read,
+  and a bound that is absent or malformed changes nothing and is reported.
 
 ## Outcome
 
