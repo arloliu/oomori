@@ -100,8 +100,9 @@ For a container in its own namespace the cgroup driver changes the path on the n
 Measured with a kubelet on containerd, with Docker under both cgroup drivers,
 and on cgroup v2 with Podman as root under both managers and rootless
 ([report](research/2026-11-25-docker-podman-visibility.md)).
-Podman on cgroup v1, rootless Docker and a kubelet on Docker are unverified;
+Rootless Docker and a kubelet on Docker are unverified;
 [plans/001-real-kernel-harness.md](plans/001-real-kernel-harness.md) covers them.
+Podman on cgroup v1 is unverified and will stay so: the owner decided not to measure it.
 
 ## Known blind spots
 
@@ -126,7 +127,7 @@ These follow from the visibility table and go into the user documentation.
   ([measured](research/2026-11-25-k8s-reserved-memory.md) with 512 MiB reserved).
   On cgroup v1 a container without a limit still finds it in `hierarchical_memory_limit`.
   On cgroup v2 it finds nothing, and the total oomori computes is too high by the reserved amount.
-  See the [open question](#open-questions) on a limit the process cannot see.
+  For this case the caller can supply the limit; see [A limit supplied by the caller](#a-limit-supplied-by-the-caller).
 - cgroup v1 with `memory.use_hierarchy` set to 0 is not handled.
   oomori assumes it is 1, which is what systemd sets at boot on the target.
 
@@ -217,6 +218,40 @@ The two functions return raw readings, which cannot be negative.
 The implementation oomori replaces computed "free" as the Go runtime limit minus the cgroup working set.
 `AvailableMemory` has a different meaning, so a consumer that migrates must not treat the two as equal.
 
+### A limit supplied by the caller
+
+On cgroup v2 a container in its own cgroup namespace finds no report of an ancestor's limit,
+under Kubernetes, Docker or Podman alike.
+A container whose own limit is the tightest one does not need this.
+It is the optional safe path for a container without a limit, or under a parent with a lower one.
+
+The caller can give oomori an upper bound in two forms, and may use both:
+
+- an option when a guard is created;
+- an environment variable, which also reaches `TotalMemory` and `AvailableMemory`, since they take no arguments.
+
+Every bound is an upper bound, so oomori takes the least of what it reads, the environment variable and the option.
+A bound never raises a limit that was read.
+The formulas above for the total and for the available amount gain the bound as one more term.
+For the available amount the bound acts as one more level, whose usage is that of the process's own level.
+
+The bound corrects the total and nothing else.
+The room left stays optimistic: what the bound describes is shared with other containers,
+and their usage is still not visible.
+Only the safety margin covers that.
+
+A guard given the bound only as an option computes a lower number than `AvailableMemory`, which cannot see the option.
+The environment variable keeps the two equal.
+
+In Kubernetes the pod can pass `limits.memory` through the downward API.
+For a container without a limit the kubelet then gives the allocatable memory of the node,
+which is below the limit of `kubepods.slice`
+([measured](research/2026-11-25-k8s-reserved-memory.md)).
+
+Not settled, and left to the plans that implement it:
+the names of the option and of the variable, the format of the value,
+and what happens when the variable holds something that is not a number.
+
 ## Go runtime layer
 
 The sampler reads the Go runtime through `runtime/metrics`:
@@ -288,7 +323,7 @@ type Reservation interface {
 ```
 
 - `New(opts...)` takes the sampling interval, the safety margin, the root of the cgroup file system
-  (injectable for tests) and the policy for a stale snapshot.
+  (injectable for tests), the policy for a stale snapshot and an upper bound on memory supplied by the caller.
 - `MemoryStats` reports the limit, usage and working set of every level, which level is tightest,
   the time of the sample, the reserved amount and the number of rejections.
 
@@ -346,14 +381,3 @@ A recommendation is not a decision.
 11. **The threshold for a large allocation.**
     Above which size a request re-reads the cgroup status, and what that costs.
     Implemented in plan 003, chosen in plan 004.
-12. **How the caller supplies a limit the process cannot see.**
-    On cgroup v2 a container in its own cgroup namespace finds no report of an ancestor's limit,
-    under Kubernetes, Docker or Podman alike.
-    The owner has decided that the design keeps an optional safe path for a pod without a memory limit.
-    Recommendation: the caller supplies an upper bound, and oomori takes the lesser of it and what it reads.
-    In Kubernetes the pod can pass `limits.memory` through the downward API;
-    for a container without a limit the kubelet gives the allocatable memory of the node
-    ([measured](research/2026-11-25-k8s-reserved-memory.md)).
-    Undecided: whether the bound is an option, an environment variable or both,
-    and how the total memory function takes it while keeping the signature `memlimit` expects.
-    Raised with the owner in [plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).

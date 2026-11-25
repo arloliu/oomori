@@ -131,4 +131,5 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-11-25 | Tracked documents are in English and never name the first consumer. | Repository rule on language and on sensitive data. |
 | 2026-11-25 | Apache License 2.0. | Owner's choice. |
 | 2026-11-25 | The design keeps an optional safe path for a pod that has no memory limit. | Production pods set a limit, so the common case needs nothing; without one, on cgroup v2, a limit on an ancestor cannot be read from inside the container. |
+| 2026-11-25 | The optional safe path is an upper bound that the caller supplies, in two forms: an option when a guard is created, and an environment variable. | Owner's choice. |
 | 2026-11-25 | oomori supports any container environment — Docker, Podman, Kubernetes — rather than one known node configuration. | How production nodes are configured, for example whether they reserve memory, is not known in advance, and a library must not depend on it. |

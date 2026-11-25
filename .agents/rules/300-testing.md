@@ -6,7 +6,7 @@
 - **Benchmarks**: `*_bench_test.go`.
 - **Fuzz**: `Fuzz*` targets, usually in `fuzz_test.go`, for every parser of a kernel file.
 - **Real-kernel**: tests that need an actual cgroup v1 or v2 hierarchy run in a virtual machine or a container.
-  They are not part of `make test`, and no make target runs them yet; add one with the first such test.
+  They are not part of `make test` and have no make target; they are run by hand.
   They live under `kerneltest/`, which `./...` does not reach:
   `kerneltest/guest/` holds the scripts that boot a guest and run the scenarios in it,
   and each program under `kerneltest/probe/` is a module of its own.

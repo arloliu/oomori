@@ -1,4 +1,4 @@
-# 001 — Real-kernel test harness and container visibility
+# 001 — Real-kernel measurements and container visibility
 
 - Status: wip
 
@@ -11,30 +11,32 @@ The first thing they answer is what a process inside a container can see, on cgr
 
 In scope:
 
-- A harness under `kerneltest/`, a nested Go module that the library's `./...` does not reach.
-- Guest kernels for cgroup v1 (Ubuntu 20.04, 5.4) and cgroup v2 (Ubuntu 24.04, 6.8).
+- Guests under QEMU for cgroup v1 (Ubuntu 20.04, kernel 5.4) and cgroup v2 (Ubuntu 24.04, kernel 6.8),
+  booted and driven by the scripts in `kerneltest/guest/`.
+- A real Kubernetes node, Docker and Podman in those guests,
+  to record what the kubelet and the container engines actually create.
 - The visibility scenarios, and the `automemlimit` release comparison on real kernels.
-- A guest that runs a real Kubernetes node, under `kerneltest/guest/`,
-  to record what the kubelet and the container runtime actually create.
 
 Out of scope:
 
 - Any oomori library code; the scenarios here read kernel files directly or call `automemlimit`.
 - Out-of-memory experiments, which are in [004-oom-experiments-and-defaults.md](004-oom-experiments-and-defaults.md).
+- A second harness that boots a kernel directly with a hand-made initramfs, and a make target for it.
+  The plan started with one; the owner dropped it once the guests had answered what it was for.
+- Podman on cgroup v1.
+  Ubuntu 20.04 does not package it, and the owner decided not to add a guest for it.
 
 ## Background
 
-The approach for cgroup v1 is proven
-([research](../research/2026-11-24-cgroup-v1-container-visibility.md)):
-QEMU boots a kernel directly with a hand-made initramfs whose process 1 is a Go program.
-That harness tested an earlier implementation outside this repository and was not kept, so it is rebuilt here.
+An earlier measurement on cgroup v1
+([research](../research/2026-11-24-cgroup-v1-container-visibility.md))
+booted a kernel directly with a hand-made initramfs and set the mounts up by hand.
+The guests here run the distribution's own image with a real kubelet and real container engines instead,
+and their results agree with that measurement wherever the two overlap.
 
 ## Steps
 
-- [ ] Create `kerneltest/` with its own `go.mod`: the init program, the scenario runner, a script that fetches the kernels into `tmp/`.
-- [ ] Add a `kerneltest` make target and describe it in `.agents/rules/300-testing.md`.
-- [ ] cgroup v1 guest on 5.4: mount the memory hierarchy, set `memory.use_hierarchy`, rerun the visibility scenarios.
-- [ ] cgroup v2 guest on 6.8: mount cgroup2 and run the same scenarios.
+- [x] Scripts that fetch the Ubuntu cloud images, boot a guest and install a single-node cluster in it.
 - [x] Container visibility, on both versions:
       own level only or more, which files the namespace root has, any signal of an ancestor's limit, `memory.pressure`.
       Cover the default cgroup namespace, the host namespace, and a parent cgroup with its own limit.
@@ -50,7 +52,6 @@ That harness tested an earlier implementation outside this repository and was no
 - [x] Docker on both guests and Podman on the cgroup v2 guest, as root and rootless:
       with and without a memory limit, with the cgroupfs and the systemd cgroup driver,
       with either cgroup namespace, privileged, and under a parent cgroup with a lower limit.
-- [ ] Podman on cgroup v1, which Ubuntu 20.04 does not package; the owner decides whether another guest is worth it.
 - [ ] Rootless Docker.
 - [ ] A Kubernetes v1.23 pod with the kubelet on Docker instead of containerd, and with the cgroupfs driver.
 - [x] `memory.pressure` of a container while an ancestor's limit, not its own, causes the reclaim.
@@ -58,7 +59,7 @@ That harness tested an earlier implementation outside this repository and was no
 
 ## Verification
 
-- `make kerneltest` runs every scenario on both kernels from a clean checkout, after the kernels are fetched.
+- `kerneltest/guest/vm.sh` runs every scenario on both guests from a clean checkout, one verb after another.
 - `make test` and `make lint` are unaffected by `kerneltest/`.
 - Every cell marked unverified in the visibility table and the cgroup file table of `docs/design.md` has an answer.
 - The `automemlimit` comparison has a result for every release in every scenario.

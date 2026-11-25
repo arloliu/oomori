@@ -27,6 +27,8 @@ Depends on [002-cgroup-resolution-and-totals.md](002-cgroup-resolution-and-total
 - [ ] Sampler goroutine scoped to a context; a failed read never panics and is visible in `Stats`.
 - [ ] Snapshot holding the budget; `reserved` as a separate atomic counter; compare-and-swap in `TryReserve`.
 - [ ] Policy for a stale snapshot, following the recommendation in `docs/design.md` unless measurement says otherwise.
+- [ ] The upper bound supplied by the caller as an option of `New`,
+      combined with the environment variable from plan 002 by taking the least.
 - [ ] The slow path for a large allocation: a synchronous re-read above a configurable threshold.
       Its default is chosen in plan 004.
 - [ ] Blocking `Reserve`: settle who wakes a waiting caller and in what order, then implement it;
@@ -47,6 +49,8 @@ Depends on [002-cgroup-resolution-and-totals.md](002-cgroup-resolution-and-total
 - The lag of the sampled Go runtime values stays within the safety margin.
   If it does not, the test is repeated with a shorter interval or a synchronous read for large allocations.
 - The query path meets `.agents/rules/600-perf-sec.md`: no file read, no system call, no lock, no garbage collection.
+- A guard given an upper bound never reports more room than the bound allows,
+  whichever of the option and the environment variable is lower.
 
 ## Outcome
 
