@@ -2,7 +2,7 @@
 # Boots an Ubuntu cloud image under QEMU with KVM, installs a single-node Kubernetes cluster in it,
 # and records what a container can see of its memory cgroup: in a pod, and under Docker and Podman.
 #
-# Usage: vm.sh fetch|up|provision|probe|reserved|containers|ssh|down
+# Usage: vm.sh fetch|up|provision|probe|reserved|containers|pressure|automemlimit|ssh|down
 #
 # Needs qemu-system-x86_64, qemu-img, genisoimage, ssh and access to /dev/kvm.
 # Nothing here needs root on the host, and the host's kubeconfig is never touched:
@@ -106,6 +106,27 @@ containers() {
 	grep -c '^SUMMARY case' "$work/out/containers.txt"
 }
 
+pressure() {
+	push "$here/pressure.sh"
+	guest bash pressure.sh | tee "$work/out/pressure.txt"
+}
+
+automemlimit() {
+	local probe=$here/../probe/automemlimit v
+	mkdir -p "$work/bin" "$work/out"
+	# One module file per release: the releases share a module path, so one module cannot require two of them.
+	(
+		cd "$probe"
+		export CGO_ENABLED=0
+		go build -o "$work/bin/aml-v1.0.2" .
+		for v in v0.7.4 v0.7.5; do
+			go build -modfile="$v.mod" -o "$work/bin/aml-$v" .
+		done
+	)
+	push "$work"/bin/aml-v* "$here/automemlimit.sh"
+	guest bash automemlimit.sh | tee "$work/out/automemlimit.txt"
+}
+
 down() {
 	[ -f "$work/qemu.pid" ] || return 0
 	kill "$(cat "$work/qemu.pid")" 2>/dev/null || true
@@ -113,7 +134,7 @@ down() {
 }
 
 case ${1:-} in
-fetch | up | provision | probe | reserved | containers | down) "$1" ;;
+fetch | up | provision | probe | reserved | containers | pressure | automemlimit | down) "$1" ;;
 ssh) shift; guest "$@" ;;
 *)
 	sed -n '2,9s/^# \?//p' "$0" >&2

@@ -35,10 +35,10 @@ That harness tested an earlier implementation outside this repository and was no
 - [ ] Add a `kerneltest` make target and describe it in `.agents/rules/300-testing.md`.
 - [ ] cgroup v1 guest on 5.4: mount the memory hierarchy, set `memory.use_hierarchy`, rerun the visibility scenarios.
 - [ ] cgroup v2 guest on 6.8: mount cgroup2 and run the same scenarios.
-- [ ] Container visibility, on both versions:
+- [x] Container visibility, on both versions:
       own level only or more, which files the namespace root has, any signal of an ancestor's limit, `memory.pressure`.
       Cover the default cgroup namespace, the host namespace, and a parent cgroup with its own limit.
-- [ ] `automemlimit` v0.7.4, v0.7.5 and v1.0.2 on both kernels, one small module per release under `kerneltest/probe/`:
+- [x] `automemlimit` v0.7.4, v0.7.5 and v1.0.2 on both kernels, one module file per release under `kerneltest/probe/automemlimit/`:
       limit on the leaf, limit only on an ancestor, no limit, limit above the memory of the machine,
       covered mount point, inside a container, mixed v1 and v2.
 - [x] A real pod on cgroup v2: Ubuntu 24.04 with Kubernetes v1.31 in a guest,
@@ -53,7 +53,7 @@ That harness tested an earlier implementation outside this repository and was no
 - [ ] Podman on cgroup v1, which Ubuntu 20.04 does not package; the owner decides whether another guest is worth it.
 - [ ] Rootless Docker.
 - [ ] A Kubernetes v1.23 pod with the kubelet on Docker instead of containerd, and with the cgroupfs driver.
-- [ ] `memory.pressure` of a container while an ancestor's limit, not its own, causes the reclaim.
+- [x] `memory.pressure` of a container while an ancestor's limit, not its own, causes the reclaim.
 - [ ] Write the research reports and update the visibility table and the blind spots in `docs/design.md`.
 
 ## Verification

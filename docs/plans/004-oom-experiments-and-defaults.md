@@ -41,6 +41,8 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 - [ ] Parameter sweep: `GOMEMLIMIT` at 75%, 80% and 85% of `TotalMemory`, set through `memlimit`,
       against a safety margin of 10%, 15% and 20%.
 - [ ] Steady load with no real pressure: live heap about half the limit, a high rate of garbage.
+- [ ] Anonymous memory growing towards an ancestor's limit that the container cannot read, on cgroup v2:
+      how far `memory.pressure` rises before the kill, and whether that is early enough to reject on.
 - [ ] Settle the open questions on double counting, reclaimable garbage, path re-resolution, the margin's base
       and the threshold for a large allocation.
 - [ ] Write the research reports;
@@ -57,6 +59,8 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 - A changed limit is reflected within a few sampling intervals.
 - The sweep yields a combination where both the kill rate and the false rejection rate are acceptable.
 - Under steady load the false rejection rate is close to zero.
+- The anonymous-memory step gives the pressure reading over time up to the kill,
+  and `docs/design.md` says whether `memory.pressure` is used as a signal or dropped.
 
 ## Outcome
 

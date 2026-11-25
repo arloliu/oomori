@@ -135,7 +135,7 @@ These follow from the visibility table and go into the user documentation.
 | | cgroup v2 | cgroup v1 |
 |---|---|---|
 | path | the `0::` line of `/proc/self/cgroup`, plus mountinfo | the line of the `memory` controller, plus mountinfo |
-| mount point | the last mountinfo entry for the mount point (unverified) | the last mountinfo entry for the mount point (measured) |
+| mount point | the last mountinfo entry for the mount point ([measured](research/2026-11-25-automemlimit-real-kernels.md) on 6.8: a covered mount was resolved by the releases that handle it) | the last mountinfo entry for the mount point (measured) |
 | limit | `memory.max`; `max` means no limit | the lesser of `memory.limit_in_bytes` and `hierarchical_memory_limit`; `9223372036854771712` means no limit (measured) |
 | usage | `memory.current` | `memory.usage_in_bytes` |
 | page cache | `inactive_file` in `memory.stat` | `total_inactive_file` in `memory.stat` |
@@ -148,7 +148,8 @@ The rule for a missing limit file is: read it when it exists, treat the level as
 The cgroup v1 "no limit" value is the top of the `int64` range rounded down to the page size.
 
 When a later mount covers an earlier one at the same mount point, the later one is what the process sees.
-`automemlimit` v0.7.4 resolves the covered one instead ([measured](research/2026-11-24-cgroup-v1-container-visibility.md)).
+`automemlimit` v0.7.4 fails on a covered mount on both cgroup versions and v0.7.5 on cgroup v1;
+v1.0.2 resolves it on both ([measured](research/2026-11-25-automemlimit-real-kernels.md) on 5.4 and 6.8).
 
 systemd writes `MemoryMax=` to `memory.max` and `MemoryHigh=` to `memory.high`.
 A service's limit is on the leaf and a slice's limit is on an ancestor, so walking up on the host covers both.
@@ -194,10 +195,11 @@ TotalMemory = min(MemTotal, limit of every visible level, v1 hierarchical_memory
 - It has the blind spots listed above.
 
 What it adds over `automemlimit` v1.0.2
-([comparison](research/2026-11-25-automemlimit-versions.md)):
-it returns the memory of the machine when there is no limit without hiding parse errors,
-it caps a limit above the memory of the machine,
-and its behaviour with a covered mount point is tested on real kernels.
+([comparison](research/2026-11-25-automemlimit-real-kernels.md) on both target kernels):
+it returns the memory of the machine when there is no limit, where `FromCgroup` returns an error,
+and it caps a limit above the memory of the machine.
+v1.0.2 was right in every scenario where the limit can be read, so the function adds no reading it gets wrong.
+`memlimit` has a fallback of its own for the first point, which the comparison did not exercise.
 Whether v1.0.2 alone would be enough is settled by
 [plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).
 The function costs little either way, because the sampler needs the same path resolution to read usage.
@@ -296,11 +298,13 @@ Each one names the plan whose experiments settle it.
 A recommendation is not a decision.
 
 1. **A signal for an invisible ancestor on cgroup v2.**
-   A container sees its own level only, and that level has `memory.pressure`
-   ([measured](research/2026-11-25-k8s-1.31-pod-visibility.md)).
-   Whether it rises when an ancestor's limit, not the container's own, causes the reclaim is not measured.
-   If it does, it can stand in for the ancestor the container cannot see.
-   Settled by [plans/001-real-kernel-harness.md](plans/001-real-kernel-harness.md).
+   A container sees its own level only, and that level has `memory.pressure`.
+   Its totals rise when a parent's limit causes the reclaim and stay at zero otherwise
+   ([measured](research/2026-11-25-memory-pressure-under-parent-limit.md) on 6.8).
+   The signal was small, 30 ms of stall, the averages did not move, and the memory reclaimed was page cache.
+   Whether it rises early enough to act on when anonymous memory grows towards the limit is not measured.
+   Until then it is a candidate, not a substitute for a limit supplied by the caller.
+   Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
 2. **Double counting.**
    Reserved memory that has since been allocated appears both in the sampled usage and in `reserved`.
    Recommendation: subtract the whole of `reserved`, accept the double count and measure the false rejection rate;
