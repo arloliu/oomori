@@ -1,0 +1,100 @@
+# The pods whose view of the memory cgroup is recorded.
+# Every container only sleeps; the dump is run in it afterwards with kubectl exec.
+
+# One container with a limit.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: limited
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.36
+      command: [sleep, infinity]
+      resources:
+        requests: {memory: 256Mi, cpu: 50m}
+        limits: {memory: 256Mi, cpu: 50m}
+---
+# Two containers, both limited: the pod gets a limit of its own,
+# and the sibling's usage counts against it.
+# The sibling fills 48 MiB of shared memory so that its usage is easy to tell apart.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: two-limited
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.36
+      command: [sleep, infinity]
+      resources:
+        limits: {memory: 128Mi}
+    - name: sibling
+      image: busybox:1.36
+      command: [sh, -c, "dd if=/dev/zero of=/dev/shm/fill bs=1M count=48 && sleep infinity"]
+      resources:
+        limits: {memory: 256Mi}
+---
+# One container limited and one not: does the pod still get a limit?
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mixed
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: limited
+      image: busybox:1.36
+      command: [sleep, infinity]
+      resources:
+        limits: {memory: 128Mi}
+    - name: unlimited
+      image: busybox:1.36
+      command: [sleep, infinity]
+---
+# No limit anywhere in the pod: the limit that binds is an ancestor's.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: besteffort
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.36
+      command: [sleep, infinity]
+---
+# A privileged container, to see whether it shares the cgroup namespace of the node.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: privileged
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.36
+      command: [sleep, infinity]
+      securityContext:
+        privileged: true
+      resources:
+        limits: {memory: 256Mi}
+---
+# No limit, and the limit as the kubelet reports it through the downward API.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: downward
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: main
+      image: busybox:1.36
+      command: [sleep, infinity]
+      env:
+        - name: MEMORY_LIMIT
+          valueFrom:
+            resourceFieldRef:
+              resource: limits.memory

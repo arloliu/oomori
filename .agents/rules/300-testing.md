@@ -9,6 +9,7 @@
   They are not part of `make test`, and no make target runs them yet; add one with the first such test.
   They will live under `kerneltest/`, a nested module that `./...` does not reach;
   `docs/plans/001-real-kernel-harness.md` creates it.
+  `kerneltest/guest/vm.sh` already boots a guest with a real Kubernetes node; its header says how to run it.
 
 ## Rules
 
