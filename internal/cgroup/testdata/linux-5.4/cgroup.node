@@ -1,0 +1,13 @@
+12:rdma:/
+11:memory:/user.slice/user-1000.slice/session-26.scope
+10:blkio:/user.slice
+9:freezer:/
+8:cpuset:/
+7:devices:/user.slice
+6:hugetlb:/
+5:pids:/user.slice/user-1000.slice/session-26.scope
+4:perf_event:/
+3:cpu,cpuacct:/user.slice
+2:net_cls,net_prio:/
+1:name=systemd:/user.slice/user-1000.slice/session-26.scope
+0::/user.slice/user-1000.slice/session-26.scope
