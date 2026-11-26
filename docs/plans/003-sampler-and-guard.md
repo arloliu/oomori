@@ -37,7 +37,7 @@ plan 004 may change it, and this plan's verification is then run again.
       `/proc/self/cgroup` re-read every sample, levels resolved again on the triggers listed under Sampling and states in the design,
       and a sample failed when it would lose terms silently.
 - [ ] The safety margin in whole numbers, by the design's formula.
-- [ ] `New`: validation, the provisional defaults, the caller's bound from the option and the variable,
+- [ ] `New`: validation, the provisional defaults, the caller's bound from the two options and the variable,
       one sample before it returns.
 - [ ] The states, read as an atomic value and written under one mutex by the sampler, the watchdog and `Close`,
       in the order the design gives; the stale age and its two policies.
@@ -58,8 +58,20 @@ plan 004 may change it, and this plan's verification is then run again.
       released room returns once per interval, so a loop that mostly rejects must not pass for reservation throughput.
 - [ ] Go runtime signal: the sampled `runtime/metrics` values against a synchronous `metrics.Read`,
       under bursts of allocation; the cost of `metrics.Read`.
+- [ ] Extend `kerneltest/probe/samplecost` before it is run on the target kernels.
+      It reads cgroup v2 only; cgroup v1 needs the `memory` line of `/proc/self/cgroup`, the cgroup v1 mount that carries `memory`
+      with its root field taken off the path, and the file names of cgroup v1.
+      The files of a level become the list in the design, and the resolve mode compares what it reads as the design says.
+      It is built outside a container and copied in, the size its freshness check writes becomes a flag,
+      and it prints the controller, the levels and the files it read.
+- [ ] Checking the mounts once: write the observer described under Verification and run it in each environment of plan 001;
+      test what a kept descriptor and a reopened file read after a mount is placed over the file or the directory;
+      measure a cgroup replaced under an unchanged path;
+      and repeat the cost run on both target kernels.
+      Put any side effect to the owner; the design names the rule it goes back to.
 - [ ] How often a working system goes degraded, at both intervals, over an hour of load.
-      Put the result, the stale age and the default policy to the owner, and record the answer in `docs/design.md`.
+      Put the result and the stale age to the owner, and record the answer in `docs/design.md`.
+      The default policy is decided: a stale guard rejects.
 - [ ] Write the research reports and update `docs/design.md`, `README.md` and `doc.go`.
 
 ## Verification
@@ -74,25 +86,37 @@ Concurrency tests place their goroutines with barriers or events, never with sle
   A reservation allocated and released between two samples stays held until a sample that began after the release.
   A release just before and just after a sample starts lands in the right sample.
   A failed sample gives nothing back.
+  A buffer reserved, filled and released between two samples: the available amount falls by its size once, never twice.
+  A buffer filled before a sample starts and released after it started:
+  that sample counts it twice, and the next gives the size back.
+  A buffer filled across several samples, released while a sample is in flight, with the next sample failing:
+  the amount stays held until a successful sample that began after the release.
 - **Samples.**
   Each required read failed in turn: nothing is published, the available amount does not rise,
   and the time of the last success does not move.
   A large reservation that arrives while a sample is running waits for the next one, which began after it arrived.
   A file removed in the middle of a sample: the sample resolves again once and reads everything anew;
   with the file gone for good it fails after that one attempt.
-  A level hidden while the path is unchanged, and every level hidden: the sample fails and the available amount does not rise.
+  The loss rule is judged when the levels are resolved again, so each case of it below starts from a changed path or a failed read.
+  A level of the baseline no longer shown, and no level shown: the sample fails and the available amount does not rise.
   The same when the hidden level is an own level that gave no reading, with its parent still readable.
   Two samples in a row after the leaf was hidden both fail, and the guard goes stale; restoring the level recovers it,
   with live reservations and pending releases intact.
   A tight parent hidden while another level appears, so that the count of levels is unchanged: the sample fails.
   The same with two new levels appearing, so that the count rises: the sample fails.
-  A file of a level covered after the guard was created, with a second mount showing the level intact:
-  the sample resolves again once and reads through the second mount, and publishes nothing from the covered file.
-  This holds when the covering mount arrives just after a periodic resolution: the next sample recovers, without waiting for the periodic one.
-  That is with files opened anew for each sample; if files are kept open, the next sample reads the real file through its kept descriptor,
-  and the cover is found at the next resolution.
-  The file covered through every candidate, with reservations live and releases pending:
+  A file of a level that can no longer be read through any candidate, with reservations live and releases pending:
   one resolution, nothing published, the pending amount and the baseline kept, and a correct recovery once a source is back.
+  After a successful sample, a sample whose path is unchanged and whose reads succeed resolves nothing and reads no mount ID.
+  One read failed once, with a level of the baseline hidden and every other read succeeding from then on:
+  every following sample resolves again and fails, the guard goes stale, and it recovers when the level is shown again,
+  with the pending amount kept.
+  The same with every level hidden.
+  A failed sample installs nothing: the sample after it reads through no descriptor of the failed resolution.
+  A sample that resolved and then failed on a host or Go runtime read, or finished past the stale age, installs nothing either,
+  keeps the baseline and gives back what it took from the pending amount.
+  `/proc/self/cgroup` unreadable for one sample, then readable: that sample fails without resolving again,
+  what is installed stays, and the next sample succeeds without resolving again.
+  A guard with no visible level has a resolution installed all the same: its next sample does not read `mountinfo`.
   The process moved to a hidden leaf, samples failing, then the level made readable again:
   recovery is judged against the last successful sample, with live reservations and pending releases intact.
   A level that moves from one mount to another while every level stays visible: the sample succeeds.
@@ -102,7 +126,31 @@ Concurrency tests place their goroutines with barriers or events, never with sle
   the sample fails.
   A sample held open beyond the stale age and then finished is discarded: the guard does not turn healthy on it,
   and what it took from the pending amount goes back.
-  A mount placed over the hierarchy that leaves every file readable is found within 10 samples.
+- **Checking the mounts once.**
+  This is the owner's direction and provisional; a side effect below sends the design back to checking on every sample.
+  In each environment of plan 001, on both target kernels, an observer runs in a process for an hour,
+  while the container is entered with `exec`, its limit is changed,
+  a second container of the same pod or project is restarted and, on the node, systemd is reloaded.
+  At every sampling interval it reads `mountinfo` and compares every entry, of any filesystem type,
+  whose mount point is a cgroup mount point or below one;
+  and it walks each level again by path and opens each file anew,
+  comparing the mount ID, device and inode with those of the descriptors it kept from the start.
+  A control comes first: a mount placed from the node over one cgroup file, and one over the mount point,
+  each for 500 ms and each for less than one interval, then removed.
+  The observer must record the 500 ms ones; what it does with the shorter ones is its limit, and the report states it.
+  Pass: the control is recorded, and no observation in the hour differs from the first.
+  The report then says that no change was observed under these operations at this interval, and no more than that.
+  Any difference is a side effect, and is put to the owner with what caused it.
+  With a mount placed over a level's file after the guard started: a kept descriptor still reads the real file,
+  and a guard that reopens its files reads the covering one.
+  With a mount placed over a level's directory: both still read the real files, and the next resolution fails the loss rule.
+  A cgroup v1 directory renamed, a new one made under its name and the process moved into it, between two samples;
+  and on both versions a cgroup removed and made again:
+  the test records, for files reopened and for files kept, whether a sample fails, follows the new cgroup or reads the old one.
+  Reading the old one is the named blind spot; the test records it, and the result is put to the owner.
+  The cost run of the extended `kerneltest/probe/samplecost` is repeated on both target kernels,
+  inside a container and on a node with at least 1000 lines of `mountinfo`.
+  On 5.4 it must read the cgroup v1 memory hierarchy; a run that read no level is a failure.
 - **States.**
   The first sample blocked: `New` does not return.
   The sampler stalled: the guard goes stale within one interval after the stale age, and rejects or admits by policy.
@@ -118,7 +166,7 @@ Concurrency tests place their goroutines with barriers or events, never with sle
   Recovery with reservations still live and releases pending: the available amount is the new budget minus what is still held.
   Under the policy that admits, with the available amount at 0 and nothing held: requests are admitted,
   and after a release and a recovery the available amount equals the new budget.
-  The process moved to another cgroup that is visible: the next sample follows it.
+  The process moved to another cgroup that is visible, under another path: the next sample follows it.
   That holds for a move to a sibling, to another branch, up to a parent,
   and on cgroup v2 down into a child without the memory controller,
   while levels of the branch it left disappear.
@@ -141,7 +189,12 @@ Concurrency tests place their goroutines with barriers or events, never with sle
   for totals of 0, 100, 524288, 1999999, 268435456 and 2^60 and fractions of 0, 0.15, 0.2, 0.29 and 0.999999.
   A fraction of 1, a negative one and NaN are refused.
 - **Bound.**
-  A guard given a bound never reports more room than the bound allows, whichever of the option and the variable is lower.
+  A guard given a bound never reports more room than the bound allows, whichever of the options and the variable is lowest.
+  `WithMemoryLimitString` reads a size by the size parser of plan 002, with its cases, and not by the variable's rule for empty:
+  a size that does not parse, an empty string or 0 is an error from `New`, whether the variable is unset, empty or valid.
+  An empty variable with no option gives no bound, and a valid string option applies beside an empty variable.
+  `WithMemoryLimit` and `WithMemoryLimitString` together give the lower bound in either order,
+  and one valid option beside one invalid one is an error.
 - **Go runtime.**
   `GOMEMLIMIT` unset: the layer has no term.
   Lowered and raised with `debug.SetMemoryLimit` while the guard runs: the next sample follows.

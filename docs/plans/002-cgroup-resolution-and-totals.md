@@ -56,7 +56,8 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
 - [ ] The arithmetic rules: clamping every subtraction at zero, the kB conversion with its overflow check,
       a reading above 2^60 refused, and `MemAvailable` capped at `MemTotal`.
 - [ ] `TotalMemory` and `AvailableMemory` on those fixtures, with the cases under Verification.
-- [ ] The bound from `OOMORI_MEMORY_LIMIT` for both functions, with the format and the errors the design states.
+- [ ] The bound from `OOMORI_MEMORY_LIMIT` for both functions, with the units, the format and the errors the design states.
+      The size parser has a fuzz target.
 - [ ] Refuse cgroup v1 with `memory.use_hierarchy` of 0.
 - [ ] On both target kernels, in the guests of plan 001, with oomori's own resolver:
       that the mount ID of an open directory and of an open file can be read and matches `mountinfo`;
@@ -123,8 +124,14 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
   and `AvailableMemory` returns the least of the raw availability it reads and the bound minus the working set of the own level.
   Cases: a bound below, equal to and above the limit that was read, and a bound below the current usage, which gives 0.
 - The variable: unset and empty mean no bound; 2^60 is accepted;
-  `0`, a negative number, a word, a number with a unit, 2^60 + 1
+  `0`, a negative number, a word, 2^60 + 1
   and a number too large for `uint64` each give an error from both functions.
+  Units: `512Mi`, `512MiB`, `512mib` and `512MIB` give 536870912; `512M`, `512MB` and `512m` give 512000000;
+  `1024`, `1024B` and `1Ki` give 1024; `1Ti` gives 2^40.
+  `1048576Ti` is 2^60 and is accepted; `1048577Ti`, above 2^60, and `16777216Ti`, which overflows `uint64`, give an error.
+  `0B`, `0Mi` and `00` give an error as `0` does.
+  A unit alone, a unit not in the table such as `1Pi`, a space before or after, a fraction, a sign,
+  trailing characters, and digits that overflow `uint64` before any unit is applied each give an error.
 - Every parser has a fuzz target that runs clean, and rejects an oversized input.
 - On both target kernels, `TotalMemory` gives the right answer in every scenario of the `automemlimit` comparison
   where the limit can be read.

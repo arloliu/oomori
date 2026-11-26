@@ -282,6 +282,21 @@ These follow from the visibility table and go into the user documentation.
   A guard created in that state runs on the levels it can read, or on the host terms alone when it can read none.
 - A process moved to a cgroup whose own level no mount shows:
   a running guard fails its samples then and ends up stale.
+- A mount placed after the levels were resolved.
+  The mounts are checked when the levels are resolved and not again while the path stays the same.
+  A mount over one file of a level is then read by a guard that reopens its files,
+  and is not read by one that keeps them open;
+  a mount over a directory does not reach a kept directory descriptor at all, and is found when the levels are next resolved
+  (read, not measured; plan 003 measures both).
+  It takes the right to mount inside the process's mount namespace.
+  In the measured runs each container was read once, straight after it started, and had no such mount then;
+  whether one appears later is what plan 003 observes.
+- A cgroup replaced under an unchanged path between two samples.
+  cgroup v1 is reported to let a directory be renamed (unverified: `cgroup1_rename` in Linux 5.4),
+  so a cgroup can be renamed away, a new one made under its name, and the process moved into it;
+  and on either version a cgroup can be removed and made again while file descriptors of the old one are kept.
+  The path the process reads is the same, the kept descriptors still name the old cgroup, and nothing resolves again.
+  Plan 003 measures both, with files reopened and with files kept.
 
 ## cgroup files
 
@@ -319,8 +334,11 @@ One atomic number holds the available amount, `budget − held`.
 
 So an amount stays in `held` from the reservation until a sample that began after its release is published.
 
-A caller releases when the memory it reserved for has been written, which in practice is when the work that needed it is done,
-or when it gives the allocation up.
+A caller releases once the memory it reserved for has been written.
+For a buffer that is allocated and then filled, the usual case of the first consumer, that is straight after the fill.
+A caller that cannot tell when its memory was written releases when the work that needed it is done,
+which is as safe and costs room, as below.
+It also releases when it gives the allocation up.
 Then the sample that returns the amount has read the kernel after the memory was charged:
 
 - reserve 80 with 100 available, allocate, fill, release before the next sample:
@@ -332,8 +350,10 @@ the kernel has not charged it, so the next sample does not see it.
 
 The cost is that released room comes back only once per sampling interval,
 so the bytes admitted within one interval cannot exceed the budget, even when the memory is freed at once.
-Between the first write and the release the amount is counted twice, in usage and in `held`;
-that is the conservative side, and plan 004 measures what it costs.
+Between the first write and the release the amount is counted twice, in usage and in `held`.
+Releasing straight after the fill keeps that to about one interval;
+holding the reservation to the end of the work keeps it for as long as the work runs.
+That is the conservative side, and plan 004 measures what it costs.
 
 A `Reservation` has one owner at a time.
 It may be handed to another goroutine, and the owner calls `Release`;
@@ -350,7 +370,7 @@ How a finished sample is published is under [Sampling and states](#sampling-and-
 It returns an error when any of these fails, so no query ever runs before a first sample.
 
 Until plan 004 chooses otherwise, `New` without options uses a sampling interval of 100 ms, a safety margin of 20%,
-a stale age of 10 intervals, a mount check every 10 samples, and no threshold for large reservations.
+a stale age of 10 intervals, and no threshold for large reservations.
 
 A sample is complete only when every read it needs succeeded.
 An incomplete sample publishes nothing and does not move the time of the last success.
@@ -359,11 +379,34 @@ A sample that completes more than the stale age after it began is discarded like
 readings that old must not make the guard healthy again.
 
 Every sample re-reads `/proc/self/cgroup`.
-The levels are resolved again, mount ID test included, when the path changed, when a level's directory or file is gone,
-when a file opened through a kept descriptor is not on its directory's mount,
-and in any case every 10 samples, because a mount placed over the hierarchy can leave every file name readable.
+The mounts are checked once, when the levels are resolved, and a sample does not repeat the check.
+What a resolution yields, the kept descriptors and which levels are visible, is installed only by a sample that succeeds.
+A sample resolves the levels again, mount ID test included, in three cases only:
+when nothing is installed; when the version or the path in `/proc/self/cgroup` differs from the baseline's;
+and when a directory or file can no longer be opened or read through what is installed.
+A sample that resolves again first drops every kept descriptor, and a failed sample installs nothing,
+so once a sample that resolved again has failed, every sample resolves again until one succeeds.
+A sample that fails without having resolved again leaves what is installed in place.
 A sample resolves again at most once; it then starts its readings over, and fails if the second attempt fails too.
-A running guard does not lose terms silently.
+A mount placed after the levels were resolved is not looked for, and neither is a cgroup replaced under the same path;
+both are named under [Known blind spots](#known-blind-spots).
+
+Checking once is the owner's direction, and it is provisional.
+The opens and reads of each rule were measured, on three levels:
+checking every file on every sample and resolving on every tenth takes 83 system calls and 37 µs a sample,
+and checking once takes 44 and 21 µs
+([measured](research/2026-11-26-sample-cost-by-check-level.md) on 6.17, not a target kernel).
+That probe does the input and output of each rule and not its parsing or comparisons, so the times are a low estimate.
+Both are near 0.05% of one processor at 100 ms or below it, so cost does not decide; checking once needs fewer rules.
+Plan 003 observes, under a stated set of operations, whether the mounts a guard depends on change while a process runs.
+If they do, or another side effect shows, the rule goes back to the stricter one.
+Under it a file is checked against its directory's mount wherever it is opened:
+on every sample when files are reopened, and at each resolution when they are kept.
+A file found off that mount makes the sample resolve again at once, within its one attempt,
+and the levels are resolved again every 10 samples in any case.
+The tests of a file covered while a second mount shows the level, and of a cover found within 10 samples, come back with it.
+
+When the levels are resolved again, a running guard does not lose terms silently.
 The baseline is the last successful sample: the path of the process and the cgroup path of every visible level,
 whether or not the level gave a reading.
 A level is the same level whichever mount shows it.
@@ -375,8 +418,10 @@ The files of a level are opened anew for each sample, relative to the level's ve
 Keeping the files themselves open is an optimisation that plan 003 measures; if it is adopted,
 every descriptor is dropped whenever the levels are resolved again, because a descriptor of a removed cgroup still reads.
 A kept file descriptor stays on the mount it was checked on, so a mount placed over its name later does not change what it reads
-(read, not measured; plan 003 measures it).
-The check of a file against its directory's mount is made where the file is opened: on every sample, or at each resolution when files are kept.
+(read, not measured; plan 003 measures it),
+and a kept descriptor of `memory.current` returns the current value on each `pread`
+([measured](research/2026-11-26-sample-cost-by-check-level.md) on 6.17; plan 003 measures the target kernels and the other files).
+The check of a file against its directory's mount is made when the levels are resolved, not when a sample opens the file again.
 
 | State | Entered when | Queries |
 |---|---|---|
@@ -510,18 +555,37 @@ It is the optional safe path for a container without a limit, or under a parent 
 
 The caller can give oomori an upper bound in two forms, and may use both:
 
-- the option `WithMemoryLimit(bytes uint64)` when a guard is created;
+- the option `WithMemoryLimit(bytes uint64)` when a guard is created,
+  or `WithMemoryLimitString(size string)`, which takes a size in the form the variable takes;
 - the environment variable `OOMORI_MEMORY_LIMIT`,
   which also reaches `TotalMemory` and `AvailableMemory`, since they take no arguments.
 
-The variable holds a whole number of bytes in base 10, with no sign, unit or space.
-That is what the Kubernetes downward API writes.
+The variable holds a size: a whole number in base 10, with no sign or space, and optionally a unit after it.
+Units are matched without regard to case.
+
+| Unit | Multiplies by | Example |
+|---|---|---|
+| none, or `B` | 1 | `536870912`, which is what the Kubernetes downward API writes |
+| `Ki`, `Mi`, `Gi`, `Ti`, each also with a final `B` | a power of 1024 | `512Mi`, `512MiB` and `512mib` are 536870912 |
+| `K`, `M`, `G`, `T`, each also with a final `B` | a power of 1000 | `512M`, `512MB` and `512m` are 512000000 |
+
+The owner chose this grammar.
+Kubernetes reads `M` as a power of 1000 and Docker reads `512m` as a power of 1024
+(read: `k8s.io/apimachinery` v0.36.4, `docker/go-units` v0.5.0).
+oomori takes the smaller of the two readings, because the value is an upper bound and a bound that is too low is the safe error.
+With case ignored `m` is mega; the lowercase `m` of Kubernetes, thousandths, cannot be written.
+A fraction such as `1.5Gi` is an error, and so are any other unit, a unit with no number,
+and a product that overflows or is above 2^60 bytes.
+
 Unset or empty means no bound.
 Anything else, 0 included, is an error from `New`, `TotalMemory` and `AvailableMemory`; it is never ignored.
-The option rejects 0 the same way.
+Each option rejects 0 the same way, and a size that does not parse is an error from `New`.
+An empty string given to `WithMemoryLimitString` does not parse:
+only the variable reads empty as no bound, and an option that was passed never means none.
+When several options give a bound the least applies, whatever their order.
 The two functions read the variable on every call, and a guard reads it once, in `New`.
 
-Every bound is an upper bound, so oomori takes the least of what it reads, the variable and the option.
+Every bound is an upper bound, so oomori takes the least of what it reads, the variable and the options.
 A bound never raises a limit that was read.
 [Headroom](#headroom) has the equations: the bound is one more term of the total,
 and for the available amount it is one more level whose usage is that of the process's own level.
@@ -628,7 +692,7 @@ var (
 
 | Call | Behaviour |
 |---|---|
-| `New` | Fails on an invalid option, on a bound it does not accept, from the option or from the environment, on a failed resolution or first sample, and on `memory.use_hierarchy` of 0. Invalid: an interval of 0 or less, a margin that is not at least 0 and below 1, a negative threshold, a stale age below 1 interval, a bound of 0 or above 2^60. |
+| `New` | Fails on an invalid option, on a bound it does not accept, from either option or from the environment, on a failed resolution or first sample, and on `memory.use_hierarchy` of 0. Invalid: an interval of 0 or less, a margin that is not at least 0 and below 1, a negative threshold, a stale age below 1 interval, a bound of 0 or above 2^60. |
 | `Available` | Returns the available amount, in every state; it can be negative. |
 | `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving and without the wait for a fresh sample: false where it would return an error. It changes nothing and is not counted as a rejection. |
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
@@ -671,17 +735,22 @@ and plan 003 implements that.
    Exceeding it throttles and reclaims but does not kill.
    Whether it counts as a limit is undecided;
    it is raised with the owner in [plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).
-4. **The stale age and what a stale guard does.**
-   Provisional: 10 intervals, then reject.
-   Plan 003 measures how often a working system goes degraded, then puts both numbers and the default to the owner.
-5. **How often the mounts are resolved again.**
-   Provisional: `/proc/self/cgroup` on every sample, and the levels on the triggers listed under
-   [Sampling and states](#sampling-and-states), of which the periodic one comes every 10 samples.
-   Plan 004 moves the process and lowers its limit while it runs, and may change this.
+4. **The stale age.**
+   A stale guard rejects by default, by the owner's decision; the other policy admits.
+   The age is provisional: 10 intervals.
+   Plan 003 measures how often a working system goes degraded, then puts the age to the owner.
+5. **Whether checking the mounts once is enough.**
+   Provisional, by the owner's direction: `/proc/self/cgroup` on every sample,
+   and the levels resolved again only on the triggers listed under [Sampling and states](#sampling-and-states).
+   Plan 003 observes the cgroup mounts of a running process in each environment measured, and tests what a kept descriptor reads.
+   Plan 004 moves the process and lowers its limit while it runs.
+   Either may send the rule back to checking on every sample.
 6. **The cost of reading `memory.stat`.**
    On a large hierarchy the read can make the kernel aggregate statistics.
    Whether the file can stay open and be re-read with `pread` is measured in
    [plans/003-sampler-and-guard.md](plans/003-sampler-and-guard.md).
+   On 6.17 a kept descriptor of `memory.current` does return the current value
+   ([measured](research/2026-11-26-sample-cost-by-check-level.md)).
 7. **Swap.**
    Recommendation: do not count swap as available.
    Confirmed with the owner in plan 002.
@@ -727,16 +796,14 @@ These choices were made there; each is the owner's to overturn.
 
 | Decision | Alternative |
 |---|---|
-| A caller releases once the memory was written, in practice when its work is done; the guard keeps the amount held until a sample has seen it. | Release straight after allocating, which leaves unwritten memory in no account. |
-| A stale guard rejects by default. | Keep admitting, or admit everything. |
+| A caller releases once the memory was written: straight after a buffer is filled, or when its work is done; the guard keeps the amount held until a sample has seen it. The owner has seen this and named the filled buffer as the usual case. | Release straight after allocating, which leaves unwritten memory in no account. |
 | `New` returns an error; a `Reservation` is a value type; four named errors. | The interface types of the first sketch. |
-| The bound is `WithMemoryLimit` and `OOMORI_MEMORY_LIMIT`, in bytes, base 10, and a bad value is an error. | Unit suffixes; ignoring a bad value. |
+| A bad value of the bound is an error. | Ignoring it. |
 | The safety margin is a fraction of `total`. | A fraction of the limit of the level with the least headroom. |
 | cgroup v1 with `memory.use_hierarchy` of 0 is refused. | Computing from the leaf alone. |
 | A level is visible only when the kernel reports its directory on the expected mount. | Inferring visibility from the order of `mountinfo`. |
-| Every directory is checked against its mount at each resolution, and every file each time it is opened, which is every sample unless files are kept open. | Checking the directory once, at resolution, and naming a hostile mount layout as a blind spot. That is simpler and cheaper; no container engine measured produces such a layout. |
 | With no visible cgroup level, `New` succeeds on the host terms alone and says so in the statistics. | Returning an error. |
-| A running guard that loses a level, or is moved to a cgroup it cannot read, fails its samples, goes stale and rejects. | Carrying on with the levels that are left. |
+| A running guard that, when its levels are resolved again, has lost one or was moved to a cgroup it cannot read, fails its samples, goes stale and rejects. | Carrying on with the levels that are left. |
 | A reading above 2^60 bytes is an error. | Clamping it. |
 | Without options: 100 ms, 20% margin, stale after 10 intervals, no threshold. | The other end of the owner's starting ranges. |
 | A `Reservation` has one owner; concurrent release of one variable is a caller's error. | An atomic flag inside it, which costs a `go vet` exception. |
