@@ -1,246 +1,385 @@
-// Command samplecost measures what one sample of the cgroup files costs,
-// under each way the design could read them.
+// Command samplecost measures, on a real kernel, how the files of the memory cgroup can be read.
 //
-// It is a measurement tool, not library code: cgroup v2 only,
-// and the levels are joined from /proc/self/cgroup to the mount point given by -mount.
-// Run it under `strace -c` with -n 0 and with -n N;
-// the difference divided by N is the number of system calls of one sample.
+// The modes reopen, reopen-check, kept and resolve time one sample under each way the design could read the files.
+// The mode fresh shows whether a descriptor kept open returns a new value after the process wrote to new memory.
+// The mode mountid compares the mount ID of every directory and file of the levels with the entry in mountinfo.
+// The mode hold keeps the descriptors of the process's own level and prints, for every line on standard input,
+// what each way of reaching a file reads, so that a script can change the cgroup or place a mount in between.
+//
+// It is a measurement tool, not library code.
+// It makes every system call of a sample through the wrappers in this file and counts them there,
+// so the counts need no strace and can be taken in a container that has only this binary.
 package main
 
 import (
-	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
-	"unsafe"
 )
 
-const dirFlags = syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
-const fileFlags = syscall.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+const (
+	dirFlags  = syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	fileFlags = syscall.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 
+	// atCWD is AT_FDCWD, which package syscall does not export.
+	atCWD = -100
+)
+
+// calls counts the system calls the probe makes to read files, by kind.
+// Every open, read and close of the probe goes through the wrappers below, so nothing is left out.
+var calls struct{ openat, read, pread, close int }
+
+// buf is shared by every read: what a read returns is used or copied before the next one.
 var buf = make([]byte, 1<<16)
 
-func check(err error, what string) {
-	if err != nil {
-		fmt.Fprintln(os.Stderr, what+":", err)
+type options struct {
+	mode    string
+	samples int
+	mount   string
+	files   []string
+	path    string
+	deepest int
+	write   int
+}
+
+// level is one directory of a walk, with the mount ID of everything that was opened in it.
+type level struct {
+	cgroup string
+	dir    int
+	dirID  int
+	// files holds a descriptor of every file of the level, and is nil for a level without memory files.
+	files []int
+	// fileIDs is kept for a level without memory files too, for the files it does have.
+	fileIDs []int
+	absent  string
+}
+
+// resolution is one pass of the design's resolution: the levels of the process as the first passing mount shows them.
+type resolution struct {
+	located
+
+	names  []string
+	mount  candidate
+	lines  int
+	levels []level
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "samplecost:", err)
 		os.Exit(1)
 	}
 }
 
-// readAll reads fd to the end and returns the first chunk.
-func readAll(fd int) []byte {
-	n, err := syscall.Read(fd, buf)
-	check(err, "read")
-	for m := n; m > 0; {
-		var tail [4096]byte
-		m, err = syscall.Read(fd, tail[:])
-		check(err, "read")
+func run() error {
+	opt, err := parseFlags()
+	if err != nil {
+		return err
 	}
-	return buf[:n]
+	text, err := readPath("/proc/self/cgroup")
+	if err != nil {
+		return err
+	}
+	if opt.mode == "mountid" {
+		return mountIDs(string(text), opt)
+	}
+
+	r, err := resolve(string(text), opt)
+	if err != nil {
+		return err
+	}
+	r.describe()
+	if len(r.read()) == 0 {
+		return fmt.Errorf("no level under %s has the files %s", r.mount.point, strings.Join(r.names, " "))
+	}
+
+	switch opt.mode {
+	case "fresh":
+		_, err = grow(r, opt.write)
+
+		return err
+	case "hold":
+		return hold(r, opt)
+	default:
+		return timed(r, opt)
+	}
 }
 
-// preadAll reads fd from offset 0 to the end without moving it.
-func preadAll(fd int) []byte {
-	n, err := syscall.Pread(fd, buf, 0)
-	check(err, "pread")
-	off := int64(n)
-	for m := n; m > 0; off += int64(m) {
-		var tail [4096]byte
-		m, err = syscall.Pread(fd, tail[:], off)
-		check(err, "pread")
+func parseFlags() (options, error) {
+	var opt options
+	modes := []string{"reopen", "reopen-check", "kept", "resolve", "fresh", "mountid", "hold"}
+	flags := flag.NewFlagSet("samplecost", flag.ContinueOnError)
+	flags.StringVar(&opt.mode, "mode", "reopen", strings.Join(modes, ", "))
+	flags.IntVar(&opt.samples, "n", 1000, "samples of a timed mode")
+	flags.StringVar(&opt.mount, "mount", "", "use only the cgroup mount at this mount point")
+	names := flags.String("files", "", "comma-separated files of a level, in place of the design's list for the cgroup version")
+	flags.StringVar(&opt.path, "path", "", "cgroup path to use in place of the one in /proc/self/cgroup")
+	flags.IntVar(&opt.deepest, "levels", 0, "read the files of only this many of the deepest directories; 0 reads all")
+	flags.IntVar(&opt.write, "write", 256, "MiB of new memory that fresh, and hold on the line alloc, write to")
+	if err := flags.Parse(os.Args[1:]); err != nil {
+		return opt, err
 	}
-	return buf[:n]
-}
 
-func readPath(path string) []byte {
-	fd, err := syscall.Open(path, fileFlags, 0)
-	check(err, path)
-	b := readAll(fd)
-	syscall.Close(fd)
-	return b
-}
-
-// mountID returns the mnt_id line of /proc/self/fdinfo/<fd>.
-func mountID(fd int) int {
-	b := readPath("/proc/self/fdinfo/" + strconv.Itoa(fd))
-	_, rest, ok := bytes.Cut(b, []byte("mnt_id:"))
-	if !ok {
-		check(fmt.Errorf("no mnt_id"), "fdinfo")
+	if *names != "" {
+		opt.files = strings.Split(*names, ",")
 	}
-	line, _, _ := bytes.Cut(rest, []byte("\n"))
-	id, err := strconv.Atoi(string(bytes.TrimSpace(line)))
-	check(err, "mnt_id")
-	return id
+	if !slices.Contains(modes, opt.mode) {
+		return opt, fmt.Errorf("unknown mode %q", opt.mode)
+	}
+
+	return opt, nil
 }
 
 func openat(dir int, name string, flags int) (int, error) {
-	p, err := syscall.BytePtrFromString(name)
+	calls.openat++
+	fd, err := syscall.Openat(dir, name, flags, 0)
 	if err != nil {
-		return -1, err
+		return -1, fmt.Errorf("open %s: %w", name, err)
 	}
-	fd, _, e := syscall.Syscall6(syscall.SYS_OPENAT, uintptr(dir), uintptr(unsafe.Pointer(p)), uintptr(flags), 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(fd), nil
+
+	return fd, nil
 }
 
-// walk opens the mount point and every component below it, checking the mount of each.
-// It returns the descriptor of every level, the root first.
-func walk(mount string, components []string, wantID int) []int {
-	fd, err := syscall.Open(mount, dirFlags, 0)
-	check(err, mount)
-	dirs := []int{fd}
-	for _, c := range components {
-		if id := mountID(fd); id != wantID {
-			check(fmt.Errorf("mount %d, want %d", id, wantID), c)
-		}
-		fd, err = openat(fd, c, dirFlags)
-		check(err, c)
-		dirs = append(dirs, fd)
-	}
-	if id := mountID(fd); id != wantID {
-		check(fmt.Errorf("mount %d, want %d", id, wantID), "leaf")
-	}
-	return dirs
+func closeFD(fd int) {
+	calls.close++
+	_ = syscall.Close(fd)
 }
 
-func main() {
-	mode := flag.String("mode", "reopen", "reopen, reopen-check, kept, resolve or fresh")
-	n := flag.Int("n", 1000, "samples")
-	mount := flag.String("mount", "/sys/fs/cgroup", "cgroup v2 mount point")
-	names := flag.String("files", "memory.max,memory.current,memory.stat", "files of a level")
-	override := flag.String("path", "", "cgroup path to use in place of the one in /proc/self/cgroup")
-	deepest := flag.Int("levels", 0, "read only this many of the deepest levels; 0 reads all")
-	flag.Parse()
-	files := strings.Split(*names, ",")
+// slurp reads fd to its end: with pread from offset 0, leaving the file position alone, and with read from that position.
+func slurp(fd int, pread bool) ([]byte, error) {
+	n := 0
+	for {
+		if n == len(buf) {
+			buf = append(buf, make([]byte, len(buf))...)
+		}
+		var m int
+		var err error
+		if pread {
+			calls.pread++
+			m, err = syscall.Pread(fd, buf[n:], int64(n))
+		} else {
+			calls.read++
+			m, err = syscall.Read(fd, buf[n:])
+		}
+		if err != nil {
+			return nil, err
+		}
+		if m == 0 {
+			return buf[:n], nil
+		}
+		n += m
+	}
+}
 
-	path := *override
-	for l := range strings.SplitSeq(string(readPath("/proc/self/cgroup")), "\n") {
-		if p, ok := strings.CutPrefix(l, "0::"); ok && path == "" {
-			path = p
+func readPath(path string) ([]byte, error) {
+	fd, err := openat(atCWD, path, fileFlags)
+	if err != nil {
+		return nil, err
+	}
+	b, err := slurp(fd, false)
+	closeFD(fd)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+
+	return b, nil
+}
+
+// mountID asks the kernel which mount an open descriptor is on.
+func mountID(fd int) (int, error) {
+	b, err := readPath("/proc/self/fdinfo/" + strconv.Itoa(fd))
+	if err != nil {
+		return 0, err
+	}
+
+	return parseMountID(string(b))
+}
+
+// walk opens the mount point of c and every directory below it down to the process's own level,
+// each relative to the one before and never through a symbolic link, and opens the files of each level the same way.
+// It records the mount ID of everything it opens and judges none: the caller compares them.
+// The levels it returns hold open descriptors even when it fails.
+func walk(c candidate, names []string, deepest int) ([]level, error) {
+	levels := make([]level, 0, len(c.rest)+1)
+	dir := atCWD
+	for i, name := range append([]string{c.point}, c.rest...) {
+		fd, err := openat(dir, name, dirFlags)
+		if err != nil {
+			return levels, err
+		}
+		dir = fd
+		id, err := mountID(fd)
+		if err != nil {
+			closeFD(fd)
+
+			return levels, fmt.Errorf("mount ID of directory %s: %w", c.level(i), err)
+		}
+		levels = append(levels, level{cgroup: c.level(i), dir: fd, dirID: id})
+		if deepest > 0 && len(c.rest)-i >= deepest {
+			continue
+		}
+		if err := levels[i].open(names); err != nil {
+			return levels, err
 		}
 	}
-	var components []string
-	if path != "/" {
-		components = strings.Split(strings.TrimPrefix(path, "/"), "/")
-	}
-	wantID := -1
-	lines := strings.Split(string(readPath("/proc/self/mountinfo")), "\n")
-	for _, l := range lines {
-		f := strings.Fields(l)
-		if len(f) > 4 && f[4] == *mount && strings.Contains(l, " - cgroup2 ") {
-			wantID, _ = strconv.Atoi(f[0])
-		}
-	}
-	if wantID < 0 {
-		check(fmt.Errorf("no cgroup2 mount at %s", *mount), "mountinfo")
-	}
 
-	// The levels that have memory files, and a kept descriptor of each file.
-	var levels []int
-	var kept [][]int
-	for _, d := range walk(*mount, components, wantID) {
-		var fds []int
-		for _, f := range files {
-			fd, err := openat(d, f, fileFlags)
-			if err != nil {
-				break
+	return levels, nil
+}
+
+func closeLevels(levels []level) {
+	for _, lv := range levels {
+		for _, fd := range lv.files {
+			closeFD(fd)
+		}
+		closeFD(lv.dir)
+	}
+}
+
+// offMount returns an error for the first directory or file that is not on the mount with the ID want.
+func offMount(levels []level, names []string, want int) error {
+	for _, lv := range levels {
+		if lv.dirID != want {
+			return fmt.Errorf("directory %s is on mount %d, not on %d", lv.cgroup, lv.dirID, want)
+		}
+		for i, id := range lv.fileIDs {
+			if id != want {
+				return fmt.Errorf("file %s of %s is on mount %d, not on %d", names[i], lv.cgroup, id, want)
 			}
-			fds = append(fds, fd)
-		}
-		if len(fds) == len(files) {
-			levels = append(levels, d)
-			kept = append(kept, fds)
 		}
 	}
 
-	if len(levels) == 0 {
-		check(fmt.Errorf("no level under %s has %s", *mount, *names), "levels")
+	return nil
+}
+
+// resolve reads mountinfo, walks the first candidate on which every directory and file is on the candidate's own mount,
+// and then reads mountinfo again: the candidate's entry must be there unchanged, or the mounts moved during the walk.
+func resolve(cgroupText string, opt options) (*resolution, error) {
+	first, err := readPath("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
 	}
-	if *deepest > 0 && *deepest < len(levels) {
-		levels, kept = levels[len(levels)-*deepest:], kept[len(kept)-*deepest:]
+	mountinfo := string(first)
+	loc, err := locate(cgroupText, mountinfo, opt.path)
+	if err != nil {
+		return nil, err
 	}
 
-	if *mode == "fresh" {
-		last := kept[len(kept)-1]
-		num := func(b []byte) int64 {
-			v, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-			return v
+	names := opt.names(loc.version)
+	err = fmt.Errorf("no cgroup v%d memory mount shows %s", loc.version, loc.path)
+	for _, c := range loc.cands {
+		if opt.mount != "" && c.point != opt.mount {
+			continue
 		}
-		before := num(preadAll(last[1]))
-		block := make([]byte, 256<<20)
-		for i := 0; i < len(block); i += 4096 {
-			block[i] = 1
+		levels, werr := walk(c, names, opt.deepest)
+		if werr == nil {
+			werr = offMount(levels, names, c.id)
 		}
-		after := num(preadAll(last[1]))
-		fd, err := openat(levels[len(levels)-1], files[1], fileFlags)
-		check(err, files[1])
-		reopened := num(readAll(fd))
-		fmt.Printf("kept descriptor: %d MiB before, %d MiB after writing 256 MiB; a new descriptor reads %d MiB\n",
-			before>>20, after>>20, reopened>>20)
-		_ = block[0]
-		return
+		if werr != nil {
+			closeLevels(levels)
+			err = werr
+
+			continue
+		}
+
+		second, err := readPath("/proc/self/mountinfo")
+		if err == nil && !slices.Contains(parseMountinfo(string(second)), c.mount) {
+			err = fmt.Errorf("the entry of mount %d changed in mountinfo during the walk", c.id)
+		}
+		if err != nil {
+			closeLevels(levels)
+
+			return nil, err
+		}
+
+		lines := strings.Count(mountinfo, "\n")
+
+		return &resolution{located: loc, names: names, mount: c, lines: lines, levels: levels}, nil
 	}
 
-	var ru0, ru1 syscall.Rusage
-	syscall.Getrusage(syscall.RUSAGE_SELF, &ru0)
-	start := time.Now()
-	for i := 0; i < *n; i++ {
-		readPath("/proc/self/cgroup")
-		readPath("/proc/meminfo")
-		switch *mode {
-		case "reopen", "reopen-check":
-			for _, d := range levels {
-				for _, f := range files {
-					fd, err := openat(d, f, fileFlags)
-					check(err, f)
-					if *mode == "reopen-check" && mountID(fd) != wantID {
-						check(fmt.Errorf("file off its mount"), f)
-					}
-					readAll(fd)
-					syscall.Close(fd)
-				}
-			}
-		case "kept":
-			for _, fds := range kept {
-				for _, fd := range fds {
-					preadAll(fd)
-				}
-			}
-		case "resolve":
-			readPath("/proc/self/mountinfo")
-			dirs := walk(*mount, components, wantID)
-			for i, d := range dirs {
-				for _, f := range files {
-					if len(dirs)-i > len(levels) {
-						break
-					}
-					fd, err := openat(d, f, fileFlags)
-					if err != nil {
-						break
-					}
-					mountID(fd)
-					readAll(fd)
-					syscall.Close(fd)
-				}
-				syscall.Close(d)
-			}
-			readPath("/proc/self/mountinfo")
+	return nil, err
+}
+
+func describe(loc located) {
+	which := "the 0:: line"
+	if loc.version == 1 {
+		which = "the line of the memory controller"
+	}
+	fmt.Printf("cgroup v%d by %s of /proc/self/cgroup, path %s\n", loc.version, which, loc.path)
+}
+
+func (o options) names(version int) []string {
+	if o.files != nil {
+		return o.files
+	}
+
+	return filesOf(version).all
+}
+
+// open opens the files of the level and records the mount each is on.
+// A file that does not exist makes it a level without memory files, which is not an error:
+// the real root of cgroup v2 is one, and so is a level without the memory controller.
+func (lv *level) open(names []string) error {
+	for _, name := range names {
+		fd, err := openat(lv.dir, name, fileFlags)
+		if errors.Is(err, syscall.ENOENT) {
+			lv.absent = name
+
+			break
+		}
+		if err != nil {
+			return err
+		}
+		lv.files = append(lv.files, fd)
+		id, err := mountID(fd)
+		if err != nil {
+			return fmt.Errorf("mount ID of file %s of %s: %w", name, lv.cgroup, err)
+		}
+		lv.fileIDs = append(lv.fileIDs, id)
+	}
+	if lv.absent != "" {
+		for _, fd := range lv.files {
+			closeFD(fd)
+		}
+		lv.files = nil
+	}
+
+	return nil
+}
+
+// read returns the levels that have memory files.
+func (r *resolution) read() []level {
+	var read []level
+	for _, lv := range r.levels {
+		if lv.files != nil {
+			read = append(read, lv)
+		}
+	}
+
+	return read
+}
+
+// leaf returns the process's own level.
+func (r *resolution) leaf() level {
+	return r.levels[len(r.levels)-1]
+}
+
+func (r *resolution) describe() {
+	describe(r.located)
+	fmt.Println(r.mount.describe())
+	fmt.Printf("mountinfo has %d lines\n", r.lines)
+	for _, lv := range r.levels {
+		switch {
+		case lv.files != nil:
+			fmt.Printf("level %s: read %s\n", lv.cgroup, strings.Join(r.names, " "))
+		case lv.absent != "":
+			fmt.Printf("level %s: no memory files, %s does not exist\n", lv.cgroup, lv.absent)
 		default:
-			check(fmt.Errorf("unknown mode %q", *mode), "mode")
+			fmt.Printf("level %s: left out by -levels\n", lv.cgroup)
 		}
-	}
-	wall := time.Since(start)
-	syscall.Getrusage(syscall.RUSAGE_SELF, &ru1)
-	cpu := time.Duration(ru1.Utime.Nano()+ru1.Stime.Nano()) - time.Duration(ru0.Utime.Nano()+ru0.Stime.Nano())
-	if *n > 0 {
-		fmt.Printf("mode=%s levels=%d of %d files=%d mountinfo_lines=%d samples=%d wall=%v/sample cpu=%v/sample\n",
-			*mode, len(levels), len(components)+1, len(files), len(lines)-1, *n,
-			wall/time.Duration(*n), cpu/time.Duration(*n))
 	}
 }

@@ -2,7 +2,7 @@
 # Boots an Ubuntu cloud image under QEMU with KVM, installs a single-node Kubernetes cluster in it,
 # and records what a container can see of its memory cgroup: in a pod, and under Docker and Podman.
 #
-# Usage: vm.sh fetch|up|provision|probe|reserved|containers|pressure|automemlimit|ssh|down
+# Usage: vm.sh fetch|up|provision|probe|reserved|containers|pressure|automemlimit|mountid|samplecost|descriptors|ssh|down
 #
 # Needs qemu-system-x86_64, qemu-img, genisoimage, ssh and access to /dev/kvm.
 # Nothing here needs root on the host, and the host's kubeconfig is never touched:
@@ -127,6 +127,30 @@ automemlimit() {
 	guest bash automemlimit.sh | tee "$work/out/automemlimit.txt"
 }
 
+# samplecost_run NAME COMMAND...: runs one part of samplecost.sh in the guest and keeps what it prints under NAME.
+# The probe is built here, without cgo so that it is one static file, because a container has no toolchain to build it.
+# Errors are part of the record, and they are joined to the output in the guest so that each stays in its place.
+samplecost_run() {
+	local out=$work/out/$1.txt
+	shift
+	mkdir -p "$work/bin" "$work/out"
+	(cd "$here/../probe/samplecost" && CGO_ENABLED=0 go build -o "$work/bin/samplecost" .)
+	push "$work/bin/samplecost" "$here/samplecost.sh"
+	guest "$@" '2>&1' | tee "$out"
+}
+
+mountid() {
+	samplecost_run mountid bash samplecost.sh mountid
+}
+
+samplecost() {
+	samplecost_run samplecost bash samplecost.sh cost
+}
+
+descriptors() {
+	samplecost_run descriptors sudo bash samplecost.sh descriptors
+}
+
 down() {
 	[ -f "$work/qemu.pid" ] || return 0
 	kill "$(cat "$work/qemu.pid")" 2>/dev/null || true
@@ -134,7 +158,7 @@ down() {
 }
 
 case ${1:-} in
-fetch | up | provision | probe | reserved | containers | pressure | automemlimit | down) "$1" ;;
+fetch | up | provision | probe | reserved | containers | pressure | automemlimit | mountid | samplecost | descriptors | down) "$1" ;;
 ssh) shift; guest "$@" ;;
 *)
 	sed -n '2,9s/^# \?//p' "$0" >&2
