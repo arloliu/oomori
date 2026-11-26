@@ -56,10 +56,17 @@ and their results agree with that measurement wherever the two overlap.
 - [ ] A Kubernetes v1.23 pod with the kubelet on Docker instead of containerd, and with the cgroupfs driver.
 - [x] `memory.pressure` of a container while an ancestor's limit, not its own, causes the reclaim.
 - [x] Write the research reports and update the visibility table and the blind spots in `docs/design.md`.
-- [ ] Run every verb of `kerneltest/guest/vm.sh` that applies on each guest from a clean checkout;
+- [x] Run every verb of `kerneltest/guest/vm.sh` that applies on each guest from a clean checkout;
       `pressure` applies to the cgroup v2 guest only.
       Record for each verb whether it ran, did not apply or failed.
       The scripts grew while the guests were up, and `node-dump.sh` in its current form has only run on cgroup v1.
+      Record, 2026-11-26, from a new clone and a new guest each:
+      on 6.8 `fetch`, `up`, `provision`, `probe`, `reserved`, `containers`, `pressure` and `automemlimit` ran;
+      on 5.4 the same ran except `pressure`, which did not apply, and Podman inside `containers`, which has no package there.
+      The output supports every statement of the five reports.
+      `reserved.sh` had a race after its restart of the kubelet; it was fixed and run again on both guests,
+      from the working tree and not from a clone, as were the later verbs `mountid`, `samplecost` and `descriptors`
+      ([report](../research/2026-11-26-downward-api-after-kubelet-restart.md)).
 
 ## Verification
 

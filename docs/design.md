@@ -182,7 +182,8 @@ It opens the directory and asks the kernel which mount the directory is on.
    It opens the candidate's mount point, then each further component relative to the directory before it,
    never following a symbolic link, and after every open asks the kernel which mount the open directory is on:
    the mount ID in `/proc/self/fdinfo/` must equal the candidate's mount ID in `mountinfo`
-   (read: both target kernels write the field; not measured, plan 002 measures it).
+   ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md) on 5.4 and 6.8,
+   on the node and in a container that is not privileged).
    A mount covering the candidate, a mount moved over it, a mount placed anywhere on the way down, on the directory itself included,
    and a symbolic link that leads back onto the candidate from elsewhere, all fail this,
    and the candidate then does not show the level.
@@ -287,7 +288,7 @@ These follow from the visibility table and go into the user documentation.
   A mount over one file of a level is then read by a guard that reopens its files,
   and is not read by one that keeps them open;
   a mount over a directory does not reach a kept directory descriptor at all, and is found when the levels are next resolved
-  (read, not measured; plan 003 measures both).
+  ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md) on 5.4 and 6.8, with bind mounts placed by root on the node).
   It takes the right to mount inside the process's mount namespace.
   In the measured runs each container was read once, straight after it started, and had no such mount then;
   whether one appears later is what plan 003 observes.
@@ -397,7 +398,11 @@ checking every file on every sample and resolving on every tenth takes 83 system
 and checking once takes 44 and 21 µs
 ([measured](research/2026-11-26-sample-cost-by-check-level.md) on 6.17, not a target kernel).
 That probe does the input and output of each rule and not its parsing or comparisons, so the times are a low estimate.
-Both are near 0.05% of one processor at 100 ms or below it, so cost does not decide; checking once needs fewer rules.
+With the comparisons done, on 5.4 and 6.8, the stricter rule takes 70 µs a sample on a node and 25 µs in a container,
+and 160 µs on a node with about 1100 lines of `mountinfo`, because a resolution reads that file twice;
+checking once takes 27 µs or less in each case
+([measured](research/2026-11-26-sample-cost-target-kernels.md)).
+The most is 0.16% of one processor at 100 ms, so cost does not decide; checking once needs fewer rules.
 Plan 003 observes, under a stated set of operations, whether the mounts a guard depends on change while a process runs.
 If they do, or another side effect shows, the rule goes back to the stricter one.
 Under it a file is checked against its directory's mount wherever it is opened:
@@ -418,9 +423,8 @@ The files of a level are opened anew for each sample, relative to the level's ve
 Keeping the files themselves open is an optimisation that plan 003 measures; if it is adopted,
 every descriptor is dropped whenever the levels are resolved again, because a descriptor of a removed cgroup still reads.
 A kept file descriptor stays on the mount it was checked on, so a mount placed over its name later does not change what it reads
-(read, not measured; plan 003 measures it),
-and a kept descriptor of `memory.current` returns the current value on each `pread`
-([measured](research/2026-11-26-sample-cost-by-check-level.md) on 6.17; plan 003 measures the target kernels and the other files).
+and a kept descriptor of the limit file, the usage file and `memory.stat` returns the current value on each `pread`
+([measured](research/2026-11-26-mount-id-and-kept-descriptors.md) on 5.4 and 6.8, cgroup v1 and v2).
 The check of a file against its directory's mount is made when the levels are resolved, not when a sample opens the file again.
 
 | State | Entered when | Queries |
@@ -606,6 +610,9 @@ In Kubernetes the pod can pass `limits.memory` through the downward API.
 For a container without a limit the kubelet then gives the allocatable memory of the node,
 which is below the limit of `kubepods.slice`
 ([measured](research/2026-11-25-k8s-reserved-memory.md)).
+A pod created straight after the kubelet restarted with a changed reservation was once handed the value from before the change,
+512 MiB too high ([measured](research/2026-11-26-downward-api-after-kubelet-restart.md) once on 5.4 with Kubernetes v1.23).
+The value is fixed for the life of the container, so a bound from the downward API is only as current as the pod.
 
 ## Go runtime layer
 
@@ -749,8 +756,8 @@ and plan 003 implements that.
    On a large hierarchy the read can make the kernel aggregate statistics.
    Whether the file can stay open and be re-read with `pread` is measured in
    [plans/003-sampler-and-guard.md](plans/003-sampler-and-guard.md).
-   On 6.17 a kept descriptor of `memory.current` does return the current value
-   ([measured](research/2026-11-26-sample-cost-by-check-level.md)).
+   On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
+   ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)); what a read costs on a large hierarchy is still open.
 7. **Swap.**
    Recommendation: do not count swap as available.
    Confirmed with the owner in plan 002.
@@ -774,12 +781,13 @@ and plan 003 implements that.
 11. **The threshold for a large reservation.**
     Implemented in plan 003 with no default, chosen in plan 004.
 12. **Resolution rules that nothing has measured.**
-    Skipping a cgroup v2 level whose `cgroup.controllers` lacks `memory`,
-    and the mount ID test: on both target kernels, against a covered mount, a mount moved over another,
+    That the mount ID can be read, and that it tells a file or directory under a bind mount from the real one, is measured
+    ([report](research/2026-11-26-mount-id-and-kept-descriptors.md)).
+    Still open: skipping a cgroup v2 level whose `cgroup.controllers` lacks `memory`,
+    and the resolver itself against a covered mount, a mount moved over another,
     a mount placed on the way to the directory, a bind mount over one file, a symbolic link back onto the candidate,
     and two candidates that each show part of the path.
     Plan 002 tests each on fixtures and on a real kernel.
-    If the mount ID cannot be read on a target kernel, the resolver has no sound basis and the owner decides what replaces it.
 13. **Memory released before it was written.**
     How large the blind spot is with `GOMEMLIMIT` unset, and whether the Go runtime layer closes it when set.
     Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).

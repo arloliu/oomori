@@ -57,6 +57,8 @@ It is 104857600 below the limit of `kubepods.slice`, which is 100 MiB.
    It is the only way found so far for a cgroup v2 container to learn of this limit,
    and it needs the pod specification to pass it in.
 
+A later run qualifies conclusion 3: see [2026-11-26-downward-api-after-kubelet-restart.md](2026-11-26-downward-api-after-kubelet-restart.md).
+
 ## Limits
 
 - One reservation size and one way of setting it; `kubeReserved` and eviction thresholds were not varied.

@@ -1,6 +1,6 @@
 # 002 — cgroup resolution, total memory and available memory
 
-- Status: todo
+- Status: wip
 
 ## Goal
 
@@ -28,10 +28,11 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
 
 ## Steps
 
-- [ ] First, before any resolver code: on both target kernels, in the guests of plan 001,
+- [x] First, before any resolver code: on both target kernels, in the guests of plan 001,
       on the node and inside a container that is not privileged,
       open a cgroup directory and one of its files and compare the mount ID in `/proc/self/fdinfo` with `mountinfo`.
       The resolver in the design rests on this; if it cannot be read, stop and take the design back to the owner.
+      It can be read, and it matches, in all four places ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)).
 - [ ] Parsers for `/proc/self/cgroup`, mountinfo, the `fdinfo` of an open file, `memory.stat`, the limit and usage files,
       `cgroup.controllers`, `memory.use_hierarchy` and `/proc/meminfo`.
       Each takes a reader or a directory, bounds what it reads, has a fuzz target,

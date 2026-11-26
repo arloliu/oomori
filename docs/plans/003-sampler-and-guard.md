@@ -1,6 +1,6 @@
 # 003 — Sampler, reservations and the guard's query path
 
-- Status: todo
+- Status: wip
 
 ## Goal
 
@@ -53,12 +53,14 @@ plan 004 may change it, and this plan's verification is then run again.
       Before a descriptor is kept open, check on both target kernels that `pread` returns the new value
       after the limit, the usage and `memory.stat` changed,
       and that it still reads the real file after a mount is placed over the file's name.
+      Both checks are done, and a kept descriptor passes them on 5.4 and 6.8
+      ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)); the cost comparison at five levels is not.
 - [ ] Query path benchmarks: `Available`, `CanAllocate`, and `TryReserve` with `Release`, from 1 to 64 goroutines.
       Successful and rejected reservations are reported apart:
       released room returns once per interval, so a loop that mostly rejects must not pass for reservation throughput.
 - [ ] Go runtime signal: the sampled `runtime/metrics` values against a synchronous `metrics.Read`,
       under bursts of allocation; the cost of `metrics.Read`.
-- [ ] Extend `kerneltest/probe/samplecost` before it is run on the target kernels.
+- [x] Extend `kerneltest/probe/samplecost` before it is run on the target kernels.
       It reads cgroup v2 only; cgroup v1 needs the `memory` line of `/proc/self/cgroup`, the cgroup v1 mount that carries `memory`
       with its root field taken off the path, and the file names of cgroup v1.
       The files of a level become the list in the design, and the resolve mode compares what it reads as the design says.
@@ -69,6 +71,10 @@ plan 004 may change it, and this plan's verification is then run again.
       measure a cgroup replaced under an unchanged path;
       and repeat the cost run on both target kernels.
       Put any side effect to the owner; the design names the rule it goes back to.
+      Done so far: the reads after a mount over a file and over a directory
+      ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)),
+      and the cost run on both target kernels ([report](../research/2026-11-26-sample-cost-target-kernels.md)).
+      Not done: the observer, and a cgroup replaced under an unchanged path.
 - [ ] How often a working system goes degraded, at both intervals, over an hour of load.
       Put the result and the stale age to the owner, and record the answer in `docs/design.md`.
       The default policy is decided: a stale guard rejects.
