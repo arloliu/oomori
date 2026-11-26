@@ -37,7 +37,11 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
       `cgroup.controllers`, `memory.use_hierarchy` and `/proc/meminfo`.
       Each takes a reader or a directory, bounds what it reads, has a fuzz target,
       and has fixtures named after the kernel they came from.
-- [ ] Resolution, step by step as the design lists it: which version, the path, the candidates, which levels are visible.
+      Written, with a fuzz target each; two fixtures are still owed before this is ticked.
+      The text of `fdinfo` was not recorded on 5.4 or 6.8: its fixture is from 6.17, and the other inputs are written by hand.
+      The `mountinfo` fixtures hold the cgroup lines only; a whole file was parsed on 6.17 alone.
+      The guest runs further down record both on the target kernels.
+- [x] Resolution, step by step as the design lists it: which version, the path, the candidates, which levels are visible.
       The mount ID of a directory comes through a seam, so a fixture states which mount each directory is on.
       Fixtures: cgroup v1, cgroup v2, the hybrid layout of Ubuntu 20.04 with and without its cgroup v1 memory mount,
       a container in its own namespace, a container in the host's namespace, a systemd service under slices,
@@ -51,15 +55,15 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
       a root field that is not a prefix of the path, a root field of `/..` beside a normal mount and as the only mount,
       a process path with `..`, a controller list such as `memory,hugetlb`,
       a path with an escaped space, and no cgroup mount at all.
-- [ ] Level reading: both "no limit" forms, the cgroup v1 limit as the lesser of two fields at every level,
+- [x] Level reading: both "no limit" forms, the cgroup v1 limit as the lesser of two fields at every level,
       and the two expected absences by the exact test the design gives;
       any other missing or unreadable file, and a missing key in `memory.stat`, is an error.
-- [ ] The arithmetic rules: clamping every subtraction at zero, the kB conversion with its overflow check,
+- [x] The arithmetic rules: clamping every subtraction at zero, the kB conversion with its overflow check,
       a reading above 2^60 refused, and `MemAvailable` capped at `MemTotal`.
-- [ ] `TotalMemory` and `AvailableMemory` on those fixtures, with the cases under Verification.
-- [ ] The bound from `OOMORI_MEMORY_LIMIT` for both functions, with the units, the format and the errors the design states.
+- [x] `TotalMemory` and `AvailableMemory` on those fixtures, with the cases under Verification.
+- [x] The bound from `OOMORI_MEMORY_LIMIT` for both functions, with the units, the format and the errors the design states.
       The size parser has a fuzz target.
-- [ ] Refuse cgroup v1 with `memory.use_hierarchy` of 0.
+- [x] Refuse cgroup v1 with `memory.use_hierarchy` of 0.
 - [ ] On both target kernels, in the guests of plan 001, with oomori's own resolver:
       that the mount ID of an open directory and of an open file can be read and matches `mountinfo`;
       a cgroup v2 level without the memory controller; a covered mount; a mount moved over another;
@@ -71,7 +75,7 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
       `docs/design.md` has the recommendations.
 - [ ] Add oomori's two functions, and `memlimit`'s own fallback composed with its cgroup reader,
       to the real-kernel `automemlimit` comparison from plan 001.
-- [ ] Create `README.md` and `doc.go`, and write the Godoc of the exported functions.
+- [x] Create `README.md` and `doc.go`, and write the Godoc of the exported functions.
 
 ## Verification
 
