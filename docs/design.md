@@ -15,15 +15,17 @@ Each claim about the kernel or about another library carries one of three labels
 ```
 background sampler (every 100–250 ms)
   ├─ cgroup levels: limit, usage, inactive file pages
-  ├─ host: MemAvailable from /proc/meminfo
+  ├─ host: MemTotal and MemAvailable from /proc/meminfo
   └─ Go runtime: runtime/metrics
-        ↓ computes the budget, stores it in an atomic snapshot
-query path (no file read, no system call, no allocation)
-  CanAllocate(n): budget − reserved ≥ n
-  TryReserve(n) : same test, then adds n to reserved with compare-and-swap
+        ↓ computes the budget and applies the change to one atomic number
+query path (one or two atomic loads; no file read, no system call, no allocation, no lock)
+  Available()   : reads the number
+  CanAllocate(n): number ≥ n
+  TryReserve(n) : the same test and the subtraction, in one compare-and-swap
 ```
 
-The sampler is the only code that reads `/proc` and the cgroup files.
+The sampler is the only code that reads `/proc` and the cgroup files, and one goroutine runs it.
+A large reservation asks that goroutine for a fresh sample and waits; see [Large allocations](#large-allocations).
 
 ## Three quantities
 
@@ -31,37 +33,95 @@ The design uses three different amounts of memory, and they must not share a nam
 
 | Name | Definition | Where it lives |
 |---|---|---|
-| raw available | the least headroom over every visible cgroup level and the host | computed by the sampler; returned by `AvailableMemory` |
-| budget | the lesser of raw available and the Go runtime headroom, minus the safety margin | stored in the snapshot |
-| available | budget minus reserved | computed on the query path; returned by `Guard.Available` |
+| raw available | the least headroom over every visible cgroup level, the host and the caller's bound | computed by the sampler; returned by `AvailableMemory` |
+| budget | the lesser of raw available and the Go runtime headroom, minus the safety margin | kept by the sampler |
+| available | budget minus held | one atomic number; returned by `Guard.Available` |
 
-`reserved` is a separate atomic counter, not part of the snapshot.
-A reservation adds to it and a release subtracts from it, so it is subtracted exactly once, at query time.
+`held` is everything reserved and not yet handed back to the sampler; [Reservations](#reservations) defines it.
 
-The safety margin is taken here as a fraction of the limit of the tightest level, 15–20% to start.
-That base is itself an [open question](#open-questions).
+## Arithmetic
+
+All amounts are bytes.
+Readings are `uint64`; the budget and the available amount are `int64`, because they can be negative.
+
+- **No limit** is recognised before any arithmetic.
+  cgroup v2 writes `max`.
+  cgroup v1 writes the top of the `int64` range rounded down to the page size,
+  which is `9223372036854771712` with 4 KiB pages (measured) and a different number with other page sizes (read);
+  oomori treats any cgroup v1 value of 2^62 or more as no limit, so the test does not depend on the page size.
+- A level with no limit contributes nothing to a minimum.
+- On cgroup v1 the limit of a level is the lesser of `memory.limit_in_bytes` and `hierarchical_memory_limit`,
+  at every visible level, each tested for "no limit" first.
+  The level has no limit only when both have none.
+- Every subtraction of readings clamps at zero.
+  Two files are never read at the same instant, so inactive file pages can exceed usage,
+  and usage can exceed a limit that was just lowered.
+- `/proc/meminfo` reports kB, which is 1024 bytes; a product that does not fit `uint64` is an error.
+  A missing `MemTotal` or `MemAvailable`, or another unit, is an error.
+- A key that a formula needs and `memory.stat` lacks is an error, never 0 and never "no limit":
+  `inactive_file` on cgroup v2, `total_inactive_file` and `hierarchical_memory_limit` on cgroup v1.
+- The checks on units and on the size of a reading apply to the keys the formulas use, and to nothing else in those files.
+  `/proc/meminfo` has lines without a unit and lines larger than any memory,
+  and a cgroup v1 `memory.stat` on a node with swap accounting has `hierarchical_memsw_limit` at the "no limit" value (read);
+  a parser that judged every line would fail on a healthy system.
+- A reading above 2^60 bytes that is not a "no limit" value is an error, and so is a bound above 2^60.
+  No machine has that much.
+  Rejecting is the conservative choice: clamping two large operands to the same ceiling would cancel a real difference between them.
+  Within that domain no sum or difference in this document can leave the `int64` range:
+  the total, the margin and what is held are each at most 2^60, so the budget and the available amount stay within ±2^61.
+- The safety margin is computed in whole numbers.
+  The fraction is validated once, as `fraction >= 0 && fraction < 1`, a test that a NaN fails,
+  and rounded to the nearest part per million, `parts`.
+  The margin is `(total / 1000000) × parts + ((total mod 1000000) × parts) / 1000000`,
+  which is `total × parts / 1000000` rounded down, without an intermediate value that could overflow.
+  No floating-point value is converted to an integer while sampling,
+  because that conversion gives different results on different architectures when it overflows.
 
 ## Headroom
 
-For every cgroup level `i` the process can see, from the leaf upwards:
+For every cgroup level `i` the process can see, from its own level upwards:
 
 ```
-workingSet_i = usage_i − inactiveFile_i
-headroom_i   = limit_i − workingSet_i      (the level is skipped when it has no limit)
+workingSet_i = usage_i − inactiveFile_i          (0 when inactiveFile_i ≥ usage_i)
+headroom_i   = limit_i − workingSet_i            (0 when workingSet_i ≥ limit_i; no term when the level has no limit)
 ```
 
-The host adds `headroom_host = MemAvailable`.
+The usage that goes with a limit is the usage of the same level.
 
 ```
-rawAvailable = min(headroom of every visible level, headroom_host)
+headroom_host  = min(MemAvailable, MemTotal)
+headroom_bound = bound − workingSet_own          (only when the caller supplied a bound; 0 when workingSet_own ≥ bound)
+rawAvailable   = min(headroom_i of every limited level, headroom_host, headroom_bound)
+total          = min(MemTotal, limit_i of every limited level, bound)
 ```
 
-The Go runtime adds `headroom_go = GOMEMLIMIT − (total − released)`, skipped when no limit is set.
-How this layer should be judged is an [open question](#open-questions).
+`workingSet_own` is the working set of the lowest cgroup level that gave a usage reading:
+the process's own level, or the nearest level above it when its own has no memory files.
+Where no level gave one, on Linux or on another platform, it is `MemTotal − MemAvailable`,
+the used memory of the whole machine.
+Because of the clamp on `headroom_host`, the raw available amount never exceeds the total.
+
+The Go runtime layer:
 
 ```
-budget = min(rawAvailable, headroom_go) − safetyMargin
+used_go     = total − released                   (runtime/metrics; 0 when released ≥ total)
+headroom_go = GOMEMLIMIT − used_go               (0 when used_go ≥ GOMEMLIMIT; no term when GOMEMLIMIT is unset)
 ```
+
+`/gc/gomemlimit:bytes` is read on every sample, so a limit changed at run time takes effect on the next one.
+It reads `math.MaxInt64` when no limit is set (read), and that value means the layer has no term.
+This counts garbage not yet collected as used; whether that is too strict is an [open question](#open-questions).
+
+```
+safetyMargin = total × parts / 1000000           (rounded down; parts is the fraction in parts per million, 200000 by default)
+budget       = min(rawAvailable, headroom_go) − safetyMargin
+```
+
+The margin's base is `total` in every topology: with no cgroup limit it is the memory of the machine,
+and with a caller's bound below every limit it is the bound.
+Plan 004 may find a better base.
+
+"Tightest", in this document and in the statistics, means the term with the least headroom, not the lowest limit.
 
 ## What is visible depends on the deployment
 
@@ -70,27 +130,11 @@ budget = min(rawAvailable, headroom_go) − safetyMargin
 | process or systemd service on the host | every level | read per level | read per level | cgroup v2: [measured](research/2026-11-25-cgroup-v2-host-observations.md) on 6.17, host only; cgroup v1: every level was read from the node on 5.4 in the [pod](research/2026-11-25-k8s-1.23-pod-visibility.md) and [Docker](research/2026-11-25-docker-podman-visibility.md) measurements |
 | cgroup v1 container or pod, privileged or not | its own level only | `hierarchical_memory_limit` gives the least limit of the whole hierarchy | not visible | [measured](research/2026-11-25-k8s-1.23-pod-visibility.md) on 5.4 in a Kubernetes v1.23 pod with containerd and the systemd cgroup driver; [earlier](research/2026-11-24-cgroup-v1-container-visibility.md) on 5.4 and 6.1 with mounts set up by hand |
 | cgroup v2 container or pod in its own cgroup namespace | its own level only | not visible | not visible | [measured](research/2026-11-25-k8s-1.31-pod-visibility.md) on 6.8 in a Kubernetes v1.31 pod, and [under Docker and Podman](research/2026-11-25-docker-podman-visibility.md) |
-| cgroup v2 container in the cgroup namespace of the host | every level | read per level | read per level | the same two measurements: a privileged pod under containerd, and `--cgroupns=host` under Docker and Podman |
+| cgroup v2 container in the cgroup namespace of the host, with the whole hierarchy mounted | every level | read per level | read per level | the same two measurements: a privileged pod under containerd, and `--cgroupns=host` under Docker and Podman |
 
-Inside a container with a single visible level the formula reduces to:
-
-```
-limit        = v1: min(memory.limit_in_bytes, hierarchical_memory_limit)
-               v2: memory.max
-headroom     = limit − workingSet of the visible level
-rawAvailable = min(headroom, MemAvailable)
-```
-
-One rule finds the directory in every measured case:
-take the path from `/proc/self/cgroup` relative to the root field of the mount, then join it to the mount point.
-
-| Measured case | Path in `/proc/self/cgroup` | Root field of the mount | Result |
-|---|---|---|---|
-| own cgroup namespace, cgroup v1 or v2 | `/` | `/` | the mount point |
-| namespace of the host, cgroup v2 | the path as the node sees it | `/` | that path under the mount point |
-| namespace of the host, cgroup v1 | the path as the node sees it | that same path | the mount point |
-
-Joining the path to the mount point without the first step gives a directory that does not exist in the third case.
+Visibility follows what the cgroup mount shows, not the cgroup namespace alone.
+A process in the cgroup namespace of the host whose mount shows only its own directory sees one level:
+that is every cgroup v1 container measured, and any process whose mount point is covered by a bind mount of its own level.
 
 Which namespace a container gets is the engine's choice and cannot be inferred:
 under containerd a privileged cgroup v2 pod shares the namespace of the node,
@@ -104,6 +148,98 @@ Rootless Docker and a kubelet on Docker are unverified;
 [plans/001-real-kernel-harness.md](plans/001-real-kernel-harness.md) covers them.
 Podman on cgroup v1 is unverified and will stay so: the owner decided not to measure it.
 
+## Resolving the cgroup directory
+
+Which mount a process sees at a path cannot be told from the order of `/proc/self/mountinfo`:
+a mount can be moved over another, and the entries do not follow.
+So oomori does not infer visibility.
+It opens the directory and asks the kernel which mount the directory is on.
+
+1. **Which version.**
+   `/proc/self/cgroup` alone decides.
+   Controllers are matched as whole names in a comma-separated list, there and in the mount options alike.
+   A line for the `memory` controller means cgroup v1, and the mounts that count are cgroup v1 mounts carrying `memory`.
+   This is so on the hybrid layout too, where a cgroup v2 mount exists beside them with no controllers
+   ([measured](research/2026-11-25-automemlimit-real-kernels.md) on Ubuntu 20.04); oomori never falls back from one to the other.
+   Otherwise a `0::` line means cgroup v2.
+   Neither line means no cgroup level is visible.
+2. **The path.**
+   The path from that line must start with `/` and have no `.` or `..` component; otherwise the resolution fails.
+   The kernel writes `..` there when a process was moved outside the root of its cgroup namespace (read).
+3. **Candidates.**
+   The mounts of the needed kind in `/proc/self/mountinfo`, with its octal escapes decoded,
+   whose root field is `/` or a prefix of the process's path by whole path components,
+   so that `/foo` is a prefix of `/foo/bar` and not of `/foobar`.
+   An entry whose root field or mount point has a `.` or `..` component is not a candidate, and is skipped without an error:
+   a container that also mounts the hierarchy of its host gets such a root field for that mount (read).
+4. **Which levels are visible.**
+   The levels of the process are its own cgroup and every cgroup above it, up to the root: each prefix of its path.
+   A candidate shows a level when the candidate's root field is a prefix of the level's path
+   and the walk below reaches the level's directory.
+   A candidate supplies a level when it shows it and every file the level needs passes the check on files below.
+
+   The walk never trusts a path string.
+   It opens the candidate's mount point, then each further component relative to the directory before it,
+   never following a symbolic link, and after every open asks the kernel which mount the open directory is on:
+   the mount ID in `/proc/self/fdinfo/` must equal the candidate's mount ID in `mountinfo`
+   (read: both target kernels write the field; not measured, plan 002 measures it).
+   A mount covering the candidate, a mount moved over it, a mount placed anywhere on the way down, on the directory itself included,
+   and a symbolic link that leads back onto the candidate from elsewhere, all fail this,
+   and the candidate then does not show the level.
+   Then `mountinfo` is read again.
+   When the entry of a candidate that was walked is missing or changed there, the mounts moved during the walk and the resolution fails;
+   that is never taken to mean that a level is not visible.
+   The open directory pins its mount, so a mount ID that was freed and given to another mount in between cannot pass.
+
+   The descriptor of a verified directory is kept until the levels are resolved again.
+   A level's files are opened relative to it, never by path, without following a symbolic link,
+   and each opened file must be on the same mount as its directory, since a bind mount can cover a single file.
+   A candidate with a file that is not is rejected as the source of that level, and the next candidate is tried.
+   The files in question are every one the level is read through:
+   `cgroup.controllers`, the limit, the usage and `memory.stat`, and `memory.use_hierarchy` on cgroup v1.
+
+   A level is visible when some candidate shows it, and it is read through the first candidate that supplies it,
+   whatever the order of the candidates.
+   When a level is visible and no candidate supplies it, the read fails:
+   the level is not dropped, and the result does not fall back to the host terms.
+   A level whose candidate is hidden for the leaf can still be read for the parent, when the parent's directory passes.
+   When the mount ID of an open directory or file cannot be read or parsed, the resolution fails;
+   it is never taken to mean that the level is not visible.
+
+   | Measured case | Path in `/proc/self/cgroup` | Root field of the mount | Directory of the own level |
+   |---|---|---|---|
+   | own cgroup namespace, cgroup v1 or v2 | `/` | `/` | the mount point |
+   | namespace of the host, cgroup v2 | the path as the node sees it | `/` | that path under the mount point |
+   | namespace of the host, cgroup v1 container | the path as the node sees it | that same path | the mount point |
+
+   Joining the root field's remainder to the mount point gave an existing directory in all 41 container cases and in every pod
+   ([report](research/2026-11-25-docker-podman-visibility.md)); the mount ID test was not part of those runs.
+5. **Levels that are not visible.**
+   The result uses the levels that are visible and says in the statistics which they are:
+   how many, whether the process's own level is among them, and whether any gave a reading.
+   When none is visible, only the host terms apply.
+   At `New` neither case is an error; each is a blind spot when a limit exists on a level the process cannot reach.
+   A running guard is stricter, as [Sampling and states](#sampling-and-states) says.
+6. **A missing file.**
+   On cgroup v2 every visible level must have a readable `cgroup.controllers`; if not, the read fails.
+   A level whose `cgroup.controllers` does not list `memory` has no memory files and is skipped (read, not measured; plan 002 measures it).
+   Otherwise the level's `memory.max`, `memory.current` and `memory.stat` must be readable, with one exception:
+   at the mount point of a mount whose root field is `/`, when `memory.max` and `memory.current` both do not exist,
+   the level is the real root of the hierarchy and is skipped (measured on 6.8 and 6.17).
+   The root of a cgroup namespace sits at such a mount point too, and there the files exist and are read
+   ([measured](research/2026-11-25-k8s-1.31-pod-visibility.md)); existence of the files, not the mount, decides.
+   On cgroup v1 every visible level's files must be readable.
+   Any other missing or unreadable file fails the read.
+   A failed read is never taken as "no limit".
+   When every visible level was skipped, only the host terms apply.
+7. **`memory.use_hierarchy`.**
+   On cgroup v1 an ancestor's limit applies only when it is 1 (measured on 5.4), which is what systemd sets.
+   oomori reads it at every visible level and refuses to run when any reads 0:
+   `New` and the two functions return an error, and a running guard's sample fails.
+   No arithmetic is defined for that configuration.
+
+A failed resolution is an error, never "no limit".
+
 ## Known blind spots
 
 These follow from the visibility table and go into the user documentation.
@@ -113,7 +249,7 @@ These follow from the visibility table and go into the user documentation.
   The process's own usage is only a lower bound of the ancestor's usage, so the headroom is optimistic.
   Only the safety margin covers this.
 - The usage of other pods on the node shows up only in the host-wide `MemAvailable`.
-- On cgroup v2 an ancestor's limit is not visible from inside a container that has its own cgroup namespace
+- On cgroup v2 an ancestor's limit is not visible to a process whose mount shows only its own level
   ([measured](research/2026-11-25-k8s-1.31-pod-visibility.md) on 6.8).
   `memory.stat` has no counterpart of `hierarchical_memory_limit`,
   and no other file in the cgroup directory reports an ancestor's limit.
@@ -128,38 +264,177 @@ These follow from the visibility table and go into the user documentation.
   On cgroup v1 a container without a limit still finds it in `hierarchical_memory_limit`.
   On cgroup v2 it finds nothing, and the total oomori computes is too high by the reserved amount.
   For this case the caller can supply the limit; see [A limit supplied by the caller](#a-limit-supplied-by-the-caller).
-- cgroup v1 with `memory.use_hierarchy` set to 0 is not handled.
-  oomori assumes it is 1, which is what systemd sets at boot on the target.
+- cgroup v1 with `memory.use_hierarchy` set to 0 is refused, not handled;
+  see [Resolving the cgroup directory](#resolving-the-cgroup-directory).
+- A bound supplied through the environment is read once and never changes.
+  A process's environment is fixed when it starts (read),
+  so a later change on the node reaches the process only when it is restarted.
+- Memory that was allocated and not yet written is in no account once its reservation is released.
+  The kernel charges a page when it is first written, and the Go runtime can hand out fresh pages unwritten (read).
+  With `GOMEMLIMIT` set the Go runtime layer counts such memory, which helps only when that layer is the tighter term;
+  when a cgroup level or the host is tighter, and always without `GOMEMLIMIT`, nothing counts it.
+  This is why a reservation is released after the memory was written, not after it was allocated.
+- A bound on a process outside any cgroup is compared with the used memory of the whole machine,
+  so other programs' usage counts against it.
+- A level hidden by another mount cannot be read unless a second mount shows it.
+  That holds for the leaf and for a level in the middle, on cgroup v1 and v2 alike:
+  on cgroup v1 `hierarchical_memory_limit` of a readable ancestor covers that ancestor and those above it, never a level below.
+  A guard created in that state runs on the levels it can read, or on the host terms alone when it can read none.
+- A process moved to a cgroup whose own level no mount shows:
+  a running guard fails its samples then and ends up stale.
 
 ## cgroup files
 
 | | cgroup v2 | cgroup v1 |
 |---|---|---|
 | path | the `0::` line of `/proc/self/cgroup`, plus mountinfo | the line of the `memory` controller, plus mountinfo |
-| mount point | the last mountinfo entry for the mount point ([measured](research/2026-11-25-automemlimit-real-kernels.md) on 6.8: a covered mount was resolved by the releases that handle it) | the last mountinfo entry for the mount point (measured) |
-| limit | `memory.max`; `max` means no limit | the lesser of `memory.limit_in_bytes` and `hierarchical_memory_limit`; `9223372036854771712` means no limit (measured) |
+| mount | see [Resolving the cgroup directory](#resolving-the-cgroup-directory) | the same |
+| limit | `memory.max`; `max` means no limit | the lesser of `memory.limit_in_bytes` and `hierarchical_memory_limit` at every level; see [Arithmetic](#arithmetic) for "no limit" |
 | usage | `memory.current` | `memory.usage_in_bytes` |
 | page cache | `inactive_file` in `memory.stat` | `total_inactive_file` in `memory.stat` |
-| kill count | `oom_kill` in `memory.events` | `memory.oom_control` (unverified across kernel versions) |
-| root cgroup | the real root has no `memory.max` or `memory.current` (measured on 6.17 and 6.8); the root of a cgroup namespace has them, and `/proc/self/cgroup` reads `0::/` there (measured on 6.8) | the files exist but describe the whole machine (unverified) |
+| kill count | `oom_kill` in `memory.events` | `oom_kill` in `memory.oom_control` ([measured](research/2026-11-25-k8s-1.23-pod-visibility.md) on 5.4; other kernels unverified) |
+| root cgroup | the real root has no `memory.max` or `memory.current` (measured on 6.17 and 6.8); the root of a cgroup namespace has them, and `/proc/self/cgroup` reads `0::/` there (measured on 6.8) | the files exist, with no limit and the usage of the whole machine ([measured](research/2026-11-25-k8s-1.23-pod-visibility.md) on 5.4) |
 | ancestor limits apply | always | only when `memory.use_hierarchy` of the root is 1 (measured on 5.4) |
 
-The rule for a missing limit file is: read it when it exists, treat the level as unlimited when it does not.
-
-The cgroup v1 "no limit" value is the top of the `int64` range rounded down to the page size.
-
-When a later mount covers an earlier one at the same mount point, the later one is what the process sees.
 `automemlimit` v0.7.4 fails on a covered mount on both cgroup versions and v0.7.5 on cgroup v1;
 v1.0.2 resolves it on both ([measured](research/2026-11-25-automemlimit-real-kernels.md) on 5.4 and 6.8).
+That run shows a later mount changes what is read; it does not show which entry a resolver should pick.
 
 systemd writes `MemoryMax=` to `memory.max` and `MemoryHigh=` to `memory.high`.
 A service's limit is on the leaf and a slice's limit is on an ancestor, so walking up on the host covers both.
 
+## Reservations
+
+One atomic number holds the available amount, `budget − held`.
+
+- `TryReserve(n)` loads the number, fails when it is less than `n`,
+  and otherwise swaps in the number minus `n`; it retries when the swap loses.
+  The test and the subtraction are one step, so two callers can never both pass against room that only one of them fits in.
+- `Release` does not give the amount back at once.
+  It adds it to a second atomic number, `pending`.
+- The sampler, when it starts a sample, takes what is in `pending`.
+  When that sample is published it adds to the available amount, in one step,
+  the change in budget plus what it took.
+  A sample that fails puts what it took back into `pending` and publishes nothing.
+
+So an amount stays in `held` from the reservation until a sample that began after its release is published.
+
+A caller releases when the memory it reserved for has been written, which in practice is when the work that needed it is done,
+or when it gives the allocation up.
+Then the sample that returns the amount has read the kernel after the memory was charged:
+
+- reserve 80 with 100 available, allocate, fill, release before the next sample:
+  the 80 stays held, and a second request for 80 is rejected until a sample has seen the usage;
+- reserve 80 and allocate late: the 80 stays held across every sample in between.
+
+A release that comes before the memory was written is the blind spot named under [Known blind spots](#known-blind-spots):
+the kernel has not charged it, so the next sample does not see it.
+
+The cost is that released room comes back only once per sampling interval,
+so the bytes admitted within one interval cannot exceed the budget, even when the memory is freed at once.
+Between the first write and the release the amount is counted twice, in usage and in `held`;
+that is the conservative side, and plan 004 measures what it costs.
+
+A `Reservation` has one owner at a time.
+It may be handed to another goroutine, and the owner calls `Release`;
+two goroutines releasing the same variable at once is a caller's error.
+It holds no atomic field, so copying it is not flagged by `go vet`, and releasing two copies is likewise a caller's error.
+
+There is one sampler goroutine.
+It alone takes samples, on its timer and on request, so samples never overlap and never finish out of order.
+How a finished sample is published is under [Sampling and states](#sampling-and-states).
+
+## Sampling and states
+
+`New` validates its options and the environment, resolves the cgroup directory and takes one sample before it returns.
+It returns an error when any of these fails, so no query ever runs before a first sample.
+
+Until plan 004 chooses otherwise, `New` without options uses a sampling interval of 100 ms, a safety margin of 20%,
+a stale age of 10 intervals, a mount check every 10 samples, and no threshold for large reservations.
+
+A sample is complete only when every read it needs succeeded.
+An incomplete sample publishes nothing and does not move the time of the last success.
+The time of a sample is the moment it began.
+A sample that completes more than the stale age after it began is discarded like a failed one:
+readings that old must not make the guard healthy again.
+
+Every sample re-reads `/proc/self/cgroup`.
+The levels are resolved again, mount ID test included, when the path changed, when a level's directory or file is gone,
+when a file opened through a kept descriptor is not on its directory's mount,
+and in any case every 10 samples, because a mount placed over the hierarchy can leave every file name readable.
+A sample resolves again at most once; it then starts its readings over, and fails if the second attempt fails too.
+A running guard does not lose terms silently.
+The baseline is the last successful sample: the path of the process and the cgroup path of every visible level,
+whether or not the level gave a reading.
+A level is the same level whichever mount shows it.
+A sample fails when a level of the baseline that is still on the process's path, as its own cgroup or one above it, is not visible;
+and when the path changed and the process's own level is not visible.
+Between them these cover a guard that had visible levels and now has none.
+A failed sample never becomes the baseline.
+The files of a level are opened anew for each sample, relative to the level's verified directory descriptor.
+Keeping the files themselves open is an optimisation that plan 003 measures; if it is adopted,
+every descriptor is dropped whenever the levels are resolved again, because a descriptor of a removed cgroup still reads.
+A kept file descriptor stays on the mount it was checked on, so a mount placed over its name later does not change what it reads
+(read, not measured; plan 003 measures it).
+The check of a file against its directory's mount is made where the file is opened: on every sample, or at each resolution when files are kept.
+
+| State | Entered when | Queries |
+|---|---|---|
+| healthy | the last sample succeeded | answered from the number |
+| degraded | the last sample failed, and the last success is recent enough | answered from the number, which only falls: nothing released comes back |
+| stale | the last successful sample began longer ago than the stale age | by policy: rejected, which is the default, or admitted without accounting |
+| closed | `Close` was called | rejected |
+
+A query cannot read a clock within its cost, and a sampler blocked in a read cannot report on itself.
+So a watchdog, separate from the sampler, wakes once per interval and compares the time of the last success with the clock.
+It therefore finds staleness up to one interval late.
+
+Queries load the state and the available amount as atomic values and take no lock.
+The three writers of the state, which are the sampler when a sample ends, the watchdog and `Close`,
+take one mutex for the few instructions of the change, never while reading a file:
+
+- **A sample succeeded.**
+  If the state is closed, what the sample took goes back to `pending` and nothing else changes.
+  The clock is read under the mutex: a sample that began longer ago than the stale age takes the branch for a failed one.
+  Otherwise, in this order: the available amount gets the change in budget plus what the sample took, once;
+  the budget, the time of the last success and the statistics are stored; the state becomes healthy; waiters are woken.
+  A query that sees healthy therefore sees the new amount.
+- **A sample failed**, or took longer than the stale age.
+  What it took goes back to `pending`, the error is recorded, a healthy state becomes degraded,
+  and callers waiting for a requested sample are woken.
+- **The watchdog** reads the clock and the time of the last success under the mutex, and finds the success too old.
+  Unless the state is closed or already stale, it becomes stale and every waiter is woken.
+- **`Close`** makes the state closed and wakes every waiter.
+  It then stops the two goroutines and waits for them, outside the mutex.
+
+Nothing leaves closed, and only a successful sample leaves stale.
+
+Under the stale policy that admits, a request is admitted without touching the available amount and gets a zero `Reservation`.
+Nothing was subtracted, so nothing comes back when it is released, and the first sample after recovery finds the accounts intact.
+What was admitted that way is tracked nowhere: if it is allocated only after recovery, no account holds it until a sample sees the usage.
+That is the price of the policy, and the reason it is not the default.
+
+The statistics report the state, the time of the last success, the last error and the number of failures in a row.
+
 ## Large allocations
 
-A request above a size threshold may re-read the cgroup status synchronously before it is answered.
-That is a slow path, taken on purpose, and the only place where a query reads files.
-The threshold is not chosen yet; it is one of the starting parameters in [spec.md](spec.md).
+A reservation of at least a threshold size first asks the sampler for a fresh sample, waits for it, then goes through the normal step.
+This applies to `TryReserve` and `Reserve` only, after the size and the state were checked.
+`Available` and `CanAllocate` never read a file and never wait, whatever the size.
+
+A request is satisfied by the first sample that began after it arrived.
+Requests that arrive while a sample is running therefore share the next one:
+64 at once cost one sample, or two when one was already running.
+
+The wait ends when that sample is published or fails, when the state becomes stale or closed,
+and for `Reserve` also when its context is done.
+A read of a cgroup file cannot be given a deadline, so the sampler itself can block for as long as the kernel does;
+the watchdog bounds the wait at the stale age.
+A failed sample leaves the request to be judged on the number as it stands.
+A `Reserve` that still does not fit after its fresh sample waits for the regular ones; it asks for a sample once.
+
+A threshold of 0 means off, and that is the default until plan 004 chooses one: the path runs only for a size at or above a threshold greater than 0.
+Plan 003 implements it and plan 004 chooses the default.
 
 ## Total and available memory
 
@@ -175,13 +450,16 @@ The hot path uses a `Guard`.
 
 ### TotalMemory
 
+It returns `total` as [Headroom](#headroom) defines it:
+
 ```
-TotalMemory = min(MemTotal, limit of every visible level, v1 hierarchical_memory_limit)
+TotalMemory = min(MemTotal, limit_i of every limited level, bound)
 ```
 
 - It always returns a concrete number.
   With no cgroup, with an unlimited cgroup, or with a limit above the memory of the machine, it returns `MemTotal`.
-  It returns an error only when a read or a parse fails.
+  It returns an error when a read or a parse fails, when the directory cannot be resolved,
+  and when the environment variable for the bound holds something it does not accept.
 - Its signature is that of `memlimit.Provider`, so it plugs in without oomori importing `memlimit`:
 
   ```go
@@ -200,57 +478,70 @@ What it adds over `automemlimit` v1.0.2
 it returns the memory of the machine when there is no limit, where `FromCgroup` returns an error,
 and it caps a limit above the memory of the machine.
 v1.0.2 was right in every scenario where the limit can be read, so the function adds no reading it gets wrong.
-`memlimit` has a fallback of its own for the first point, which the comparison did not exercise.
+`memlimit` has a fallback of its own for the first point.
+Its source hides a parse error behind the fallback and does not cap a limit above the memory of the machine
+([read](research/2026-11-25-automemlimit-versions.md)); the comparison on real kernels did not exercise it,
+and plan 002 adds it.
 Whether v1.0.2 alone would be enough is settled by
 [plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).
 The function costs little either way, because the sampler needs the same path resolution to read usage.
 
 ### AvailableMemory
 
-It returns the raw available amount defined above: no safety margin, no reservations, no Go runtime layer.
+It returns `rawAvailable` as [Headroom](#headroom) defines it: no safety margin, no reservations, no Go runtime layer.
+It is 0, not an error, when a level is already at or over its limit.
 
 Both functions return `uint64` while `Guard.Available` returns `int64`.
 That is deliberate.
 The guard's value can be negative after the margin and the reservations are subtracted,
 and how far below zero it is carries information.
-The two functions return raw readings, which cannot be negative.
+The two functions return amounts that clamp at zero.
+How far a level is over its limit is not carried into the budget either: the headroom of that level is 0.
 
 The implementation oomori replaces computed "free" as the Go runtime limit minus the cgroup working set.
 `AvailableMemory` has a different meaning, so a consumer that migrates must not treat the two as equal.
 
 ### A limit supplied by the caller
 
-On cgroup v2 a container in its own cgroup namespace finds no report of an ancestor's limit,
+On cgroup v2 a process whose mount shows only its own level finds no report of an ancestor's limit,
 under Kubernetes, Docker or Podman alike.
 A container whose own limit is the tightest one does not need this.
 It is the optional safe path for a container without a limit, or under a parent with a lower one.
 
 The caller can give oomori an upper bound in two forms, and may use both:
 
-- an option when a guard is created;
-- an environment variable, which also reaches `TotalMemory` and `AvailableMemory`, since they take no arguments.
+- the option `WithMemoryLimit(bytes uint64)` when a guard is created;
+- the environment variable `OOMORI_MEMORY_LIMIT`,
+  which also reaches `TotalMemory` and `AvailableMemory`, since they take no arguments.
 
-Every bound is an upper bound, so oomori takes the least of what it reads, the environment variable and the option.
+The variable holds a whole number of bytes in base 10, with no sign, unit or space.
+That is what the Kubernetes downward API writes.
+Unset or empty means no bound.
+Anything else, 0 included, is an error from `New`, `TotalMemory` and `AvailableMemory`; it is never ignored.
+The option rejects 0 the same way.
+The two functions read the variable on every call, and a guard reads it once, in `New`.
+
+Every bound is an upper bound, so oomori takes the least of what it reads, the variable and the option.
 A bound never raises a limit that was read.
-The formulas above for the total and for the available amount gain the bound as one more term.
-For the available amount the bound acts as one more level, whose usage is that of the process's own level.
+[Headroom](#headroom) has the equations: the bound is one more term of the total,
+and for the available amount it is one more level whose usage is that of the process's own level.
+The two are different formulas.
+With 900 MiB of raw availability, a bound of 500 MiB and a working set of 400 MiB,
+the total is capped at 500 MiB and the available amount is 100 MiB, not 500.
 
 The bound corrects the total and nothing else.
 The room left stays optimistic: what the bound describes is shared with other containers,
 and their usage is still not visible.
 Only the safety margin covers that.
 
-A guard given the bound only as an option computes a lower number than `AvailableMemory`, which cannot see the option.
-The environment variable keeps the two equal.
+The variable gives a guard and the two functions the same bound.
+It does not make their numbers equal: the guard also subtracts the margin, the Go runtime layer and what is held.
+A guard given the bound only as an option uses a bound the two functions cannot see.
 
 In Kubernetes the pod can pass `limits.memory` through the downward API.
 For a container without a limit the kubelet then gives the allocatable memory of the node,
 which is below the limit of `kubepods.slice`
 ([measured](research/2026-11-25-k8s-reserved-memory.md)).
-
-Not settled, and left to the plans that implement it:
-the names of the option and of the variable, the format of the value,
-and what happens when the variable holds something that is not a number.
 
 ## Go runtime layer
 
@@ -278,7 +569,9 @@ which the user documentation must point out.
 | other | `errors.ErrUnsupported` | `errors.ErrUnsupported` | cross-compilation |
 
 On Windows and macOS the guard has a host layer and a Go runtime layer and no cgroup layer.
-On other platforms the guard admits every request and says so in its statistics.
+A caller's bound applies there too, with the host's used memory as its usage; see [Headroom](#headroom).
+On other platforms the guard admits every request and says so in its statistics;
+[API](#api) says exactly what each method does there.
 
 gopsutil is imported only in files built for macOS.
 A Linux or Windows binary does not contain it, and a Linux build downloads no module for it;
@@ -303,34 +596,63 @@ and shows only when someone runs it on a real machine.
 On macOS the read part is gopsutil's own code, which its users run;
 what is left in this repository is a few lines that pass two fields on.
 
-## API sketch
+## API
 
-Names and signatures are not final.
+Names are not final; the behaviour below is what plan 003 implements.
 
 ```go
+func New(opts ...Option) (Guard, error)
+
 type Guard interface {
     Available() int64
     CanAllocate(bytes int64) bool
     TryReserve(bytes int64) (Reservation, error)
     Reserve(ctx context.Context, bytes int64) (Reservation, error)
     Stats() MemoryStats
-    Close() error // stops the sampler
+    Close() error
 }
 
-type Reservation interface {
-    Release()
-}
+// Reservation is a value, so that TryReserve allocates nothing.
+// Its zero value is valid and releases nothing.
+type Reservation struct{ /* unexported */ }
+
+func (r *Reservation) Release()
+
+var (
+    ErrInsufficientMemory error // the request does not fit
+    ErrInvalidSize        error // a negative size
+    ErrStale              error // no successful sample for too long, and the policy rejects
+    ErrClosed             error // the guard was closed
+)
 ```
 
-- `New(opts...)` takes the sampling interval, the safety margin, the root of the cgroup file system
-  (injectable for tests), the policy for a stale snapshot and an upper bound on memory supplied by the caller.
-- `MemoryStats` reports the limit, usage and working set of every level, which level is tightest,
-  the time of the sample, the reserved amount and the number of rejections.
+| Call | Behaviour |
+|---|---|
+| `New` | Fails on an invalid option, on a bound it does not accept, from the option or from the environment, on a failed resolution or first sample, and on `memory.use_hierarchy` of 0. Invalid: an interval of 0 or less, a margin that is not at least 0 and below 1, a negative threshold, a stale age below 1 interval, a bound of 0 or above 2^60. |
+| `Available` | Returns the available amount, in every state; it can be negative. |
+| `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving and without the wait for a fresh sample: false where it would return an error. It changes nothing and is not counted as a rejection. |
+| `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
+| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. When the request does not fit it waits, and is woken by each published sample, because released room comes back only then, and by a change to stale or closed. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. Waiters are served in no promised order. |
+| `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
+| `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; and the number of rejections. Its values are read one after another and can be an instant apart. |
+| `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them. A second call does nothing; concurrent calls are safe. |
+
+`New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
+the threshold for a large reservation and the caller's bound.
+Tests reach the files, the mount IDs, the clock and the host through unexported seams, not through options.
+
+On a platform without support `New` validates its options and the environment as everywhere, then succeeds and starts no sampler.
+The size check, `Close` and a done context behave as in the table.
+Past those, `Available` returns the largest `int64`, `CanAllocate` returns true,
+`TryReserve` and `Reserve` return a zero `Reservation` and no error, and the statistics say the platform is unsupported.
+`TotalMemory` and `AvailableMemory` return `errors.ErrUnsupported`.
 
 ## Open questions
 
-Each one names the plan whose experiments settle it.
+Each one names the plan that settles it.
 A recommendation is not a decision.
+Where a question needs a rule before it is settled, the provisional rule is the one stated in the sections above,
+and plan 003 implements that.
 
 1. **A signal for an invisible ancestor on cgroup v2.**
    A container sees its own level only, and that level has `memory.pressure`.
@@ -340,22 +662,22 @@ A recommendation is not a decision.
    Whether it rises early enough to act on when anonymous memory grows towards the limit is not measured.
    Until then it is a candidate, not a substitute for a limit supplied by the caller.
    Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
-2. **Double counting.**
-   Reserved memory that has since been allocated appears both in the sampled usage and in `reserved`.
-   Recommendation: subtract the whole of `reserved`, accept the double count and measure the false rejection rate;
-   only if it is too high, subtract only what was reserved since the last sample.
-   Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
+2. **What double counting costs.**
+   Between the first write and the sample after the release the amount is in usage and in `held`.
+   The rule is fixed: the whole of `held` is subtracted, and nothing leaves it before a sample that began after the release.
+   Plan 004 measures the false rejections this causes.
+   If they are too many, the remedy is a shorter interval, not a rule that forgets a reservation by its age.
 3. **`memory.high`.**
    Exceeding it throttles and reclaims but does not kill.
    Whether it counts as a limit is undecided;
    it is raised with the owner in [plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).
-4. **A stale snapshot or a failed read.**
-   When the sampler is stuck for several intervals, the guard can reject, admit or re-read synchronously.
-   Recommendation: re-read once; if that fails, keep the last snapshot and mark it in the statistics.
-   Settled by plan 003.
-5. **A limit that changes while the process runs.**
-   A changed systemd property, or the process moved to another cgroup.
-   How often the path is resolved again is settled by plan 004.
+4. **The stale age and what a stale guard does.**
+   Provisional: 10 intervals, then reject.
+   Plan 003 measures how often a working system goes degraded, then puts both numbers and the default to the owner.
+5. **How often the mounts are resolved again.**
+   Provisional: `/proc/self/cgroup` on every sample, and the levels on the triggers listed under
+   [Sampling and states](#sampling-and-states), of which the periodic one comes every 10 samples.
+   Plan 004 moves the process and lowers its limit while it runs, and may change this.
 6. **The cost of reading `memory.stat`.**
    On a large hierarchy the read can make the kernel aggregate statistics.
    Whether the file can stay open and be re-read with `pread` is measured in
@@ -373,11 +695,48 @@ A recommendation is not a decision.
    - subtract the runtime's free heap, or an estimate of what is reclaimable, from the cgroup usage;
    - judge the two layers separately: the Go layer answers whether collection still works,
      the cgroup layer answers how far the cgroup is from a kill.
-9. **Waking a blocked `Reserve`.**
-   Who wakes a waiting caller, a release or a new sample, and in what order.
-   Settled by plan 003.
+9. **Fairness among callers blocked in `Reserve`.**
+   No order is promised.
+   Plan 003 measures whether a large request starves behind small ones, with a gate stated there,
+   or agrees with the owner to leave `Reserve` out.
 10. **The safety margin's base.**
-    This document takes it as a fraction of the tightest limit; the experiments in plan 004 may show a better base.
-11. **The threshold for a large allocation.**
-    Above which size a request re-reads the cgroup status, and what that costs.
-    Implemented in plan 003, chosen in plan 004.
+    Provisional: a fraction of `total`.
+    The experiments in plan 004 may show a better base.
+11. **The threshold for a large reservation.**
+    Implemented in plan 003 with no default, chosen in plan 004.
+12. **Resolution rules that nothing has measured.**
+    Skipping a cgroup v2 level whose `cgroup.controllers` lacks `memory`,
+    and the mount ID test: on both target kernels, against a covered mount, a mount moved over another,
+    a mount placed on the way to the directory, a bind mount over one file, a symbolic link back onto the candidate,
+    and two candidates that each show part of the path.
+    Plan 002 tests each on fixtures and on a real kernel.
+    If the mount ID cannot be read on a target kernel, the resolver has no sound basis and the owner decides what replaces it.
+13. **Memory released before it was written.**
+    How large the blind spot is with `GOMEMLIMIT` unset, and whether the Go runtime layer closes it when set.
+    Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
+
+Plan 004 may change the rule for the Go runtime layer, the margin's base, the stale age,
+the threshold and the re-resolution rule.
+After any such change the verification of plan 003 is run again.
+It may not shorten how long an amount stays in `held`.
+
+## Decisions made in review
+
+The owner asked for an outside review of these documents and left the judgment of its findings to the author.
+These choices were made there; each is the owner's to overturn.
+
+| Decision | Alternative |
+|---|---|
+| A caller releases once the memory was written, in practice when its work is done; the guard keeps the amount held until a sample has seen it. | Release straight after allocating, which leaves unwritten memory in no account. |
+| A stale guard rejects by default. | Keep admitting, or admit everything. |
+| `New` returns an error; a `Reservation` is a value type; four named errors. | The interface types of the first sketch. |
+| The bound is `WithMemoryLimit` and `OOMORI_MEMORY_LIMIT`, in bytes, base 10, and a bad value is an error. | Unit suffixes; ignoring a bad value. |
+| The safety margin is a fraction of `total`. | A fraction of the limit of the level with the least headroom. |
+| cgroup v1 with `memory.use_hierarchy` of 0 is refused. | Computing from the leaf alone. |
+| A level is visible only when the kernel reports its directory on the expected mount. | Inferring visibility from the order of `mountinfo`. |
+| Every directory is checked against its mount at each resolution, and every file each time it is opened, which is every sample unless files are kept open. | Checking the directory once, at resolution, and naming a hostile mount layout as a blind spot. That is simpler and cheaper; no container engine measured produces such a layout. |
+| With no visible cgroup level, `New` succeeds on the host terms alone and says so in the statistics. | Returning an error. |
+| A running guard that loses a level, or is moved to a cgroup it cannot read, fails its samples, goes stale and rejects. | Carrying on with the levels that are left. |
+| A reading above 2^60 bytes is an error. | Clamping it. |
+| Without options: 100 ms, 20% margin, stale after 10 intervals, no threshold. | The other end of the owner's starting ranges. |
+| A `Reservation` has one owner; concurrent release of one variable is a caller's error. | An atomic flag inside it, which costs a `go vet` exception. |

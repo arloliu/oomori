@@ -3,17 +3,21 @@
 ## The query fast path
 
 `Available`, `CanAllocate` and `TryReserve` are called at high frequency, often once per message a caller handles.
-They read the latest snapshot and nothing else.
+They load atomic values and nothing else.
 
 On that path:
 
 - No file read and no system call.
   The background sampler is the only code that reads `/proc` and the cgroup files.
-- No heap allocation in `Available` and `CanAllocate`.
-- No lock: an atomic snapshot, and compare-and-swap for reservations.
+- No heap allocation, in `TryReserve` and `Release` as well: a reservation is a value.
+- No lock: atomic loads, and one compare-and-swap for a reservation.
+- No clock read; a watchdog outside the path keeps the state the path loads.
 - No garbage collection is triggered, neither `runtime.GC` nor `debug.FreeOSMemory`.
 
-A large allocation may re-read the cgroup status before it answers; that is a slow path, taken on purpose.
+One slow path exists, taken on purpose:
+`TryReserve` and `Reserve` ask the sampler for a fresh sample and wait for it
+when the size is at or above the threshold for a large reservation.
+`Available` and `CanAllocate` never do.
 
 Claims about speed need numbers.
 Benchmarks live in `*_bench_test.go`;
@@ -34,6 +38,8 @@ Treat them as input that may be malformed.
 - Bound what is read from each file.
 - "No limit" is a value, not an absence:
   cgroup v2 writes `max`, and cgroup v1 writes a number near the top of the `int64` range that depends on the page size.
-  Recognise both before doing arithmetic.
-- Guard arithmetic on limits and usage against overflow and against usage above the limit.
+  Recognise both before doing arithmetic, by the rule in `docs/design.md`, never by comparing with one literal.
+- A missing or unreadable file is an error unless `docs/design.md` names it as an expected absence.
+  It is never taken as "no limit".
+- Guard arithmetic on limits and usage against overflow, and clamp every subtraction of readings at zero.
 - `gosec` is enabled; suppress only with a specific `//nolint:gosec // reason`.

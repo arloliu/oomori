@@ -37,12 +37,16 @@ the guard admits every request and says so in its statistics.
 
 1. **Queries are cheap.**
    Callers ask at high frequency, often once per message they handle.
-   A query reads an in-memory snapshot that a background sampler refreshes; it never reads a file or makes a system call.
+   A query reads an in-memory value that a background sampler refreshes; it never reads a file or makes a system call.
+   The one exception is the re-read for a large allocation listed under the starting parameters,
+   which a reservation may take and a plain query never does.
 2. **Reservations.**
    A caller can reserve a size before allocating and release it afterwards,
    so that concurrent callers do not all pass against the same snapshot.
    Reservation is non-blocking by default.
 3. **cgroup v1 and v2, both fully supported.**
+   One cgroup v1 configuration is refused with an error instead: hierarchical accounting switched off,
+   which the kernel has deprecated and no target environment uses.
 4. **Limits come from the whole cgroup hierarchy, not the leaf alone.**
    The room left is computed at every level the process can see, and the level with the least room decides.
    Where an ancestor is not visible, oomori uses whatever signal the kernel still provides.
@@ -55,7 +59,8 @@ the guard admits every request and says so in its statistics.
    On a machine with 8 GB where the process is limited to 2 GiB, it returns 2 GiB.
    It can serve directly as the limit source of `automemlimit/memlimit`.
 7. **Available memory function.**
-   It returns how much memory is left right now, the same number the guard computes internally.
+   It returns how much memory is left right now, from the same readings and by the same rules as the guard,
+   before the guard subtracts its safety margin, the Go runtime limit and what is reserved.
    It needs no guard to be created first.
    It does not include the Go runtime limit and takes no option to include it.
 8. **Testable on real kernels.**
@@ -132,4 +137,6 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-11-25 | Apache License 2.0. | Owner's choice. |
 | 2026-11-25 | The design keeps an optional safe path for a pod that has no memory limit. | Production pods set a limit, so the common case needs nothing; without one, on cgroup v2, a limit on an ancestor cannot be read from inside the container. |
 | 2026-11-25 | The optional safe path is an upper bound that the caller supplies, in two forms: an option when a guard is created, and an environment variable. | Owner's choice. |
+| 2026-11-25 | Requirement 1 names the large-allocation re-read as its one exception, and requirement 7 says "the same readings" where it said "the same number". | Decided in review, which the owner delegated: both pairs of statements already stood side by side and disagreed in wording only. |
+| 2026-11-25 | cgroup v1 with hierarchical accounting switched off (`memory.use_hierarchy` of 0) is refused with an error. | Decided in review, which the owner delegated: nothing measured how limits combine there, and refusing is safer than computing from a guess. |
 | 2026-11-25 | oomori supports any container environment — Docker, Podman, Kubernetes — rather than one known node configuration. | How production nodes are configured, for example whether they reserve memory, is not known in advance, and a library must not depend on it. |

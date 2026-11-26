@@ -25,7 +25,17 @@ Depends on [001-real-kernel-harness.md](001-real-kernel-harness.md) and [003-sam
 ## Definitions
 
 - **Kill rate**: the share of runs in which the kernel's kill counter of the cgroup increased.
-- **False rejection**: the guard rejected, yet the peak usage over that period stayed below limit × (1 − safety margin).
+- **Shadow run**: a run in which the guard decides and records, and the workload allocates whatever the decision was.
+- **False rejection**: a rejection in a shadow run whose allocation then went ahead,
+  where no level's working set reached that level's limit while the allocation was alive.
+  The same rejection in an enforcing run cannot be judged, because the allocation never happened.
+  A shadow run is used only with a workload that fits its limit when every request is admitted:
+  with one that does not, the run is killed like an unguarded one and judges nothing.
+  The kill rate is measured on enforcing runs of the workloads that do not fit.
+- **False rejection rate**: false rejections divided by all requests, summed over every shadow run of one configuration.
+
+Every decision is recorded with the request size, the reason, what was held, and the reading of each term.
+The kill counter is read at the level that enforces the limit as well as at the leaf.
 
 Every experiment records the kernel, the cgroup version, the Go version and the raw data, and runs on both target kernels.
 
@@ -41,6 +51,10 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 - [ ] Parameter sweep: `GOMEMLIMIT` at 75%, 80% and 85% of `TotalMemory`, set through `memlimit`,
       against a safety margin of 10%, 15% and 20%.
 - [ ] Steady load with no real pressure: live heap about half the limit, a high rate of garbage.
+- [ ] `GOMEMLIMIT` unset, and changed while the workload runs.
+- [ ] Memory released before it was written: reserve, allocate without writing, release, wait for a sample,
+      reserve again, then write both; with `GOMEMLIMIT` unset, set and the tighter term, and set while a sibling's usage makes the cgroup the tighter term.
+      As a control, the same with the memory written before the release.
 - [ ] Anonymous memory growing towards an ancestor's limit that the container cannot read, on cgroup v2:
       how far `memory.pressure` rises before the kill, and whether that is early enough to reject on.
 - [ ] Settle the open questions on double counting, reclaimable garbage, path re-resolution, the margin's base
@@ -56,9 +70,18 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 - Inside a container, the kill rate with a tighter parent and with a sibling is recorded as the measured size of a known blind spot.
 - Page cache causes no rejection, and allocating afterwards causes no kill.
 - With two guarded processes the kill rate is at most 5%; if not, cross-process coordination is raised with the owner.
-- A changed limit is reflected within a few sampling intervals.
-- The sweep yields a combination where both the kill rate and the false rejection rate are acceptable.
-- Under steady load the false rejection rate is close to zero.
+- A lowered limit is reflected within 3 sampling intervals, and a process moved to another visible cgroup likewise.
+- The sweep yields a combination with a kill rate of at most 5% on the workloads that do not fit,
+  and a false rejection rate of at most 5% on the workloads that do.
+- The step on unwritten memory says how much a second reservation can over-admit in each of its three settings;
+  its control admits nothing it should not; the design's blind spot is updated to the measurement.
+- A safety margin of 50% under steady load fails the false rejection gate, which shows the metric can fail.
+- Under steady load the false rejection rate is at most 1%.
+- These numbers are starting gates.
+  When no combination passes, the defaults stay at the starting parameters,
+  the report says which gate failed and by how much, and the owner decides what to change.
+- Each open question this plan settles ends as a rule in `docs/design.md`.
+  When that changes a provisional rule that plan 003 implemented, the verification of plan 003 is run again.
 - The anonymous-memory step gives the pressure reading over time up to the kill,
   and `docs/design.md` says whether `memory.pressure` is used as a signal or dropped.
 

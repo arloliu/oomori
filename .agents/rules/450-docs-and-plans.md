@@ -30,7 +30,7 @@ One plan is one deliverable that can be finished on its own, roughly one to a fe
 The status is a line in the file, and a plan never moves:
 
 ```markdown
-# 003 — Sampler, snapshot and the guard's query path
+# 003 — Sampler, reservations and the guard's query path
 
 - Status: wip
 ```

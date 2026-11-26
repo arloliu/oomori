@@ -42,7 +42,7 @@ and their results agree with that measurement wherever the two overlap.
       Cover the default cgroup namespace, the host namespace, and a parent cgroup with its own limit.
 - [x] `automemlimit` v0.7.4, v0.7.5 and v1.0.2 on both kernels, one module file per release under `kerneltest/probe/automemlimit/`:
       limit on the leaf, limit only on an ancestor, no limit, limit above the memory of the machine,
-      covered mount point, inside a container, mixed v1 and v2.
+      covered mount point, inside a container, and the hybrid layout, which is what the cgroup v1 guest runs.
 - [x] A real pod on cgroup v2: Ubuntu 24.04 with Kubernetes v1.31 in a guest,
       installed with kubeadm, containerd and the systemd cgroup driver.
       Record every container from inside and from the node.
@@ -55,13 +55,18 @@ and their results agree with that measurement wherever the two overlap.
 - [ ] Rootless Docker.
 - [ ] A Kubernetes v1.23 pod with the kubelet on Docker instead of containerd, and with the cgroupfs driver.
 - [x] `memory.pressure` of a container while an ancestor's limit, not its own, causes the reclaim.
-- [ ] Write the research reports and update the visibility table and the blind spots in `docs/design.md`.
+- [x] Write the research reports and update the visibility table and the blind spots in `docs/design.md`.
+- [ ] Run every verb of `kerneltest/guest/vm.sh` that applies on each guest from a clean checkout;
+      `pressure` applies to the cgroup v2 guest only.
+      Record for each verb whether it ran, did not apply or failed.
+      The scripts grew while the guests were up, and `node-dump.sh` in its current form has only run on cgroup v1.
 
 ## Verification
 
-- `kerneltest/guest/vm.sh` runs every scenario on both guests from a clean checkout, one verb after another.
+- `kerneltest/guest/vm.sh` runs every scenario that applies on each guest from a clean checkout, one verb after another.
 - `make test` and `make lint` are unaffected by `kerneltest/`.
-- Every cell marked unverified in the visibility table and the cgroup file table of `docs/design.md` has an answer.
+- Every cell marked unverified in the visibility table and the cgroup file table of `docs/design.md` has an answer,
+  or names the plan that measures it.
 - The `automemlimit` comparison has a result for every release in every scenario.
 - For each real pod, a research report holds the view from inside and the view from the node of every container,
   together with the kernel, the kubelet, the container runtime and the cgroup driver that produced them.
