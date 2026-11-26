@@ -24,6 +24,11 @@ if ! grep -q '^systemReserved:' /var/lib/kubelet/config.yaml; then
 		[ "$(cat "$base/kubepods.slice/$limit")" != "$before" ] && break
 		sleep 1
 	done
+	# A kubelet that has just restarted does not serve exec until it has found its pods again.
+	for _ in $(seq 60); do
+		kubectl exec besteffort -c main -- true 2>/dev/null && break
+		sleep 1
+	done
 fi
 
 grep MemTotal /proc/meminfo
@@ -41,7 +46,13 @@ kubectl exec besteffort -c main -- sh -c '
 '
 
 # The kubelet resolves the variable when it creates the container, so the pod is created again after the change.
-kubectl delete pod downward --ignore-not-found --wait >&2
-kubectl apply -f pods.yaml >&2
-kubectl wait --for=condition=Ready pod/downward --timeout=120s >&2
-echo "inside downward/main, a container without a limit: MEMORY_LIMIT=$(kubectl exec downward -c main -- printenv MEMORY_LIMIT)"
+# It is created twice: a kubelet that has just restarted can still hand out the value from before the change,
+# and printing both shows that instead of hiding it behind a retry.
+for wait in 0 30; do
+	sleep "$wait"
+	kubectl delete pod downward --ignore-not-found --wait >&2
+	kubectl apply -f pods.yaml >&2
+	kubectl wait --for=condition=Ready pod/downward --timeout=120s >&2
+	echo "inside downward/main, a container without a limit, pod created ${wait}s later:" \
+		"MEMORY_LIMIT=$(kubectl exec downward -c main -- printenv MEMORY_LIMIT)"
+done
