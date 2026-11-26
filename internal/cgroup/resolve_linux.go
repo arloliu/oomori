@@ -1,0 +1,441 @@
+package cgroup
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// The flags of every open of a resolution: never through a symbolic link.
+// These are the flags the mount ID test was measured with, on Linux 5.4 and 6.8.
+const (
+	dirFlags  = syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	fileFlags = syscall.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+
+	// atCWD is AT_FDCWD, which package syscall does not export.
+	atCWD = -100
+)
+
+// What the check of one file of a level found.
+const (
+	fileOnMount = iota
+	fileOffMount
+	fileAbsent
+)
+
+// Proc is the Source of the running process.
+var Proc Source = procSource{}
+
+// Source is what a resolution asks of the kernel besides opening directories and files:
+// the text of two files of /proc, and the mount an open descriptor is on.
+// Tests put a fixture behind it, which states the mount of each directory and file of a tree.
+type Source interface {
+	// ProcCgroup opens /proc/self/cgroup.
+	ProcCgroup() (io.ReadCloser, error)
+	// Mountinfo opens /proc/self/mountinfo.
+	Mountinfo() (io.ReadCloser, error)
+	// MountID returns the ID of the mount that the open directory or file is on.
+	MountID(f *os.File) (int, error)
+}
+
+// Level is one cgroup on the path of the process that a mount shows:
+// the cgroup of the process itself, or one above it.
+type Level struct {
+	// Path is the cgroup of the level, which is the same whichever mount shows it.
+	Path string
+	// Memory is false for a level that has no memory files and gives no reading:
+	// a cgroup v2 level without the memory controller, and the real root of cgroup v2.
+	Memory bool
+	// Mount is the mount the level is read through.
+	Mount Mount
+
+	// dir is the directory of the level, verified to be on Mount and kept open.
+	dir *os.File
+}
+
+// Resolution is the outcome of resolving the cgroup of the process.
+type Resolution struct {
+	// Version is 1 or 2, and 0 when /proc/self/cgroup names no memory cgroup.
+	Version int
+	// Path is the cgroup of the process.
+	Path string
+	// Levels are the levels that are visible, the process's own first when it is among them.
+	// It is empty when no mount shows any level, and then only the terms of the host apply.
+	Levels []Level
+}
+
+type procSource struct{}
+
+var _ Source = procSource{}
+
+// walked is one candidate mount and the directories of the levels it shows.
+type walked struct {
+	mount Mount
+	// top is the number of path components of the mount's root field: the first level the mount can show.
+	top int
+	// dirs holds the directory of level top, then of each level below it, as far as the walk passed.
+	dirs []*os.File
+}
+
+// Resolve finds the cgroup of the process and the directory each of its levels is read through.
+//
+// It trusts no path: it opens every directory relative to the one above it, never through a symbolic link,
+// and asks the kernel which mount each open directory and file is on.
+// A directory that is not on its candidate's mount, and one that does not exist or is not a directory,
+// means the candidate does not show that level or any below it.
+// A file of a level that is not on its directory's mount means the next candidate is tried for that level.
+// Any other failure fails the resolution; it is never taken to mean that a level is not visible.
+//
+// The caller closes the Resolution.
+//
+// Returns:
+//   - *Resolution: the version, the path and the visible levels; no level is not an error
+//   - error: a file of /proc that cannot be read or parsed, a path with a . or .. component,
+//     a mount ID that cannot be read, a mount that changed during the walk,
+//     a level that is shown and that no mount supplies, or a file of a level that is missing
+//     without being an expected absence
+func Resolve(src Source) (*Resolution, error) {
+	pc, err := readProcCgroup(src)
+	if err != nil {
+		return nil, err
+	}
+	if pc.Version == 0 {
+		return &Resolution{}, nil
+	}
+	want, err := components(pc.Path)
+	if err != nil {
+		return nil, fmt.Errorf("cgroup of the process: %w", err)
+	}
+	first, err := readMountinfo(src)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &Resolution{Version: pc.Version, Path: pc.Path}
+	// Every directory of every walk stays open until the levels are chosen, and the open directory pins its mount:
+	// an ID that was freed cannot be given to another mount in between.
+	var opened []*os.File
+	defer func() {
+		for _, dir := range opened {
+			if !slices.ContainsFunc(res.Levels, func(lv Level) bool { return lv.dir == dir }) {
+				_ = dir.Close()
+			}
+		}
+	}()
+
+	walks := candidates(pc.Version, want, first)
+	for i := range walks {
+		if walks[i].dirs, err = walk(src, walks[i], want, &opened); err != nil {
+			res.Levels = nil
+
+			return nil, err
+		}
+	}
+
+	// The entry of every candidate must still be there, unchanged.
+	// Otherwise the mounts moved during the walk, and what an ID named in the first read is not known.
+	second, err := readMountinfo(src)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range walks {
+		if !slices.Contains(second, w.mount) {
+			return nil, fmt.Errorf("mount %d at %s changed in mountinfo during the walk", w.mount.ID, w.mount.Point)
+		}
+	}
+
+	for k := len(want); k >= 0; k-- {
+		lv, visible, err := supply(src, pc.Version, walks, k)
+		if err != nil {
+			res.Levels = nil
+
+			return nil, fmt.Errorf("level %s: %w", levelPath(want, k), err)
+		}
+		if visible {
+			lv.Path = levelPath(want, k)
+			res.Levels = append(res.Levels, lv)
+		}
+	}
+
+	return res, nil
+}
+
+func readProcCgroup(src Source) (ProcCgroup, error) {
+	f, err := src.ProcCgroup()
+	if err != nil {
+		return ProcCgroup{}, err
+	}
+	defer func() { _ = f.Close() }()
+
+	return ParseProcCgroup(f)
+}
+
+func readMountinfo(src Source) ([]Mount, error) {
+	f, err := src.Mountinfo()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	return ParseMountinfo(f)
+}
+
+// components splits a cgroup path, a root field or a mount point.
+// It refuses one that is not absolute or has an empty, a . or a .. component:
+// the kernel writes .. for what lies outside the root of a cgroup namespace.
+func components(path string) ([]string, error) {
+	if path == "/" {
+		return nil, nil
+	}
+	rest, ok := strings.CutPrefix(path, "/")
+	if !ok {
+		return nil, fmt.Errorf("path %q is not absolute", path)
+	}
+	parts := strings.Split(rest, "/")
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			return nil, fmt.Errorf("path %q has the component %q", path, p)
+		}
+	}
+
+	return parts, nil
+}
+
+// levelPath returns the cgroup of the level that is k components deep on the path of the process.
+func levelPath(want []string, k int) string {
+	return "/" + strings.Join(want[:k], "/")
+}
+
+// candidates returns the mounts of the needed kind whose root field is the path of the process
+// or a prefix of it by whole components, in the order of mountinfo.
+// An entry whose root field or mount point cannot be split is no candidate, and that is not an error:
+// a container that also mounts the hierarchy of its host gets a root field with .. for that mount.
+func candidates(version int, want []string, mounts []Mount) []walked {
+	var walks []walked
+	for _, m := range mounts {
+		if version == 1 && (m.FSType != "cgroup" || !hasName(m.Options, "memory")) {
+			continue
+		}
+		if version == 2 && m.FSType != "cgroup2" {
+			continue
+		}
+		root, err := components(m.Root)
+		if _, perr := components(m.Point); err != nil || perr != nil {
+			continue
+		}
+		if len(root) > len(want) || !slices.Equal(root, want[:len(root)]) {
+			continue
+		}
+		walks = append(walks, walked{mount: m, top: len(root)})
+	}
+
+	return walks
+}
+
+// walk opens the mount point of a candidate and then each directory down to the process's own level.
+// It returns the directories that are on the candidate's mount, and stops at the first that is not.
+// Everything it opens goes into opened, which the caller closes.
+func walk(src Source, w walked, want []string, opened *[]*os.File) ([]*os.File, error) {
+	var dirs []*os.File
+	at, name := atCWD, w.mount.Point
+	for k := w.top; ; k++ {
+		dir, err := openAt(at, name, dirFlags)
+		if isHidden(err) {
+			return dirs, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("level %s through mount %d: %w", levelPath(want, k), w.mount.ID, err)
+		}
+		*opened = append(*opened, dir)
+		id, err := src.MountID(dir)
+		if err != nil {
+			return nil, fmt.Errorf("mount ID of level %s through mount %d: %w", levelPath(want, k), w.mount.ID, err)
+		}
+		if id != w.mount.ID {
+			return dirs, nil
+		}
+		dirs = append(dirs, dir)
+		if k == len(want) {
+			return dirs, nil
+		}
+		at, name = int(dir.Fd()), want[k]
+	}
+}
+
+// supply finds the first candidate that shows level k with every file of the level on the candidate's mount.
+// The level is visible when some candidate shows it, and then one of them has to supply it.
+func supply(src Source, version int, walks []walked, k int) (lv Level, visible bool, err error) {
+	for _, w := range walks {
+		j := k - w.top
+		if j < 0 || j >= len(w.dirs) {
+			continue
+		}
+		visible = true
+		// Only the mount point of a mount that shows the whole hierarchy can be the real root.
+		memory, ok, err := checkFiles(src, version, w.dirs[j], w.mount.ID, k == 0)
+		if err != nil {
+			return Level{}, true, fmt.Errorf("through mount %d: %w", w.mount.ID, err)
+		}
+		if ok {
+			return Level{Memory: memory, Mount: w.mount, dir: w.dirs[j]}, true, nil
+		}
+	}
+	if visible {
+		return Level{}, true, errors.New("a mount shows the level, and none shows all of its files on that mount")
+	}
+
+	return Level{}, false, nil
+}
+
+// checkFiles checks every file a level is read through: each has to be there and on the mount of dir.
+//
+// Returns:
+//   - memory: whether the level has memory files
+//   - ok: false when a file is on another mount, which a bind mount over that one file causes
+//   - error: a file that is missing without being an expected absence, or that cannot be opened or checked
+func checkFiles(src Source, version int, dir *os.File, id int, root bool) (memory, ok bool, err error) {
+	if version == 1 {
+		names := []string{"memory.limit_in_bytes", "memory.usage_in_bytes", "memory.stat", "memory.use_hierarchy"}
+		states, err := checkAll(src, dir, id, names)
+		if err != nil || slices.Contains(states, fileOffMount) {
+			return false, false, err
+		}
+		if i := slices.Index(states, fileAbsent); i >= 0 {
+			return false, false, fmt.Errorf("%s does not exist", names[i])
+		}
+
+		return true, true, nil
+	}
+
+	f, state, err := checkFile(src, dir, id, "cgroup.controllers")
+	if err != nil || state == fileOffMount {
+		return false, false, err
+	}
+	if state == fileAbsent {
+		return false, false, errors.New("cgroup.controllers does not exist")
+	}
+	controllers, err := ParseControllers(f)
+	_ = f.Close()
+	if err != nil {
+		return false, false, fmt.Errorf("cgroup.controllers: %w", err)
+	}
+	if !slices.Contains(controllers, "memory") {
+		return false, true, nil
+	}
+
+	names := []string{"memory.max", "memory.current", "memory.stat"}
+	states, err := checkAll(src, dir, id, names)
+	if err != nil || slices.Contains(states, fileOffMount) {
+		return false, false, err
+	}
+	// The real root of the hierarchy has neither file; the root of a cgroup namespace has both.
+	if root && states[0] == fileAbsent && states[1] == fileAbsent {
+		return false, true, nil
+	}
+	if i := slices.Index(states, fileAbsent); i >= 0 {
+		return false, false, fmt.Errorf("%s does not exist", names[i])
+	}
+
+	return true, true, nil
+}
+
+// checkAll checks each of the named files of dir and closes it.
+func checkAll(src Source, dir *os.File, id int, names []string) ([]int, error) {
+	states := make([]int, len(names))
+	for i, name := range names {
+		f, state, err := checkFile(src, dir, id, name)
+		if err != nil {
+			return nil, err
+		}
+		if f != nil {
+			_ = f.Close()
+		}
+		states[i] = state
+	}
+
+	return states, nil
+}
+
+// checkFile opens one file of dir and asks which mount it is on.
+// It returns the open file only when the file is on the mount with the given ID.
+func checkFile(src Source, dir *os.File, id int, name string) (*os.File, int, error) {
+	f, err := openAt(int(dir.Fd()), name, fileFlags)
+	if errors.Is(err, syscall.ENOENT) {
+		return nil, fileAbsent, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	got, err := src.MountID(f)
+	if err != nil {
+		_ = f.Close()
+
+		return nil, 0, fmt.Errorf("mount ID of %s: %w", name, err)
+	}
+	if got != id {
+		_ = f.Close()
+
+		return nil, fileOffMount, nil
+	}
+
+	return f, fileOnMount, nil
+}
+
+// openAt opens name relative to the directory at.
+func openAt(at int, name string, flags int) (*os.File, error) {
+	for {
+		fd, err := syscall.Openat(at, name, flags, 0)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("open %s: %w", name, err)
+		}
+
+		return os.NewFile(uintptr(fd), name), nil
+	}
+}
+
+// isHidden reports whether an open failed in a way that a covering mount explains:
+// nothing is there, or what is there is not a directory, or it is a symbolic link.
+// Such a directory is not shown through its candidate, and that is not an error.
+func isHidden(err error) bool {
+	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+}
+
+// Close closes the directories that are kept open for the levels.
+func (r *Resolution) Close() error {
+	var err error
+	for _, lv := range r.Levels {
+		err = errors.Join(err, lv.dir.Close())
+	}
+	r.Levels = nil
+
+	return err
+}
+
+// ProcCgroup opens /proc/self/cgroup.
+func (procSource) ProcCgroup() (io.ReadCloser, error) {
+	return os.Open("/proc/self/cgroup")
+}
+
+// Mountinfo opens /proc/self/mountinfo.
+func (procSource) Mountinfo() (io.ReadCloser, error) {
+	return os.Open("/proc/self/mountinfo")
+}
+
+// MountID reads the mount ID of f from /proc/self/fdinfo.
+func (procSource) MountID(f *os.File) (int, error) {
+	info, err := os.Open("/proc/self/fdinfo/" + strconv.Itoa(int(f.Fd())))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = info.Close() }()
+
+	return ParseMountID(info)
+}
