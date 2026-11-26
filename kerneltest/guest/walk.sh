@@ -18,12 +18,24 @@ else
 	usage=memory.usage_in_bytes
 fi
 
+# The root of the cgroup v2 hierarchy has neither file; that is expected and printed as absent.
+# A file missing anywhere else, or one that exists and cannot be read, must stay visible.
+value() {
+	if [ -e "$1" ]; then
+		cat "$1" 2>/dev/null || echo UNREADABLE
+	elif [ -z "${p%/}" ] && [ "$base" = /sys/fs/cgroup ]; then
+		echo absent
+	else
+		echo MISSING
+	fi
+}
+
 path=$p
 limits=
 while :; do
 	d=$base${p%/}
-	l=$(cat "$d/$limit" 2>/dev/null || echo absent)
-	echo "${p:-/} $limit=$l $usage=$(cat "$d/$usage" 2>/dev/null || echo absent)"
+	l=$(value "$d/$limit")
+	echo "${p:-/} $limit=$l $usage=$(value "$d/$usage")"
 	limits=$limits${limits:+,}$l
 	[ -z "${p%/}" ] && break
 	p=${p%/*}

@@ -57,7 +57,15 @@ for pod in limited two-limited mixed besteffort privileged; do
 				d=$base${p%/}
 				line=${p:-/}
 				for f in "${files[@]}"; do
-					line+=" $f=$(cat "$d/$f" 2>&1)"
+					# The root of the cgroup v2 hierarchy has none of these files; that is expected.
+					# A file missing anywhere else, or one that exists and cannot be read, must stay visible.
+					if [ -e "$d/$f" ]; then
+						line+=" $f=$(cat "$d/$f" 2>/dev/null || echo UNREADABLE)"
+					elif [ -z "${p%/}" ] && [ "$base" = /sys/fs/cgroup ]; then
+						line+=" $f=absent"
+					else
+						line+=" $f=MISSING"
+					fi
 				done
 				# cgroup v1 reports the tightest limit of the whole hierarchy in memory.stat.
 				line+=" $(grep '^hierarchical_memory_limit' "$d/memory.stat" 2>/dev/null || true)"
