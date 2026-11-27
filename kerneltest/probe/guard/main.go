@@ -8,6 +8,9 @@
 //	          beyond what was reserved, and how far a synchronous metrics.Read is from the last sample
 //
 // It writes only to standard output.
+// The reports of 2026-11-27 ran it five cgroup levels deep, in a transient user scope with a memory limit:
+//
+//	systemd-run --user --scope -p MemoryMax=3G ./guard -mode burst -size 67108864 -workers 16
 package main
 
 import (

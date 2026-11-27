@@ -202,7 +202,7 @@ func TestLevelsCgroupV1(t *testing.T) {
 			runtime: (&fakeReads{rt: goRuntime{limit: math.MaxInt64}}).runtime,
 			clock:   &fakeClock{t: time.Unix(1000, 0)},
 		}, "", nil)
-		require.Error(t, err)
+		require.ErrorIs(t, err, cgroup.ErrNoHierarchy)
 	})
 }
 
