@@ -1,0 +1,46 @@
+// Command guard runs oomori's guard in the calling process and measures it from outside, through its public API.
+//
+// Modes:
+//
+//	idle      the guard alone for -duration: the processor time of the process per sample and per second
+//	degraded  the guard under a load of reservations and busy goroutines for -duration: how many samples failed, and why
+//	burst     reservations of -size in -workers goroutines: how far the Go runtime moves between two samples,
+//	          beyond what was reserved, and how far a synchronous metrics.Read is from the last sample
+//
+// It writes only to standard output.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"time"
+)
+
+func main() {
+	mode := flag.String("mode", "", "idle, degraded or burst")
+	interval := flag.Duration("interval", 100*time.Millisecond, "the sampling interval of the guard")
+	duration := flag.Duration("duration", 10*time.Second, "how long to run")
+	workers := flag.Int("workers", 8, "goroutines that reserve and allocate")
+	spinners := flag.Int("spinners", 0, "goroutines that only keep a processor busy, in the degraded mode")
+	size := flag.Int64("size", 16<<20, "bytes of one reservation in the burst mode")
+	hold := flag.Duration("hold", 10*time.Millisecond, "how long a filled buffer is kept in the burst mode")
+	limit := flag.Uint64("limit", 2<<30, "the bound and GOMEMLIMIT of the burst mode, in bytes; 0 sets neither")
+	flag.Parse()
+
+	var err error
+	switch *mode {
+	case "idle":
+		err = idle(*interval, *duration)
+	case "degraded":
+		err = degraded(*interval, *duration, *workers, *spinners)
+	case "burst":
+		err = burst(*interval, *duration, *workers, *size, *hold, *limit)
+	default:
+		err = fmt.Errorf("unknown mode %q", *mode)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
