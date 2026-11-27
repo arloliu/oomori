@@ -84,7 +84,7 @@ plan 004 may change it, and this plan's verification is then run again.
       The files of a level become the list in the design, and the resolve mode compares what it reads as the design says.
       It is built outside a container and copied in, the size its freshness check writes becomes a flag,
       and it prints the controller, the levels and the files it read.
-- [ ] Checking the mounts once: write the observer described under Verification and run it in each environment of plan 001;
+- [x] Checking the mounts once: write the observer described under Verification and run it in each environment of plan 001;
       test what a kept descriptor and a reopened file read after a mount is placed over the file or the directory;
       measure a cgroup replaced under an unchanged path;
       and repeat the cost run on both target kernels.
@@ -92,8 +92,13 @@ plan 004 may change it, and this plan's verification is then run again.
       Done so far: the reads after a mount over a file and over a directory
       ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)),
       and the cost run on both target kernels ([report](../research/2026-11-26-sample-cost-target-kernels.md)).
-      Not done: the observer, and a cgroup replaced under an unchanged path.
-- [ ] On both target kernels, with oomori's own resolver, the three rules of the resolution that only unit tests cover
+      The observer saw no change in an hour on either kernel, in any environment
+      ([report](../research/2026-11-28-mount-observer.md)).
+      cgroup v1 lets a cgroup be renamed and a guard then reads the old one through what it keeps;
+      cgroup v2 refuses the rename ([report](../research/2026-11-28-cgroup-replaced-under-path.md)).
+      Put to the owner, answers pending: the renamed cgroup on cgroup v1,
+      and the super options of the cgroup2 superblock changed by a mount of cgroup2 elsewhere on the machine.
+- [x] On both target kernels, with oomori's own resolver, the three rules of the resolution that only unit tests cover
       ([report](../research/2026-11-26-resolver-under-real-mounts.md), under Limits):
       a candidate moved or unmounted while the resolver walks,
       so that its entry in the second read of `mountinfo` is changed or missing;
@@ -101,6 +106,8 @@ plan 004 may change it, and this plan's verification is then run again.
       and a mount ID that cannot be read.
       Each needs a way to hold the resolver between two steps or to take a file of `/proc` away.
       When one cannot be produced on a real kernel, say so in the report and leave the rule labelled unverified.
+      Each was produced and each rule held on both kernels
+      ([report](../research/2026-11-28-resolver-held-between-steps.md)).
 - [x] How often a working system goes degraded, at both intervals, over an hour of load.
       Put the result and the stale age to the owner, and record the answer in `docs/design.md`.
       The default policy is decided: a stale guard rejects.
@@ -108,7 +115,8 @@ plan 004 may change it, and this plan's verification is then run again.
       ([report](../research/2026-11-27-sampler-cost-and-failures.md)) and on both target kernels
       ([report](../research/2026-11-27-guard-on-target-kernels.md)).
       The owner kept the stale age at 10 intervals, recorded in `docs/design.md`.
-- [ ] Write the research reports and update `docs/design.md`, `README.md` and `doc.go`.
+- [x] Write the research reports and update `docs/design.md`, `README.md` and `doc.go`.
+      `README.md` and `doc.go` name no blind spot and point to the design, so neither changed.
 
 ## Verification
 

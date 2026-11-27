@@ -206,7 +206,9 @@ It opens the directory and asks the kernel which mount the directory is on.
    ([measured](research/2026-11-26-resolver-under-real-mounts.md) on 5.4 and 6.8, with the mounts placed by root on the node).
    An open that fails because nothing is there, because what is there is not a directory, or because it is a symbolic link
    (`ENOENT`, `ENOTDIR`, `ELOOP`) means the candidate does not show the level.
-   A cgroup removed before the open is expected to fail the same way (unverified).
+   A cgroup removed before the open fails the same way:
+   an open relative to the kept directory of a removed cgroup gives `ENOENT`
+   ([measured](research/2026-11-28-cgroup-replaced-under-path.md) on 5.4 and 6.8).
    Any other error of an open fails the resolution, even when another candidate could supply the level:
    a mount point that refuses access is not known to be hidden.
    Then `mountinfo` is read again.
@@ -214,9 +216,12 @@ It opens the directory and asks the kernel which mount the directory is on.
    When the entry of a candidate is missing or changed there, the mounts moved during the walk and the resolution fails;
    that is never taken to mean that a level is not visible.
    The open directory pins its mount, so a mount ID that was freed and given to another mount in between cannot pass.
-   No run on a real kernel has placed a mount during the walk or produced a mount ID that cannot be read:
-   the second read, the pinning and that failure are unverified there,
-   and are covered by unit tests on directory trees with stated mount IDs only.
+   A mount ID that cannot be read fails the resolution.
+   With the resolver held between its steps, a candidate moved or unmounted after the walk failed the resolution,
+   no new mount got a mount ID held by an open directory, and a mount ID that could not be read failed the resolution
+   ([measured](research/2026-11-28-resolver-held-between-steps.md) on 5.4 and 6.8, with the mounts placed by root on the node).
+   A mount placed over the candidate after the walk leaves its entry unchanged and is not seen by that resolution,
+   which reads the real files through the directories it kept; it is a mount placed after the levels were resolved.
 
    The descriptor of a verified directory is kept until the levels are resolved again.
    A level's files are opened relative to it, never by path, without following a symbolic link,
@@ -319,14 +324,21 @@ These follow from the visibility table and go into the user documentation.
   a mount over a directory does not reach a kept directory descriptor at all, and is found when the levels are next resolved
   ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md) on 5.4 and 6.8, with bind mounts placed by root on the node).
   It takes the right to mount inside the process's mount namespace.
-  In the measured runs each container was read once, straight after it started, and had no such mount then;
-  whether one appears later is what plan 003 observes.
+  In an hour of `exec`, limit changes, restarts of a second container and reloads of systemd,
+  no such mount appeared in any environment measured, at 100 ms
+  ([measured](research/2026-11-28-mount-observer.md) on 5.4 and 6.8).
 - A cgroup replaced under an unchanged path between two samples.
-  cgroup v1 is reported to let a directory be renamed (unverified: `cgroup1_rename` in Linux 5.4),
-  so a cgroup can be renamed away, a new one made under its name, and the process moved into it;
-  and on either version a cgroup can be removed and made again while file descriptors of the old one are kept.
-  The path the process reads is the same, the kept descriptors still name the old cgroup, and nothing resolves again.
-  Plan 003 measures both, with files reopened and with files kept.
+  cgroup v1 lets a directory be renamed, and cgroup v2 refuses it
+  ([measured](research/2026-11-28-cgroup-replaced-under-path.md) on 5.4 and 6.8).
+  On cgroup v1, when a cgroup is renamed away, a new one made under its name and the process moved into it,
+  the path the process reads is the same,
+  and a guard reads the old cgroup through what it keeps,
+  whether it keeps its files or reopens them from the kept directory.
+  Nothing it reads tells it, and nothing resolves again.
+  Once the old cgroup is removed, a kept file gives `ENODEV` and a file opened from the kept directory gives `ENOENT`,
+  so the guard resolves again and reaches the new cgroup by path;
+  the same holds on either version for a cgroup removed and made again.
+  Whether to close this on cgroup v1 is put to the owner.
 
 ## cgroup files
 
@@ -469,8 +481,14 @@ and 160 µs on a node with about 1100 lines of `mountinfo`, because a resolution
 checking once takes 27 µs or less in each case
 ([measured](research/2026-11-26-sample-cost-target-kernels.md)).
 The most is 0.16% of one processor at 100 ms, so cost does not decide; checking once needs fewer rules.
-Plan 003 observes, under a stated set of operations, whether the mounts a guard depends on change while a process runs.
-If they do, or another side effect shows, the rule goes back to the stricter one.
+Plan 003 observed, under a stated set of operations, whether the mounts a guard depends on change while a process runs.
+In an hour on each target kernel, in every environment measured, they did not
+([measured](research/2026-11-28-mount-observer.md)).
+Two side effects are put to the owner:
+the renamed cgroup on cgroup v1 under [Known blind spots](#known-blind-spots),
+and the super options of the cgroup2 superblock, which a mount of cgroup2 elsewhere on the machine can change,
+failing the one resolution whose two reads of `mountinfo` straddle the change.
+If either, or another side effect, sends the rule back, it goes back to the stricter one.
 Under it a file is checked against its directory's mount wherever it is opened:
 on every sample when files are reopened, and at each resolution when they are kept.
 A file found off that mount makes the sample resolve again at once, within its one attempt,
@@ -858,7 +876,11 @@ and plan 003 implements that.
 4. **Whether checking the mounts once is enough.**
    Provisional, by the owner's direction: `/proc/self/cgroup` on every sample,
    and the levels resolved again only on the triggers listed under [Sampling and states](#sampling-and-states).
-   Plan 003 observes the cgroup mounts of a running process in each environment measured, and tests what a kept descriptor reads.
+   Plan 003 observed the cgroup mounts of a running process for an hour in each environment measured, and saw no change
+   ([measured](research/2026-11-28-mount-observer.md));
+   it found the renamed cgroup on cgroup v1 read through the kept descriptors
+   ([measured](research/2026-11-28-cgroup-replaced-under-path.md)).
+   Both side effects named under [Sampling and states](#sampling-and-states) are with the owner.
    Plan 004 moves the process and lowers its limit while it runs.
    Either may send the rule back to checking on every sample.
 5. **The cost of reading `memory.stat`.**
@@ -887,10 +909,11 @@ and plan 003 implements that.
 10. **Resolution rules not measured on a real kernel.**
     The resolver was run against real mounts on 5.4 and 6.8, and each rule it was run against held
     ([report](research/2026-11-26-resolver-under-real-mounts.md)).
-    Three rules were not reached there and rest on unit tests alone:
+    Three rules were not reached there:
     the second read of `mountinfo` when a mount is placed during the walk,
     the pinning of a mount by an open directory, and the failure on a mount ID that cannot be read.
-    Settled by [plans/003-sampler-and-guard.md](plans/003-sampler-and-guard.md).
+    Settled: with the resolver held between its steps, each held on 5.4 and 6.8
+    ([report](research/2026-11-28-resolver-held-between-steps.md)).
 11. **Memory released before it was written.**
     How large the blind spot is with `GOMEMLIMIT` unset, and whether the Go runtime layer closes it when set.
     Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
