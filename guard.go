@@ -135,6 +135,8 @@ var _ Guard = (*guard)(nil)
 // It reads OOMORI_MEMORY_LIMIT once; the least of that bound and the bounds of the options applies.
 // On a platform without support it validates the options and the environment as everywhere,
 // then succeeds in the unsupported mode and starts no sampler.
+// It takes no context: a read of a kernel file cannot be interrupted,
+// so a caller who needs a deadline calls New in a goroutine of its own.
 //
 // Returns:
 //   - Guard: a guard whose first sample succeeded; the caller closes it
@@ -296,6 +298,7 @@ func (g *guard) Reserve(ctx context.Context, bytes int64) (Reservation, error) {
 
 // Close sets the state to closed, wakes every waiter, stops the sampler and the watchdog and waits for them.
 // A second call does nothing, and concurrent calls are safe.
+// It takes no context: it returns once the sampler has, so no goroutine outlives it.
 //
 // Returns:
 //   - error: from the first call, a kept descriptor that failed to close
