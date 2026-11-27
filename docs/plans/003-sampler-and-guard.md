@@ -104,8 +104,9 @@ plan 004 may change it, and this plan's verification is then run again.
 - [ ] How often a working system goes degraded, at both intervals, over an hour of load.
       Put the result and the stale age to the owner, and record the answer in `docs/design.md`.
       The default policy is decided: a stale guard rejects.
-      Done so far: on the development machine no sample failed in an hour at either interval
-      ([report](../research/2026-11-27-sampler-cost-and-failures.md)); not yet put to the owner.
+      Done so far: no sample failed in an hour at either interval, on the development machine
+      ([report](../research/2026-11-27-sampler-cost-and-failures.md)) and on both target kernels
+      ([report](../research/2026-11-27-guard-on-target-kernels.md)); the stale age is not yet put to the owner.
 - [ ] Write the research reports and update `docs/design.md`, `README.md` and `doc.go`.
 
 ## Verification

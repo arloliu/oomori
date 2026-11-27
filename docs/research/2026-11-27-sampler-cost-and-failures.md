@@ -6,6 +6,8 @@
 - Probes: `kerneltest/probe/samplecost` and `kerneltest/probe/guard`, each run in a transient user scope with a memory limit,
   which puts the process five cgroup levels deep, every level with the memory controller
 
+Superseded in part: where an idle guard's processor time goes is measured in [2026-11-27-sampling-interval-cost.md](2026-11-27-sampling-interval-cost.md).
+
 ## Question
 
 The earlier runs read 1 to 4 levels ([development machine](2026-11-26-sample-cost-by-check-level.md),

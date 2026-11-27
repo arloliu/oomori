@@ -5,7 +5,7 @@
 #
 # Usage: guard.sh [cost] [burst] [stall] [degraded]; with no argument, all four in that order.
 #
-# cost      the processor time of a guard alone, at 100 ms and 250 ms
+# cost      the processor time of a guard alone, at 100 ms and 250 ms, beside a control without a guard
 # burst     reservations of 1, 16 and 64 MiB in 4 and 16 goroutines, at both intervals, 15 s each
 # stall     16 goroutines of 64 MiB for 150 s, with WithFreeOSMemory off and on, with GOMEMLIMIT and with the cgroup limit only
 # degraded  one hour of load, both intervals side by side
@@ -41,8 +41,11 @@ describe() {
 		fi'
 }
 
+# The control without a goroutine is the runtime alone; with two, the wake-ups of the sampler and the watchdog.
 cost() {
+	inscope -mode control -tickers 0 -duration 30s
 	for interval in 100ms 250ms; do
+		inscope -mode control -tickers 2 -interval $interval -duration 30s
 		inscope -mode idle -interval $interval -duration 30s
 	done
 }

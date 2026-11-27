@@ -703,7 +703,8 @@ once the first waiter in line has waited through two published samples, at most 
 on a goroutine of its own so that a long collection never holds a sample back,
 and then asks for a fresh sample.
 That brought the widest gap between two admissions from about two minutes to about one second
-([measured](research/2026-11-27-free-os-memory.md)).
+([measured](research/2026-11-27-free-os-memory.md);
+on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
 It is off by default because the call is a full collection that returns every free page of the process,
 and later allocations fault those pages in again.
 

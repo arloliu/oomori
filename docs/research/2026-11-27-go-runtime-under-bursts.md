@@ -6,6 +6,8 @@
 - Probe: `kerneltest/probe/guard`, mode `burst`, run in a transient user scope with a memory limit,
   five cgroup levels deep
 
+Superseded in part: growth beyond the buffers made, a tighter measure than beyond admitted, is in [2026-11-27-free-os-memory.md](2026-11-27-free-os-memory.md).
+
 ## Question
 
 The sampler reads the Go runtime once per interval.
