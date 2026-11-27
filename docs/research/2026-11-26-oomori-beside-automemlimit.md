@@ -145,7 +145,7 @@ On cgroup v2 it shares the blind spot of every column in the parent-limited rows
 
 ## Limits
 
-- One run per scenario.
+- The tables hold one run per scenario; one repeat was compared with it, as Method says.
 - One kernel build, one Docker version and one Kubernetes version per cgroup version.
 - `OOMORI_MEMORY_LIMIT` was not set in any run, and `memlimit.Set` was not exercised.
 - The value of `AvailableMemory` was not checked against an independent reading of the usage.
