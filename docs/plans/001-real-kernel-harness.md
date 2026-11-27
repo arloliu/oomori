@@ -1,6 +1,6 @@
 # 001 — Real-kernel measurements and container visibility
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -84,4 +84,35 @@ and their results agree with that measurement wherever the two overlap.
 
 ## Outcome
 
-Filled in when the plan is done.
+Built: `kerneltest/guest/vm.sh` and the scripts beside it,
+which fetch the Ubuntu cloud images, boot a cgroup v1 guest on 5.4 and a cgroup v2 guest on 6.8 under QEMU,
+install a single-node Kubernetes cluster with Docker and Podman in each, and run every scenario as one verb.
+The probes are under `kerneltest/probe/`, one module each.
+
+Research files:
+
+- [a Kubernetes v1.31 pod](../research/2026-11-25-k8s-1.31-pod-visibility.md) and
+  [a Kubernetes v1.23 pod](../research/2026-11-25-k8s-1.23-pod-visibility.md):
+  on cgroup v2 an unprivileged container sees only its own level;
+  on cgroup v1 the path has to be taken relative to the root field of the mount.
+- [Docker and Podman](../research/2026-11-25-docker-podman-visibility.md):
+  the same rule for the path held in all 41 cases.
+- [memory reserved on the node](../research/2026-11-25-k8s-reserved-memory.md):
+  on cgroup v2 a container without a limit cannot tell, which led to the bound of `OOMORI_MEMORY_LIMIT`;
+  [the downward API after a restart of the kubelet](../research/2026-11-26-downward-api-after-kubelet-restart.md)
+  once handed a container the allocatable memory from before the change.
+- [`memory.pressure` under a parent's limit](../research/2026-11-25-memory-pressure-under-parent-limit.md):
+  the totals rise, but the signal is small.
+- [`automemlimit` on the target kernels](../research/2026-11-25-automemlimit-real-kernels.md):
+  v0.7.4 misses a limit that is not on the leaf on cgroup v2; v0.7.5 is right on cgroup v2 wherever the limit can be read.
+
+The visibility table, the layouts the path resolution handles and the blind spots are in `docs/design.md`.
+
+How it differs from the plan:
+
+- The harness that booted a kernel directly with a hand-made initramfs was dropped
+  once the guests had answered what it was for.
+- Podman on cgroup v1, rootless Docker and a kubelet on Docker were moved out of scope by the owner;
+  `docs/design.md` labels them unverified.
+- The clean-checkout run of 2026-11-26 covered the verbs that existed then;
+  `reserved` after its fix and the later verbs ran from the working tree, not from a clone.
