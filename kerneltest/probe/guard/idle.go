@@ -2,20 +2,76 @@ package main
 
 import (
 	"fmt"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/arloliu/oomori"
 )
 
-// cpuTime returns the processor time of the process so far, user and system.
-func cpuTime() (time.Duration, error) {
+// usage is the processor time of the process so far.
+type usage struct{ user, system time.Duration }
+
+func (u usage) total() time.Duration { return u.user + u.system }
+
+func (u usage) sub(v usage) usage { return usage{u.user - v.user, u.system - v.system} }
+
+// cpuTime returns the processor time of the process so far, user and system apart.
+func cpuTime() (usage, error) {
 	var ru syscall.Rusage
 	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
-		return 0, fmt.Errorf("getrusage: %w", err)
+		return usage{}, fmt.Errorf("getrusage: %w", err)
 	}
 
-	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano()), nil
+	return usage{time.Duration(ru.Utime.Nano()), time.Duration(ru.Stime.Nano())}, nil
+}
+
+// report prints the processor time spent over elapsed, per wake-up of every interval and as a share of one core.
+func report(u usage, elapsed, interval time.Duration) {
+	n := elapsed / interval
+	fmt.Printf("cpu=%v per_interval=%v user=%v system=%v share_of_one_core=%.4f%%\n",
+		u.total(), (u.total() / n).Round(100*time.Nanosecond), (u.user / n).Round(100*time.Nanosecond),
+		(u.system / n).Round(100*time.Nanosecond), 100*u.total().Seconds()/elapsed.Seconds())
+}
+
+// control runs, without a guard, tickers goroutines that wake every interval and do nothing, for duration,
+// and prints the processor time of the process as idle does.
+// With 0 tickers it measures the runtime alone; with 2, the wake-ups of the sampler and the watchdog without their work.
+func control(interval, duration time.Duration, tickers int) error {
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range tickers {
+		wg.Go(func() {
+			t := time.NewTicker(interval)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+				}
+			}
+		})
+	}
+
+	before, err := cpuTime()
+	if err != nil {
+		return err
+	}
+	began := time.Now()
+	time.Sleep(duration)
+	elapsed := time.Since(began)
+	after, err := cpuTime()
+	close(stop)
+	wg.Wait()
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("mode=control interval=%v tickers=%d elapsed=%v\n", interval, tickers, elapsed.Round(time.Millisecond))
+	report(after.sub(before), elapsed, interval)
+
+	return nil
 }
 
 // idle runs the guard with nothing else in the process, so its processor time is that of the sampler and the watchdog.
@@ -39,12 +95,9 @@ func idle(interval, duration time.Duration) error {
 	}
 
 	st := g.Stats()
-	cpu := after - before
-	samples := elapsed / interval
 	fmt.Printf("mode=idle interval=%v elapsed=%v levels=%d tightest=%q state=%v failures=%d\n",
 		interval, elapsed.Round(time.Millisecond), len(st.Levels), st.Tightest, st.State, st.Failures)
-	fmt.Printf("cpu=%v per_sample=%v share_of_one_core=%.4f%%\n",
-		cpu, (cpu / samples).Round(100*time.Nanosecond), 100*cpu.Seconds()/elapsed.Seconds())
+	report(after.sub(before), elapsed, interval)
 
 	return nil
 }
