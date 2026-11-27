@@ -33,6 +33,35 @@ func (g *guard) publish(budget, took int64) {
 	g.budget.Store(budget)
 	// What the share of delta did not cover may still fit in the room that was there before.
 	g.serveRoom()
+	g.watchHead()
+}
+
+// watchHead counts the publishes the first waiter in line has waited through,
+// and asks for free memory to be returned to the system once it has waited two, at most once per stale age.
+// The caller holds mu.
+func (g *guard) watchHead() {
+	if len(g.queue) == 0 {
+		g.head, g.headWaits = nil, 0
+
+		return
+	}
+	if g.queue[0] != g.head {
+		g.head, g.headWaits = g.queue[0], 0
+	}
+	g.headWaits++
+	if !g.cfg.freeOS || g.headWaits < 2 {
+		return
+	}
+	now := g.seams.clock.now()
+	if !g.lastFree.IsZero() && now.Sub(g.lastFree) < g.cfg.staleAge {
+		return
+	}
+	g.lastFree = now
+	// One request is enough while the call before is still running.
+	select {
+	case g.freeReq <- struct{}{}:
+	default:
+	}
 }
 
 // serveRoom grants the waiters in order against the available amount, each by one compare-and-swap.

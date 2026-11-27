@@ -46,6 +46,8 @@ type config struct {
 	threshold int64
 	// bound is the least bound of the options and the environment, and 0 when there is none.
 	bound uint64
+	// freeOS is true when the guard returns free memory to the system for a Reserve that waits.
+	freeOS bool
 }
 
 // WithInterval sets the sampling interval, which must be above 0.
@@ -114,6 +116,20 @@ func WithLargeThreshold(bytes int64) Option {
 			return fmt.Errorf("large threshold %d is negative", bytes)
 		}
 		c.threshold = bytes
+
+		return nil
+	}
+}
+
+// WithFreeOSMemory makes the guard call debug.FreeOSMemory once the first Reserve in line has waited through two published samples,
+// at most once per stale age, and then take a fresh sample.
+// Memory a program dropped but the runtime has not collected counts as used,
+// so without it a Reserve can wait until the runtime's next collection.
+// The call is a full collection that returns every free page; it runs on its own goroutine, never the sampler's.
+// It is off by default.
+func WithFreeOSMemory() Option {
+	return func(c *config) error {
+		c.freeOS = true
 
 		return nil
 	}

@@ -119,9 +119,16 @@ type guard struct {
 	wake chan struct{}
 	// queue is the line of the calls to Reserve that wait for room, the first in front.
 	queue []*waiter
+	// head is the first waiter in line at the last publish, and headWaits the publishes it waited through.
+	head      *waiter
+	headWaits int
+	// lastFree is when the guard last asked for memory to be returned to the system.
+	lastFree time.Time
 
 	// request asks the sampler for a fresh sample; it holds one request, which every waiter shares.
-	request   chan struct{}
+	request chan struct{}
+	// freeReq asks for memory to be returned to the system; it holds one request.
+	freeReq   chan struct{}
 	stop      chan struct{}
 	done      sync.WaitGroup
 	closeOnce sync.Once
@@ -163,7 +170,7 @@ func newGuard(s seams, env string, opts []Option) (*guard, error) {
 	}
 	g := &guard{
 		cfg: cfg, seams: s,
-		wake: make(chan struct{}), request: make(chan struct{}, 1), stop: make(chan struct{}),
+		wake: make(chan struct{}), request: make(chan struct{}, 1), freeReq: make(chan struct{}, 1), stop: make(chan struct{}),
 	}
 	if s.host == nil {
 		g.state.Store(int32(StateUnsupported))

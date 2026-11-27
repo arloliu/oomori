@@ -29,6 +29,27 @@ func (g *guard) start() {
 			g.watch()
 		}
 	})
+	if g.cfg.freeOS {
+		g.done.Go(g.freeLoop)
+	}
+}
+
+// freeLoop returns free memory to the system on each request, then asks the sampler for a fresh sample,
+// so the room it gave back is published without waiting for the next tick.
+// It runs apart from the sampler, so a long collection does not hold a sample back.
+func (g *guard) freeLoop() {
+	for {
+		select {
+		case <-g.stop:
+			return
+		case <-g.freeReq:
+		}
+		g.seams.freeOS()
+		select {
+		case g.request <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // sample takes one sample and publishes it, or records its failure.
