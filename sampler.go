@@ -44,11 +44,19 @@ func (g *guard) freeLoop() {
 			return
 		case <-g.freeReq:
 		}
-		g.seams.freeOS()
-		select {
-		case g.request <- struct{}{}:
-		default:
-		}
+		g.freeOnce()
+	}
+}
+
+// freeOnce returns free memory to the system, records when the call ended and asks for a fresh sample.
+func (g *guard) freeOnce() {
+	g.seams.freeOS()
+	g.mu.Lock()
+	g.freeing, g.lastFree = false, g.seams.clock.now()
+	g.mu.Unlock()
+	select {
+	case g.request <- struct{}{}:
+	default:
 	}
 }
 
@@ -90,8 +98,10 @@ func (g *guard) sample() error {
 		g.state.CompareAndSwap(int32(StateHealthy), int32(StateDegraded))
 	default:
 		// The amount first, then the state: a query that sees healthy sees the new amount.
+		// lastSuccess first, so publish knows when this sample began.
+		g.lastSuccess = began
 		g.publish(s.budget, took)
-		g.last, g.lastSuccess, g.lastErr, g.failures = s, began, nil, 0
+		g.last, g.lastErr, g.failures = s, nil, 0
 		g.state.Store(int32(StateHealthy))
 	}
 	g.inFlight.Store(0)

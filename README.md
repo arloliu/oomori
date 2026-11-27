@@ -66,7 +66,8 @@ so the kernel has seen the memory charged by then.
 `Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
 Buffers a program dropped count as used until the Go runtime returns them to the system,
 so a line can wait for the runtime's next forced collection, about two minutes away;
-with `WithFreeOSMemory` the guard calls `debug.FreeOSMemory` once the first in line has waited two samples.
+with `WithFreeOSMemory` the guard calls `debug.FreeOSMemory` once the first in line has waited two samples,
+and spaces the calls further apart while they do not let that one in.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
 
 A guard whose samples fail keeps answering from an amount that only falls.

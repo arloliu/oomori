@@ -699,7 +699,7 @@ and a line can wait until the runtime's forced collection, about two minutes awa
 ([measured](research/2026-11-27-go-runtime-under-bursts.md)).
 `runtime.GC()` alone does not help: the memory it collects stays mapped as heap free.
 With `WithFreeOSMemory`, off by default, the guard calls `debug.FreeOSMemory()`
-once the first waiter in line has waited through two published samples, at most once per stale age,
+once the first waiter in line has waited through two published samples,
 on a goroutine of its own so that a long collection never holds a sample back,
 and then asks for a fresh sample.
 That brought the widest gap between two admissions from about two minutes to about one second
@@ -710,6 +710,20 @@ and later allocations fault those pages in again.
 A call over a live heap rich in pointers takes the processors the marking needs:
 at two processors about 0.5 s for 4.5 GiB and 1 s for 9 GiB, against about 20 ms over buffers of up to 16 GiB
 ([measured](research/2026-11-27-free-os-memory-large-heap.md)).
+The runtime's metrics cannot tell beforehand whether a call will help:
+garbage that was live at the last collection and dropped since reads as live until the next one,
+and that is the stalled line.
+So the calls are spaced by what the last one did:
+
+- A call starts no sooner than a gap after the last one ended, and none is asked for while one runs.
+  The gap starts at the stale age.
+- The first sample that began after a call judges it.
+  If the waiter the call ran for is still first in line, the call did not let it in,
+  and the gap doubles, up to two minutes, the period of the runtime's forced collection.
+- The gap returns to the stale age when any waiter in line is admitted,
+  also one behind a first waiter larger than the whole budget, which the line passes over.
+  A waiter that gives up changes nothing,
+  so a line stuck on memory outside the Go heap, whose waiters leave one by one, keeps backing off.
 
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.

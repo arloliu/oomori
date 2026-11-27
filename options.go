@@ -122,10 +122,14 @@ func WithLargeThreshold(bytes int64) Option {
 }
 
 // WithFreeOSMemory makes the guard call debug.FreeOSMemory once the first Reserve in line has waited through two published samples,
-// at most once per stale age, and then take a fresh sample.
+// and then take a fresh sample.
+// A call starts no sooner than the stale age after the last one ended.
+// That gap doubles, up to two minutes, each time the Reserve a call ran for is still first in line after it,
+// and returns to the stale age once any Reserve in line is admitted.
 // Memory a program dropped but the runtime has not collected counts as used,
 // so without it a Reserve can wait until the runtime's next collection.
 // The call is a full collection that returns every free page; it runs on its own goroutine, never the sampler's.
+// Over a large live heap rich in pointers it keeps the processors busy for a second or more.
 // It is off by default.
 func WithFreeOSMemory() Option {
 	return func(c *config) error {
