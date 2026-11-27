@@ -775,7 +775,7 @@ Past those, `Available` returns the largest `int64`, `CanAllocate` returns true,
 
 ## Open questions
 
-Each one names the plan that settles it, or says that none does yet.
+Each one names the plan that settles it.
 A recommendation is not a decision.
 Where a question needs a rule before it is settled, the provisional rule is the one stated in the sections above,
 and plan 003 implements that.
@@ -834,7 +834,7 @@ and plan 003 implements that.
     Three rules were not reached there and rest on unit tests alone:
     the second read of `mountinfo` when a mount is placed during the walk,
     the pinning of a mount by an open directory, and the failure on a mount ID that cannot be read.
-    No plan measures them yet.
+    Settled by [plans/003-sampler-and-guard.md](plans/003-sampler-and-guard.md).
 11. **Memory released before it was written.**
     How large the blind spot is with `GOMEMLIMIT` unset, and whether the Go runtime layer closes it when set.
     Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).

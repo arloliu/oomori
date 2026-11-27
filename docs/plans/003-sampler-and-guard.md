@@ -75,6 +75,14 @@ plan 004 may change it, and this plan's verification is then run again.
       ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)),
       and the cost run on both target kernels ([report](../research/2026-11-26-sample-cost-target-kernels.md)).
       Not done: the observer, and a cgroup replaced under an unchanged path.
+- [ ] On both target kernels, with oomori's own resolver, the three rules of the resolution that only unit tests cover
+      ([report](../research/2026-11-26-resolver-under-real-mounts.md), under Limits):
+      a candidate moved or unmounted while the resolver walks, so that its entry in the second read of `mountinfo`
+      is changed or missing;
+      a mount unmounted while a directory on it is open, to see whether its mount ID can go to another mount;
+      and a mount ID that cannot be read.
+      Each needs a way to hold the resolver between two steps or to take a file of `/proc` away.
+      When one cannot be produced on a real kernel, say so in the report and leave the rule labelled unverified.
 - [ ] How often a working system goes degraded, at both intervals, over an hour of load.
       Put the result and the stale age to the owner, and record the answer in `docs/design.md`.
       The default policy is decided: a stale guard rejects.
@@ -132,6 +140,16 @@ Concurrency tests place their goroutines with barriers or events, never with sle
   the sample fails.
   A sample held open beyond the stale age and then finished is discarded: the guard does not turn healthy on it,
   and what it took from the pending amount goes back.
+- **Resolution rules left unmeasured.**
+  On both target kernels, with a candidate moved to another mount point, and with one unmounted,
+  after the walk and before the second read of `mountinfo`:
+  the resolution fails, and neither function returns the host terms alone.
+  A mount merely added over a candidate in that window leaves the candidate's entry as it was and is a different case:
+  record what the resolution returns then, without a pass condition.
+  With a mount unmounted while the resolver holds a directory on it open, and new mounts made afterwards:
+  no new mount is reported with that mount ID while the directory stays open.
+  With the mount ID of an open directory unreadable: the resolution fails.
+  Each of the three has a measured answer in `docs/design.md`, or is recorded there as not producible on a real kernel.
 - **Checking the mounts once.**
   This is the owner's direction and provisional; a side effect below sends the design back to checking on every sample.
   In each environment of plan 001, on both target kernels, an observer runs in a process for an hour,
