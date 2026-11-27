@@ -707,6 +707,9 @@ That brought the widest gap between two admissions from about two minutes to abo
 on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
 It is off by default because the call is a full collection that returns every free page of the process,
 and later allocations fault those pages in again.
+A call over a live heap rich in pointers takes the processors the marking needs:
+at two processors about 0.5 s for 4.5 GiB and 1 s for 9 GiB, against about 20 ms over buffers of up to 16 GiB
+([measured](research/2026-11-27-free-os-memory-large-heap.md)).
 
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.

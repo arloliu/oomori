@@ -5,6 +5,8 @@
 - Machine: Linux 6.17, 32 hardware threads, cgroup v2, Go 1.26.8
 - Runs: in a transient user scope with a memory limit, five cgroup levels deep
 
+Superseded in part: what a call costs with a live heap beyond 1 GiB is measured in [2026-11-27-free-os-memory-large-heap.md](2026-11-27-free-os-memory-large-heap.md).
+
 ## Question
 
 [The burst runs](2026-11-27-go-runtime-under-bursts.md) found a `Reserve` that waited about two minutes:
