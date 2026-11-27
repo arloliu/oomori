@@ -25,6 +25,8 @@ Out of scope:
   The plan started with one; the owner dropped it once the guests had answered what it was for.
 - Podman on cgroup v1.
   Ubuntu 20.04 does not package it, and the owner decided not to add a guest for it.
+- Rootless Docker, and a Kubernetes v1.23 pod with the kubelet on Docker and the cgroupfs driver.
+  The owner moved both out of scope on 2026-11-27.
 
 ## Background
 
@@ -52,8 +54,6 @@ and their results agree with that measurement wherever the two overlap.
 - [x] Docker on both guests and Podman on the cgroup v2 guest, as root and rootless:
       with and without a memory limit, with the cgroupfs and the systemd cgroup driver,
       with either cgroup namespace, privileged, and under a parent cgroup with a lower limit.
-- [ ] Rootless Docker.
-- [ ] A Kubernetes v1.23 pod with the kubelet on Docker instead of containerd, and with the cgroupfs driver.
 - [x] `memory.pressure` of a container while an ancestor's limit, not its own, causes the reclaim.
 - [x] Write the research reports and update the visibility table and the blind spots in `docs/design.md`.
 - [x] Run every verb of `kerneltest/guest/vm.sh` that applies on each guest from a clean checkout;

@@ -158,8 +158,7 @@ For a container in its own namespace the cgroup driver changes the path on the n
 Measured with a kubelet on containerd, with Docker under both cgroup drivers,
 and on cgroup v2 with Podman as root under both managers and rootless
 ([report](research/2026-11-25-docker-podman-visibility.md)).
-Rootless Docker and a kubelet on Docker are unverified;
-[plans/001-real-kernel-harness.md](plans/001-real-kernel-harness.md) covers them.
+Rootless Docker and a kubelet on Docker are unverified and will stay so: the owner moved them out of scope.
 Podman on cgroup v1 is unverified and will stay so: the owner decided not to measure it.
 
 ## Resolving the cgroup directory
