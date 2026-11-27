@@ -195,6 +195,9 @@ func TestAPIUnsupported(t *testing.T) {
 	require.NoError(t, g.Close())
 	_, err = g.TryReserve(1)
 	require.ErrorIs(t, err, ErrClosed)
+	st := g.Stats()
+	assert.Equal(t, StateClosed, st.State)
+	assert.Empty(t, st.Tightest, "nothing was sampled, after Close too")
 
 	s := newHarness(0).seams()
 	s.host = nil

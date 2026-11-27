@@ -70,7 +70,10 @@ func WithSafetyMargin(fraction float64) Option {
 		if !(fraction >= 0 && fraction < 1) {
 			return fmt.Errorf("safety margin %v is not at least 0 and below 1", fraction)
 		}
-		c.parts = uint64(math.Round(fraction * partsPerUnit))
+		// A fraction just below 1 rounds to the whole total, which leaves no budget at all.
+		if c.parts = uint64(math.Round(fraction * partsPerUnit)); c.parts >= partsPerUnit {
+			return fmt.Errorf("safety margin %v rounds to 100%%", fraction)
+		}
 
 		return nil
 	}

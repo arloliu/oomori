@@ -52,6 +52,24 @@ func TestSampleEachFailedReadPublishesNothing(t *testing.T) {
 	}
 }
 
+func TestStatsPendingCountsWhatARunningSampleTook(t *testing.T) {
+	t.Parallel()
+	h := newHarness(1000)
+	g := h.guard(t)
+	gt := newGate()
+	g.seams.hooks.beforePublish = gt.hook
+	r := reserve(t, g, 300)
+	r.Release()
+
+	sampled := make(chan error)
+	go func() { sampled <- g.sample() }()
+	gt.wait()
+	assert.Equal(t, int64(300), g.Stats().Pending, "taken by the sample and not yet given back")
+	gt.open()
+	require.NoError(t, <-sampled)
+	assert.Zero(t, g.Stats().Pending)
+}
+
 func TestSampleSlowerThanStaleAgeIsDiscarded(t *testing.T) {
 	t.Parallel()
 	h := newHarness(1000)

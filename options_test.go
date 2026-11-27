@@ -43,6 +43,7 @@ func TestOptionsRefused(t *testing.T) {
 		"margin of 1":            {WithSafetyMargin(1)},
 		"negative margin":        {WithSafetyMargin(-0.1)},
 		"margin of NaN":          {WithSafetyMargin(math.NaN())},
+		"margin rounding to 1":   {WithSafetyMargin(0.9999996)},
 		"negative threshold":     {WithLargeThreshold(-1)},
 		"stale age of 0":         {WithStaleAge(0)},
 		"stale age below one":    {WithInterval(time.Second), WithStaleAge(999 * time.Millisecond)},

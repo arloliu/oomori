@@ -46,8 +46,10 @@ func (g *guard) sample() error {
 	}
 	g.mu.Unlock()
 
-	began := g.seams.clock.now()
+	// Pending is taken before the clock is read, so every release it holds came before the sample began.
 	took := g.takePending()
+	g.inFlight.Store(took)
+	began := g.seams.clock.now()
 	s, err := g.read()
 	run(g.seams.hooks.beforePublish)
 
@@ -71,6 +73,7 @@ func (g *guard) sample() error {
 		g.last, g.lastSuccess, g.lastErr, g.failures = s, began, nil, 0
 		g.state.Store(int32(StateHealthy))
 	}
+	g.inFlight.Store(0)
 	g.ended++
 	g.wakeAll()
 	g.mu.Unlock()

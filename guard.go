@@ -97,6 +97,8 @@ type guard struct {
 	rejections atomic.Uint64
 	// queued is the length of queue, so a Reserve that finds the line empty can try the room without mu.
 	queued atomic.Int32
+	// inFlight is what the running sample took from pending, until it is published or given back.
+	inFlight atomic.Int64
 
 	cfg   config
 	seams seams

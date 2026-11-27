@@ -82,9 +82,11 @@ func (g *guard) Stats() MemoryStats {
 	st.State = State(g.state.Load())
 	st.Budget = g.budget.Load()
 	st.Available = g.available.Load()
-	st.Pending = g.pending.Load()
+	// What the running sample took is still pending until it is published.
+	st.Pending = g.pending.Load() + g.inFlight.Load()
 	st.Rejections = g.rejections.Load()
-	if st.State == StateUnsupported {
+	// Without a host reader nothing was ever sampled, in the unsupported state and after Close alike.
+	if g.seams.host == nil {
 		return st
 	}
 	st.Held = max(st.Budget-st.Available, 0)
