@@ -1,0 +1,429 @@
+package oomori
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// The states of a guard.
+const (
+	// StateHealthy means the last sample succeeded.
+	StateHealthy State = iota
+	// StateDegraded means the last sample failed and the last success is recent enough.
+	// Queries are answered from an available amount that only falls: nothing released comes back.
+	StateDegraded
+	// StateStale means the last successful sample began longer ago than the stale age.
+	// Requests are rejected with ErrStale, or admitted without accounting under StaleAdmit.
+	StateStale
+	// StateClosed means Close was called; every request is rejected with ErrClosed.
+	StateClosed
+	// StateUnsupported means the platform is not supported: no sampler runs and every request is admitted.
+	StateUnsupported
+)
+
+// The errors of a request.
+var (
+	// ErrInsufficientMemory is returned for a request that does not fit in the available amount.
+	ErrInsufficientMemory = errors.New("oomori: insufficient memory")
+	// ErrInvalidSize is returned for a negative size.
+	ErrInvalidSize = errors.New("oomori: negative size")
+	// ErrStale is returned while no sample has succeeded for longer than the stale age, under StaleReject.
+	ErrStale = errors.New("oomori: no successful sample for longer than the stale age")
+	// ErrClosed is returned once the guard was closed.
+	ErrClosed = errors.New("oomori: guard closed")
+)
+
+var (
+	// errTooSlow is the error of a sample that completed more than the stale age after it began.
+	errTooSlow = errors.New("oomori: the sample took longer than the stale age")
+	// errCancelled is returned by waitFresh when its caller gave up.
+	errCancelled = errors.New("oomori: the wait was cancelled")
+)
+
+// State is the state of a guard; see the State constants.
+type State int32
+
+// Guard answers whether an allocation fits, from an available amount that a background sampler keeps current.
+//
+// Available, CanAllocate and TryReserve load atomic values and nothing else:
+// no file read, no system call, no lock and no allocation.
+// Only Reserve waits, and every wait of it ends with its context.
+// The guard lowers the chance of an out-of-memory kill; it does not rule one out.
+type Guard interface {
+	// Available returns the available amount in bytes, in every state; it can be negative.
+	Available() int64
+	// CanAllocate reports whether TryReserve would admit bytes now, without reserving and without waiting.
+	// It is not counted as a rejection.
+	CanAllocate(bytes int64) bool
+	// TryReserve subtracts bytes from the available amount when they fit, and returns at once otherwise.
+	// It never waits, whatever the size.
+	TryReserve(bytes int64) (Reservation, error)
+	// Reserve is TryReserve that waits for room until ctx is done.
+	// From the large threshold on it first waits for a fresh sample.
+	Reserve(ctx context.Context, bytes int64) (Reservation, error)
+	// Stats returns the statistics of the guard, in every state.
+	Stats() MemoryStats
+	// Close stops the guard; requests are then rejected with ErrClosed.
+	Close() error
+}
+
+// Reservation is an amount taken from the available amount, from its reservation until it is released.
+// It is a value, so that TryReserve allocates nothing.
+// Its zero value is valid and releases nothing.
+// It has one owner at a time; releasing one variable from two goroutines at once, or two copies, is a caller's error.
+type Reservation struct {
+	g     *guard
+	bytes int64
+}
+
+// guard is the Guard of New.
+//
+// The available amount is the budget minus what is held.
+// A reservation subtracts from it at once;
+// a release goes to pending, and only a published sample that took it gives it back.
+// So an amount stays held from its reservation until a sample that began after its release is published.
+type guard struct {
+	// available is the budget minus what is held, and can be negative.
+	available atomic.Int64
+	// pending is what was released and not yet taken by a sample.
+	pending atomic.Int64
+	// budget is the budget of the last published sample.
+	// Only the sampler writes it.
+	budget     atomic.Int64
+	state      atomic.Int32
+	rejections atomic.Uint64
+	// queued is the length of queue, so a Reserve that finds the line empty can try the room without mu.
+	queued atomic.Int32
+	// inFlight is what the running sample took from pending, until it is published or given back.
+	inFlight atomic.Int64
+
+	cfg   config
+	seams seams
+
+	// mu is taken by the three writers of the state, the sampler, the watchdog and Close,
+	// for the few instructions of a change, and never while a file is read.
+	mu sync.Mutex
+	// The fields below are guarded by mu.
+	lastSuccess time.Time
+	lastErr     error
+	failures    int
+	last        sampled
+	// started and ended count the samples begun and finished; one sampler runs them in order.
+	started, ended uint64
+	// wake is closed and replaced to wake every caller that waits for a fresh sample.
+	wake chan struct{}
+	// queue is the line of the calls to Reserve that wait for room, the first in front.
+	queue []*waiter
+
+	// request asks the sampler for a fresh sample; it holds one request, which every waiter shares.
+	request   chan struct{}
+	stop      chan struct{}
+	done      sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+}
+
+var _ Guard = (*guard)(nil)
+
+// New creates a guard, takes one sample and starts the sampler.
+//
+// It reads OOMORI_MEMORY_LIMIT once; the least of that bound and the bounds of the options applies.
+// On a platform without support it validates the options and the environment as everywhere,
+// then succeeds in the unsupported mode and starts no sampler.
+// It takes no context: a read of a kernel file cannot be interrupted,
+// so a caller who needs a deadline calls New in a goroutine of its own.
+//
+// Returns:
+//   - Guard: a guard whose first sample succeeded; the caller closes it
+//   - error: an invalid option, a bound that is not a size from 1 to 2^60 bytes,
+//     or a failed resolution or first sample, such as cgroup v1 with memory.use_hierarchy of 0
+func New(opts ...Option) (Guard, error) {
+	g, err := newGuard(platform(), os.Getenv(envLimit), opts)
+	if err != nil {
+		return nil, err
+	}
+	if State(g.state.Load()) != StateUnsupported {
+		g.start()
+	}
+
+	return g, nil
+}
+
+// newGuard creates a guard on the given seams and takes its first sample, without starting the sampler or the watchdog.
+// The caller starts it, so a test can drive the sampler and the watchdog itself.
+func newGuard(s seams, env string, opts []Option) (*guard, error) {
+	cfg, err := configure(env, opts)
+	if err != nil {
+		return nil, err
+	}
+	g := &guard{
+		cfg: cfg, seams: s,
+		wake: make(chan struct{}), request: make(chan struct{}, 1), stop: make(chan struct{}),
+	}
+	if s.host == nil {
+		g.state.Store(int32(StateUnsupported))
+		g.available.Store(math.MaxInt64)
+
+		return g, nil
+	}
+	if err := g.sample(); err != nil {
+		if s.levels != nil {
+			_ = s.levels.close()
+		}
+
+		return nil, err
+	}
+
+	return g, nil
+}
+
+// Available returns the available amount in bytes, in every state; it can be negative.
+func (g *guard) Available() int64 {
+	return g.available.Load()
+}
+
+// CanAllocate reports whether TryReserve would admit bytes now, by its checks in its order, without reserving.
+func (g *guard) CanAllocate(bytes int64) bool {
+	if bytes < 0 {
+		return false
+	}
+	if decided, err := g.decided(); decided {
+		return err == nil
+	}
+
+	return bytes == 0 || g.available.Load() >= bytes
+}
+
+// TryReserve subtracts bytes from the available amount when they fit.
+//
+// The checks are made in this order: a negative size, closed, stale, a size of 0, and whether the size fits.
+// It never waits: the fresh sample for a large size is Reserve's, which a context can end.
+//
+// Returns:
+//   - Reservation: live when admitted, and zero for a size of 0, while stale under StaleAdmit and when unsupported
+//   - error: ErrInvalidSize, ErrClosed, ErrStale or ErrInsufficientMemory, the last counted as one rejection
+func (g *guard) TryReserve(bytes int64) (Reservation, error) {
+	if bytes < 0 {
+		return Reservation{}, ErrInvalidSize
+	}
+	if decided, err := g.decided(); decided {
+		return Reservation{}, err
+	}
+	if bytes == 0 {
+		return Reservation{}, nil
+	}
+	if r, ok := g.reserveRoom(bytes); ok {
+		return r, nil
+	}
+	g.rejections.Add(1)
+
+	return Reservation{}, ErrInsufficientMemory
+}
+
+// Reserve is TryReserve that waits for room until ctx is done.
+//
+// After the size, closed and ErrStale, a context that is already done returns its error.
+// From the large threshold on it first asks for a fresh sample and waits for it, then checks the state again.
+// A request that does not fit joins a line of the calls to Reserve that wait.
+// Each published sample hands the room it gives back to the line in order before any other caller sees it,
+// because released room comes back only on a published sample.
+// A later Reserve does not pass an earlier one that waits, but TryReserve is not held back by the line.
+// A request larger than the whole budget is passed over, so it cannot hold the line.
+// Every wait ends when ctx is done, and on a change to stale or closed.
+//
+// Returns:
+//   - Reservation: as TryReserve; a nil error always comes with a live or a zero Reservation
+//   - error: the errors of TryReserve but ErrInsufficientMemory, or the context's error;
+//     the context's error after a wait for room counts as one rejection
+func (g *guard) Reserve(ctx context.Context, bytes int64) (Reservation, error) {
+	if bytes < 0 {
+		return Reservation{}, ErrInvalidSize
+	}
+	decided, err := g.decided()
+	if decided && err != nil {
+		return Reservation{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Reservation{}, err
+	}
+	if decided || bytes == 0 {
+		return Reservation{}, nil
+	}
+	if g.large(bytes) {
+		if err := g.waitFresh(ctx.Done()); err != nil {
+			return Reservation{}, ctx.Err()
+		}
+		if decided, err := g.decided(); decided {
+			return Reservation{}, err
+		}
+	}
+	if g.queued.Load() == 0 {
+		if r, ok := g.reserveRoom(bytes); ok {
+			return r, nil
+		}
+	}
+
+	g.mu.Lock()
+	// The state is written under mu, so a waiter that joins the line here cannot miss a change to stale or closed.
+	if decided, err := g.decided(); decided {
+		g.mu.Unlock()
+
+		return Reservation{}, err
+	}
+	w := g.enqueue(bytes)
+	g.serveRoom()
+	g.mu.Unlock()
+
+	select {
+	case <-w.done:
+	case <-ctx.Done():
+		g.mu.Lock()
+		if !w.decided {
+			g.dequeue(w)
+			g.mu.Unlock()
+			g.rejections.Add(1)
+
+			return Reservation{}, ctx.Err()
+		}
+		g.mu.Unlock()
+	}
+
+	return w.result(g)
+}
+
+// Close sets the state to closed, wakes every waiter, stops the sampler and the watchdog and waits for them.
+// A second call does nothing, and concurrent calls are safe.
+// It takes no context: it returns once the sampler has, so no goroutine outlives it.
+//
+// Returns:
+//   - error: from the first call, a kept descriptor that failed to close
+func (g *guard) Close() error {
+	first := false
+	g.closeOnce.Do(func() {
+		first = true
+		g.mu.Lock()
+		g.state.Store(int32(StateClosed))
+		g.drain(ErrClosed)
+		g.wakeAll()
+		g.mu.Unlock()
+
+		close(g.stop)
+		g.done.Wait()
+		if g.seams.levels != nil {
+			g.closeErr = g.seams.levels.close()
+		}
+	})
+	if first {
+		return g.closeErr
+	}
+
+	return nil
+}
+
+// Release hands the amount to the guard, which gives it back on a sample that began after the release.
+// A second call on the same variable does nothing.
+// It works in every state, after Close too.
+func (r *Reservation) Release() {
+	if r.bytes == 0 {
+		return
+	}
+	r.g.pending.Add(r.bytes)
+	r.g, r.bytes = nil, 0
+}
+
+// decided returns the answer the state gives before the size is looked at.
+//
+// Returns:
+//   - bool: true when the state decides the request
+//   - error: ErrClosed, ErrStale under StaleReject, and nil where the request is admitted without accounting
+func (g *guard) decided() (bool, error) {
+	switch State(g.state.Load()) {
+	case StateClosed:
+		return true, ErrClosed
+	case StateStale:
+		if g.cfg.policy == StaleReject {
+			return true, ErrStale
+		}
+
+		return true, nil
+	case StateUnsupported:
+		return true, nil
+	case StateHealthy, StateDegraded:
+		return false, nil
+	}
+
+	return false, nil
+}
+
+// large reports whether a reservation of bytes first waits for a fresh sample.
+func (g *guard) large(bytes int64) bool {
+	return g.cfg.threshold > 0 && bytes >= g.cfg.threshold
+}
+
+// reserveRoom subtracts n from the available amount when n fits, in one compare-and-swap.
+// The caller passes n > 0; the checks of size and state are made before it.
+func (g *guard) reserveRoom(n int64) (Reservation, bool) {
+	for {
+		fits, swapped := g.reserveAgainst(g.available.Load(), n)
+		if !fits {
+			return Reservation{}, false
+		}
+		if swapped {
+			return Reservation{g: g, bytes: n}, true
+		}
+	}
+}
+
+// reserveAgainst makes one attempt of reserveRoom against the available amount seen.
+// The swap loses when the amount changed since it was seen, and the caller then loads it again.
+func (g *guard) reserveAgainst(seen, n int64) (fits, swapped bool) {
+	if seen < n {
+		return false, false
+	}
+
+	return true, g.available.CompareAndSwap(seen, seen-n)
+}
+
+// waitFresh asks the sampler for a sample that begins after the call, and waits until it ends,
+// the state becomes stale or closed, or cancel is closed.
+//
+// Returns:
+//   - error: errCancelled when cancel was closed first
+func (g *guard) waitFresh(cancel <-chan struct{}) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	target := g.started + 1
+	select {
+	case g.request <- struct{}{}:
+	default:
+	}
+	run(g.seams.hooks.afterRequest)
+	for g.ended < target {
+		if s := State(g.state.Load()); s == StateStale || s == StateClosed {
+			return nil
+		}
+		wake := g.wake
+		g.mu.Unlock()
+		select {
+		case <-wake:
+		case <-cancel:
+			g.mu.Lock()
+
+			return errCancelled
+		}
+		g.mu.Lock()
+	}
+
+	return nil
+}
+
+// wakeAll wakes every waiter; the caller holds mu.
+func (g *guard) wakeAll() {
+	close(g.wake)
+	g.wake = make(chan struct{})
+}

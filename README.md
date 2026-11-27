@@ -3,14 +3,14 @@
 oomori is a Go library that tells a process how much memory it may use and how much of that is left.
 It reads the memory of the machine and every cgroup level the process can see, on cgroup v1 and v2.
 
-A runtime memory guard built on the same readings is the goal of the project and is not in the package yet.
+A runtime memory guard built on the same readings answers, at run time, whether an allocation is safe to make.
 A guard lowers the chance of an out-of-memory kill; it does not rule one out.
 
 ## Status
 
-Two functions exist, on Linux.
-Their names are not final, and the module has no release.
-On any other platform both return `errors.ErrUnsupported`.
+Two functions and a guard exist, on Linux.
+Their names are not final, the defaults of the guard are provisional, and the module has no release.
+On any other platform both functions return `errors.ErrUnsupported` and the guard admits every request.
 
 ```go
 total, err := oomori.TotalMemory()         // the most the process can use, in bytes
@@ -38,6 +38,39 @@ memlimit.Set(
 ```
 
 oomori does not set `GOMEMLIMIT` itself.
+
+## The guard
+
+```go
+g, err := oomori.New() // takes one sample before it returns
+if err != nil {
+    return err
+}
+defer g.Close()
+
+r, err := g.TryReserve(int64(len(payload)))
+if err != nil {
+    return err // oomori.ErrInsufficientMemory, ErrStale, ErrClosed or ErrInvalidSize
+}
+buf := make([]byte, len(payload))
+copy(buf, payload)
+r.Release() // once the memory has been written
+```
+
+A background goroutine samples the cgroup levels, the machine and the Go runtime, by default every 100 ms.
+The budget is the least room over them minus a safety margin, 20% of the total by default.
+`Available`, `CanAllocate` and `TryReserve` load atomic values and nothing else:
+no file read, no system call, no lock, no allocation.
+A released amount comes back on the next sample that began after the release,
+so the kernel has seen the memory charged by then.
+`Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
+`Stats` reports the state, the readings of each level, the tightest term and what is held.
+
+A guard whose samples fail keeps answering from an amount that only falls.
+When no sample has succeeded for the stale age, 10 intervals by default, it rejects every request with `ErrStale`,
+or admits them without accounting under `WithStalePolicy(oomori.StaleAdmit)`.
+`WithMemoryLimit` and `WithMemoryLimitString` give the guard an upper bound beside `OOMORI_MEMORY_LIMIT`;
+the least applies.
 
 ## A limit the process cannot see
 
@@ -79,7 +112,7 @@ so the available amount can be optimistic even with a bound.
 
 - `memory.high`: it is not a limit.
 - Swap: it is not available memory.
-- The limit of the Go runtime, `GOMEMLIMIT`.
+- The limit of the Go runtime, `GOMEMLIMIT`, in the two functions; the guard does count it.
 - cgroup v1 with `memory.use_hierarchy` set to 0 is refused with an error, not handled.
 
 ## Documentation

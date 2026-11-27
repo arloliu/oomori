@@ -15,9 +15,9 @@ On that path:
 - No garbage collection is triggered, neither `runtime.GC` nor `debug.FreeOSMemory`.
 
 One slow path exists, taken on purpose:
-`TryReserve` and `Reserve` ask the sampler for a fresh sample and wait for it
+`Reserve` asks the sampler for a fresh sample and waits for it
 when the size is at or above the threshold for a large reservation.
-`Available` and `CanAllocate` never do.
+`Available`, `CanAllocate` and `TryReserve` never do.
 
 Claims about speed need numbers.
 Benchmarks live in `*_bench_test.go`;

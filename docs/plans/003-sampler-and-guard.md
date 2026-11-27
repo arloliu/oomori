@@ -29,25 +29,28 @@ plan 004 may change it, and this plan's verification is then run again.
 
 ## Steps
 
-- [ ] The available amount as one atomic number, with `TryReserve` as a single compare-and-swap,
+- [x] The available amount as one atomic number, with `TryReserve` as a single compare-and-swap,
       `Release` into a pending amount, and the sampler applying the change in budget plus what it took.
-- [ ] The seams tests need: readers for the files, the mount IDs, the host and the Go runtime, and a clock.
+- [x] The seams tests need: readers for the files, the mount IDs, the host and the Go runtime, and a clock.
       The unsupported mode of the guard is built on them here; plan 005 adds the readers of the other platforms.
-- [ ] The sampler: one goroutine, complete samples only, a sample discarded when it took longer than the stale age,
+- [x] The sampler: one goroutine, complete samples only, a sample discarded when it took longer than the stale age,
       `/proc/self/cgroup` re-read every sample, levels resolved again on the triggers listed under Sampling and states in the design,
       and a sample failed when it would lose terms silently.
-- [ ] The safety margin in whole numbers, by the design's formula.
-- [ ] `New`: validation, the provisional defaults, the caller's bound from the two options and the variable,
+- [x] The safety margin in whole numbers, by the design's formula.
+- [x] `New`: validation, the provisional defaults, the caller's bound from the two options and the variable,
       one sample before it returns.
-- [ ] The states, read as an atomic value and written under one mutex by the sampler, the watchdog and `Close`,
+- [x] The states, read as an atomic value and written under one mutex by the sampler, the watchdog and `Close`,
       in the order the design gives; the stale age and its two policies.
-- [ ] The Go runtime layer as the design's formula, read on every sample.
-- [ ] The slow path for a large reservation: a request to the sampler and a wait, off while the threshold is 0.
-- [ ] Blocking `Reserve`, woken by each published sample and by a change to stale or closed;
+- [x] The Go runtime layer as the design's formula, read on every sample.
+- [x] The slow path for a large reservation: a request to the sampler and a wait, off while the threshold is 0.
+- [x] Blocking `Reserve`, decided by a published sample, by a change to stale or closed and by its context;
       or agree with the owner to leave it out of the first release.
-- [ ] Fairness of `Reserve`: one request for a tenth of the budget behind a steady stream of small ones.
-- [ ] `Close`, and every row of the API table in the design.
-- [ ] `Stats`.
+- [x] Fairness of `Reserve`: one request for a tenth of the budget behind a steady stream of small ones.
+      Without a line it was admitted after 12, 50, 15 and 1 published samples, so the owner chose a line for `Reserve`
+      ([study](../research/2026-11-27-admission-design-alternatives.md)).
+      With it, `TestReserveFairness` admits it within 3 samples of joining the line; five runs gave 2, 2, 3, 3 and 2.
+- [x] `Close`, and every row of the API table in the design.
+- [x] `Stats`.
 - [ ] Sampling cost: a hierarchy five levels deep, intervals of 100 ms and 250 ms,
       reopening the files against keeping them open and using `pread`.
       Before a descriptor is kept open, check on both target kernels that `pread` returns the new value
@@ -55,11 +58,18 @@ plan 004 may change it, and this plan's verification is then run again.
       and that it still reads the real file after a mount is placed over the file's name.
       Both checks are done, and a kept descriptor passes them on 5.4 and 6.8
       ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)); the cost comparison at five levels is not.
-- [ ] Query path benchmarks: `Available`, `CanAllocate`, and `TryReserve` with `Release`, from 1 to 64 goroutines.
+- [x] Query path benchmarks: `Available`, `CanAllocate`, and `TryReserve` with `Release`, from 1 to 64 goroutines.
       Successful and rejected reservations are reported apart:
       released room returns once per interval, so a loop that mostly rejects must not pass for reservation throughput.
+      Measured on one 32-thread development machine: `TryReserve` with `Release` at 7.5 ns an operation on one goroutine
+      and 40 ns at 64, in total, so 64 goroutines complete about a fifth as many;
+      padding the two numbers apart did not change it.
+      The owner accepts it: one shared atomic number bounds the total
+      ([study](../research/2026-11-27-admission-design-alternatives.md)).
+      `Available` and `CanAllocate` take below 1 ns.
 - [ ] Go runtime signal: the sampled `runtime/metrics` values against a synchronous `metrics.Read`,
       under bursts of allocation; the cost of `metrics.Read`.
+      Done so far: the read of the three values the formula uses costs about 200 ns and allocates nothing.
 - [x] Extend `kerneltest/probe/samplecost` before it is run on the target kernels.
       It reads cgroup v2 only; cgroup v1 needs the `memory` line of `/proc/self/cgroup`, the cgroup v1 mount that carries `memory`
       with its root field taken off the path, and the file names of cgroup v1.
@@ -240,6 +250,7 @@ Starting gates, adjusted to what is measured with the reason recorded:
 
 - The sampler uses less than 1% of one core, and one sample takes less than 1 ms.
 - `TryReserve` with `Release` at 64 goroutines completes at least as many operations per second in total as at one goroutine.
+  Adjusted by the owner: 40 ns an operation at 64 goroutines, on one development machine, is accepted.
 - The memory the Go runtime gains between two samples, under the burst workload,
   stays below the default safety margin of 20% of the total.
   If it does not, the test is repeated at a shorter interval.
