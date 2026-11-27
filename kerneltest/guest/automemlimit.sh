@@ -79,11 +79,15 @@ in_docker() {
 
 # in_pod SCENARIO EXPECTED POD CONTAINER
 in_pod() {
-	local scenario=$1 expected=$2 pod=$3 container=$4 cells=() program
+	local scenario=$1 expected=$2 pod=$3 container=$4 cells=() program copy
 	for program in "${programs[@]}"; do
 		read -ra program <<<"$program"
-		"${kube[@]}" cp "$dir/${program[0]}" "$pod:/tmp/${program[0]}" -c "$container" >/dev/null 2>&1 || true
-		cells+=("$(cell "${kube[@]}" exec "$pod" -c "$container" -- "/tmp/${program[@]}")")
+		# A copy that failed would leave the binary of an earlier run in the pod, and its answer would pass for this one.
+		if copy=$("${kube[@]}" cp "$dir/${program[0]}" "$pod:/tmp/${program[0]}" -c "$container" 2>&1); then
+			cells+=("$(cell "${kube[@]}" exec "$pod" -c "$container" -- "/tmp/${program[@]}")")
+		else
+			cells+=("failed: copy into the pod: $(tail -1 <<<"$copy")")
+		fi
 	done
 	row "$scenario" "$expected" "${cells[@]}"
 }

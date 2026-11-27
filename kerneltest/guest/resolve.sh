@@ -81,9 +81,18 @@ mount_at() {
 	awk -v p="$1" '$5 == p { id = $1 } END { print id }' /proc/self/mountinfo
 }
 
+# run_probe [COMMAND...]: keeps what the probe prints as the last answer; without a command it runs the probe here.
+# The probe ends with its available= line and exits 0 even when the library returned an error,
+# so one that was killed or stopped early is a failure whatever it printed before.
 run_probe() {
-	answer=$("$probe" 2>&1) || true
+	local status=0
+	[ $# -gt 0 ] || set -- "$probe"
+	answer=$("$@" 2>&1) || status=$?
 	echo "$answer"
+	if [ "$status" != 0 ] || ! grep -q '^available=' <<<"$answer"; then
+		echo "FAIL the probe did not run to its end, status $status"
+		failed=1
+	fi
 }
 
 # level PATH ID: the pattern of a level that came through the mount ID.
@@ -293,10 +302,18 @@ in_container() {
 	docker run --rm -v "$probe:/resolve:ro" --memory "$container_limit" "$image" "$@"
 }
 
+# make_cgroup DIRECTORY: makes a cgroup and notes it, the newest first.
+# A cgroup that is already there belongs to another run, and this one stops without touching it.
+make_cgroup() {
+	mkdir "$1"
+	made=("$1" "${made[@]}")
+}
+
+# Removes the cgroups this run made, the children first, and nothing else.
 cleanup() {
 	local d
-	for d in "$base/$top/leaf" "$base/$top" "$base/$plain/leaf" "$base/$plain"; do
-		[ -d "$d" ] && { rmdir "$d" || echo "left behind: $d" >&2; }
+	for d in "${made[@]}"; do
+		rmdir "$d" || echo "left behind: $d" >&2
 	done
 	rmdir "$scratch"
 	return 0
@@ -313,6 +330,7 @@ main() {
 		exit 1
 	fi
 	failed=0
+	made=()
 	scratch=$(mktemp -d)
 	export scratch
 	trap cleanup EXIT
@@ -322,14 +340,15 @@ main() {
 	stat -fc 'cgroup file system: %T' /sys/fs/cgroup
 	docker info --format 'docker {{.ServerVersion}}, cgroup driver {{.CgroupDriver}}'
 
-	mkdir "$base/$top"
+	make_cgroup "$base/$top"
 	if [ "$version" = 2 ]; then
 		echo +memory >"$base/$top/cgroup.subtree_control"
 		# No controller is passed down from this one, so its child has no memory files.
-		mkdir "$base/$plain" "$base/$plain/leaf"
+		make_cgroup "$base/$plain"
+		make_cgroup "$base/$plain/leaf"
 		echo "$parent_limit" >"$base/$plain/$limit"
 	fi
-	mkdir "$base/$top/leaf"
+	make_cgroup "$base/$top/leaf"
 	echo "$parent_limit" >"$base/$top/$limit"
 	echo "$leaf_limit" >"$base/$top/leaf/$limit"
 	if [ "$version" = 1 ]; then
@@ -353,8 +372,7 @@ main() {
 	fdinfo in_container sh
 
 	sec "in a container, limit $container_limit, not privileged"
-	answer=$(in_container /resolve 2>&1) || true
-	echo "$answer"
+	run_probe in_container /resolve
 	expect "some level is visible" '^level path=/'
 	expect "the total is the limit of the container" '^total=268435456 err=<nil>$'
 	expect "the available memory has no error" '^available=[0-9]+ err=<nil>$'
