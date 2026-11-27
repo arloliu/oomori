@@ -9,10 +9,12 @@ cri=(crictl --runtime-endpoint unix:///run/containerd/containerd.sock)
 
 if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
 	base=/sys/fs/cgroup
+	# shellcheck disable=SC2016 # an awk program
 	select='$1 == 0 { print $3 }'
 	files=(memory.max memory.high memory.current)
 else
 	base=/sys/fs/cgroup/memory
+	# shellcheck disable=SC2016 # an awk program
 	select='$2 ~ /(^|,)memory(,|$)/ { print $3 }'
 	files=(memory.limit_in_bytes memory.usage_in_bytes memory.use_hierarchy)
 fi

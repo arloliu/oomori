@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Runs inside a container, under busybox sh, fed on standard input by kubectl exec.
 # Prints, unedited, everything the process can see of its memory cgroup, on cgroup v1 or v2.
 
@@ -68,6 +69,7 @@ if [ "$base" = /sys/fs/cgroup ]; then
 else
 	want='fs == "cgroup" && ("," opts ",") ~ /,memory,/'
 fi
+# shellcheck disable=SC2046 # split into the two fields; mountinfo escapes a space in a path
 set -- $(awk '{ for (i = 7; i <= NF; i++) if ($i == "-") { fs = $(i + 1); opts = $(i + 3) } }
 	'"$want"' { root = $4; mp = $5 } END { print root, mp }' /proc/self/mountinfo)
 root=$1

@@ -15,11 +15,13 @@ kube=(sudo env KUBECONFIG=/etc/kubernetes/admin.conf kubectl)
 if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
 	base=/sys/fs/cgroup
 	limit=memory.max
+	# shellcheck disable=SC2016 # an awk program
 	select='$1 == 0 { print $3 }'
 	other_namespace=host
 else
 	base=/sys/fs/cgroup/memory
 	limit=memory.limit_in_bytes
+	# shellcheck disable=SC2016 # an awk program
 	select='$2 ~ /(^|,)memory(,|$)/ { print $3 }'
 	other_namespace=private
 fi
@@ -61,7 +63,7 @@ on_host() {
 	[ $# -gt 0 ] && shift
 	for program in "${programs[@]}"; do
 		read -ra program <<<"$program"
-		cells+=("$(cell sudo systemd-run --quiet --wait --pipe --collect "${props[@]}" "$@" "$dir/${program[@]}")")
+		cells+=("$(cell sudo systemd-run --quiet --wait --pipe --collect "${props[@]}" "$@" "$dir/${program[0]}" "${program[@]:1}")")
 	done
 	row "$scenario" "$expected" "${cells[@]}"
 }
@@ -72,7 +74,7 @@ in_docker() {
 	shift 2
 	for program in "${programs[@]}"; do
 		read -ra program <<<"$program"
-		cells+=("$(cell sudo docker run --rm -v "$dir:/aml:ro" "$@" "$image" "/aml/${program[@]}")")
+		cells+=("$(cell sudo docker run --rm -v "$dir:/aml:ro" "$@" "$image" "/aml/${program[0]}" "${program[@]:1}")")
 	done
 	row "$scenario" "$expected" "${cells[@]}"
 }
@@ -84,7 +86,7 @@ in_pod() {
 		read -ra program <<<"$program"
 		# A copy that failed would leave the binary of an earlier run in the pod, and its answer would pass for this one.
 		if copy=$("${kube[@]}" cp "$dir/${program[0]}" "$pod:/tmp/${program[0]}" -c "$container" 2>&1); then
-			cells+=("$(cell "${kube[@]}" exec "$pod" -c "$container" -- "/tmp/${program[@]}")")
+			cells+=("$(cell "${kube[@]}" exec "$pod" -c "$container" -- "/tmp/${program[0]}" "${program[@]:1}")")
 		else
 			cells+=("failed: copy into the pod: $(tail -1 <<<"$copy")")
 		fi

@@ -14,6 +14,7 @@ sudo systemctl daemon-reload
 sudo systemctl restart "$slice"
 
 # What the container runs: 90 MiB that cannot be reclaimed, then a file larger than the parent's limit.
+# shellcheck disable=SC2016 # expanded by the shell in the container
 workload='
 show() {
 	echo "--- $1"
