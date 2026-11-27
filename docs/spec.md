@@ -148,4 +148,5 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-11-27 | `memory.high` does not count as a limit. | Owner's choice. |
 | 2026-11-27 | Swap does not count as available memory. | Owner's choice. |
 | 2026-11-27 | A `Reserve` that does not fit gets its room before long: a published sample hands the room it gives back to the waiters before other callers see it. Every blocking wait of `Reserve` ends with its context. | Owner's choice: a caller should not stay stuck for long, and when it cannot get room the memory is usually near its limit. How the waiters are ordered is in `docs/design.md`. |
+| 2026-11-27 | `TryReserve` never waits; the fresh sample for a large size is taken by `Reserve` only. | Owner's choice: a wait belongs to the call that takes a context. |
 | 2026-11-27 | `TryReserve` and `Release` at 64 goroutines may complete fewer operations per second in total than at one; 40 ns an operation at 64 is accepted. | Owner's choice: one shared atomic number bounds the total, and alternatives that lift the bound change what `Available` means. |

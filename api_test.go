@@ -234,7 +234,7 @@ func TestSlowPathRequestsBeforeTheSamplerStartsShareOneSample(t *testing.T) {
 	var wg sync.WaitGroup
 	for range callers {
 		wg.Go(func() {
-			_, err := g.TryReserve(10)
+			_, err := g.Reserve(t.Context(), 10)
 			assert.NoError(t, err)
 		})
 	}
@@ -262,7 +262,7 @@ func TestSlowPathRequestsDuringASampleCauseOneMore(t *testing.T) {
 	var wg sync.WaitGroup
 	for range callers {
 		wg.Go(func() {
-			_, err := g.TryReserve(10)
+			_, err := g.Reserve(t.Context(), 10)
 			assert.NoError(t, err)
 		})
 	}
@@ -278,11 +278,29 @@ func TestSlowPathSeesTheFreshSample(t *testing.T) {
 	g := h.guard(t, WithLargeThreshold(500))
 	g.start()
 	h.setHost(400) // the last published sample still says 1000
+	assert.True(t, g.CanAllocate(600), "CanAllocate never waits and reads the number as it stands")
+	_, err := g.TryReserve(1000)
+	require.NoError(t, err, "TryReserve never waits, whatever the size")
+	assert.Equal(t, h.reads.calls(), 1)
 
-	_, err := g.TryReserve(600)
-	require.ErrorIs(t, err, ErrInsufficientMemory)
-	assert.Equal(t, int64(400), g.Available())
-	assert.False(t, g.CanAllocate(600), "CanAllocate never waits and reads the number as it stands")
+	h.setHost(1600)
+	// The last published sample leaves no room; only the fresh one, taken for a large Reserve, has 600.
+	r, err := g.Reserve(t.Context(), 600)
+	require.NoError(t, err)
+	assert.Equal(t, int64(600), r.bytes)
+	assert.Zero(t, g.Available(), "judged on the fresh sample")
+}
+
+func TestTryReserveNeverWaits(t *testing.T) {
+	t.Parallel()
+	h := newHarness(1000)
+	g := h.guard(t, WithLargeThreshold(10))
+	before := h.reads.calls()
+	// The sampler is not running, so a wait for a fresh sample would never end.
+	for _, n := range []int64{10, 500, 5000} {
+		_, _ = g.TryReserve(n)
+	}
+	assert.Equal(t, before, h.reads.calls(), "no sample was asked for")
 }
 
 func TestSlowPathEndsWhenStaleOrClosed(t *testing.T) {
@@ -294,7 +312,7 @@ func TestSlowPathEndsWhenStaleOrClosed(t *testing.T) {
 
 	result := make(chan error)
 	go func() {
-		_, err := g.TryReserve(10)
+		_, err := g.Reserve(t.Context(), 10)
 		result <- err
 	}()
 	<-waiting // the sampler is not running, so no fresh sample comes
@@ -513,7 +531,7 @@ func (g *guard) wakeAllLocked() {
 
 func TestFastPathAllocatesAndReadsNothing(t *testing.T) {
 	h := newHarness(1 << 40)
-	g := h.guard(t, WithLargeThreshold(1<<55))
+	g := h.guard(t, WithLargeThreshold(1<<20))
 	before := h.reads.calls()
 	allocs := testing.AllocsPerRun(1000, func() {
 		_ = g.Available()

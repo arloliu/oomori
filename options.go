@@ -106,7 +106,7 @@ func WithStalePolicy(p StalePolicy) Option {
 	}
 }
 
-// WithLargeThreshold sets the size from which a reservation first waits for a fresh sample.
+// WithLargeThreshold sets the size from which Reserve first waits for a fresh sample; TryReserve never waits.
 // 0 turns the wait off, and is the default.
 func WithLargeThreshold(bytes int64) Option {
 	return func(c *config) error {

@@ -50,8 +50,9 @@ type State int32
 
 // Guard answers whether an allocation fits, from an available amount that a background sampler keeps current.
 //
-// Available, CanAllocate and TryReserve below the large threshold load atomic values and nothing else:
+// Available, CanAllocate and TryReserve load atomic values and nothing else:
 // no file read, no system call, no lock and no allocation.
+// Only Reserve waits, and every wait of it ends with its context.
 // The guard lowers the chance of an out-of-memory kill; it does not rule one out.
 type Guard interface {
 	// Available returns the available amount in bytes, in every state; it can be negative.
@@ -60,9 +61,10 @@ type Guard interface {
 	// It is not counted as a rejection.
 	CanAllocate(bytes int64) bool
 	// TryReserve subtracts bytes from the available amount when they fit, and returns at once otherwise.
-	// From the large threshold on it first waits for a fresh sample.
+	// It never waits, whatever the size.
 	TryReserve(bytes int64) (Reservation, error)
 	// Reserve is TryReserve that waits for room until ctx is done.
+	// From the large threshold on it first waits for a fresh sample.
 	Reserve(ctx context.Context, bytes int64) (Reservation, error)
 	// Stats returns the statistics of the guard, in every state.
 	Stats() MemoryStats
@@ -183,8 +185,7 @@ func (g *guard) Available() int64 {
 	return g.available.Load()
 }
 
-// CanAllocate reports whether TryReserve would admit bytes now, by its checks in its order,
-// without reserving and without the wait for a fresh sample.
+// CanAllocate reports whether TryReserve would admit bytes now, by its checks in its order, without reserving.
 func (g *guard) CanAllocate(bytes int64) bool {
 	if bytes < 0 {
 		return false
@@ -198,8 +199,8 @@ func (g *guard) CanAllocate(bytes int64) bool {
 
 // TryReserve subtracts bytes from the available amount when they fit.
 //
-// The checks are made in this order: a negative size, closed, stale, a size of 0,
-// the wait for a fresh sample from the large threshold on, and whether the size fits.
+// The checks are made in this order: a negative size, closed, stale, a size of 0, and whether the size fits.
+// It never waits: the fresh sample for a large size is Reserve's, which a context can end.
 //
 // Returns:
 //   - Reservation: live when admitted, and zero for a size of 0, while stale under StaleAdmit and when unsupported
@@ -214,12 +215,6 @@ func (g *guard) TryReserve(bytes int64) (Reservation, error) {
 	if bytes == 0 {
 		return Reservation{}, nil
 	}
-	if g.large(bytes) {
-		_ = g.waitFresh(nil)
-		if decided, err := g.decided(); decided {
-			return Reservation{}, err
-		}
-	}
 	if r, ok := g.reserveRoom(bytes); ok {
 		return r, nil
 	}
@@ -231,6 +226,7 @@ func (g *guard) TryReserve(bytes int64) (Reservation, error) {
 // Reserve is TryReserve that waits for room until ctx is done.
 //
 // After the size, closed and ErrStale, a context that is already done returns its error.
+// From the large threshold on it first asks for a fresh sample and waits for it, then checks the state again.
 // A request that does not fit joins a line of the calls to Reserve that wait.
 // Each published sample hands the room it gives back to the line in order before any other caller sees it,
 // because released room comes back only on a published sample.
@@ -392,7 +388,6 @@ func (g *guard) reserveAgainst(seen, n int64) (fits, swapped bool) {
 
 // waitFresh asks the sampler for a sample that begins after the call, and waits until it ends,
 // the state becomes stale or closed, or cancel is closed.
-// A nil cancel never is.
 //
 // Returns:
 //   - error: errCancelled when cancel was closed first
