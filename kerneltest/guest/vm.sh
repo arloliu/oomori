@@ -2,7 +2,9 @@
 # Boots an Ubuntu cloud image under QEMU with KVM, installs a single-node Kubernetes cluster in it,
 # and records what a container can see of its memory cgroup: in a pod, and under Docker and Podman.
 #
-# Usage: vm.sh fetch|up|provision|probe|reserved|containers|pressure|automemlimit|mountid|samplecost|descriptors|ssh|down
+# Usage: vm.sh fetch|up|start|provision|probe|reserved|containers|pressure|automemlimit|mountid|samplecost|descriptors|resolve|ssh|down
+#
+# up makes a new guest from the published image; start boots the guest that up made, as it was left.
 #
 # Needs qemu-system-x86_64, qemu-img, genisoimage, ssh and access to /dev/kvm.
 # Nothing here needs root on the host, and the host's kubeconfig is never touched:
@@ -80,6 +82,30 @@ up() {
 	return 1
 }
 
+start() {
+	down
+	cd "$work"
+	if [ ! -f disk.qcow2 ]; then
+		echo "no guest in $work; vm.sh up makes one" >&2
+		return 1
+	fi
+	qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m 4096 \
+		-drive file=disk.qcow2,if=virtio,format=qcow2 \
+		-drive file=seed.iso,if=virtio,format=raw,readonly=on \
+		-netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$port-:22" -device virtio-net-pci,netdev=n0 \
+		-display none -serial file:console.log -daemonize -pidfile qemu.pid
+
+	for _ in $(seq 90); do
+		if guest true 2>/dev/null; then
+			guest uname -r
+			return
+		fi
+		sleep 2
+	done
+	echo "guest did not answer on ssh; see $work/console.log" >&2
+	return 1
+}
+
 provision() {
 	push "$here/install.sh"
 	guest sudo bash install.sh "$k8s_minor"
@@ -123,7 +149,9 @@ automemlimit() {
 			go build -modfile="$v.mod" -o "$work/bin/aml-$v" .
 		done
 	)
-	push "$work"/bin/aml-v* "$here/automemlimit.sh"
+	# oomori's own two numbers stand beside them, from the probe that resolve builds.
+	(cd "$here/../probe/resolve" && CGO_ENABLED=0 go build -o "$work/bin/resolve" .)
+	push "$work"/bin/aml-v* "$work/bin/resolve" "$here/automemlimit.sh"
 	guest bash automemlimit.sh | tee "$work/out/automemlimit.txt"
 }
 
@@ -151,6 +179,15 @@ descriptors() {
 	samplecost_run descriptors sudo bash samplecost.sh descriptors
 }
 
+# resolve: oomori's own resolver under real mounts; resolve.sh says what it sets up.
+# The probe is built here as samplecost is, and what it prints is kept with the errors in their place.
+resolve() {
+	mkdir -p "$work/bin" "$work/out"
+	(cd "$here/../probe/resolve" && CGO_ENABLED=0 go build -o "$work/bin/resolve" .)
+	push "$work/bin/resolve" "$here/resolve.sh"
+	guest sudo bash resolve.sh '2>&1' | tee "$work/out/resolve.txt"
+}
+
 down() {
 	[ -f "$work/qemu.pid" ] || return 0
 	kill "$(cat "$work/qemu.pid")" 2>/dev/null || true
@@ -158,10 +195,10 @@ down() {
 }
 
 case ${1:-} in
-fetch | up | provision | probe | reserved | containers | pressure | automemlimit | mountid | samplecost | descriptors | down) "$1" ;;
+fetch | up | start | provision | probe | reserved | containers | pressure | automemlimit | mountid | samplecost | descriptors | resolve | down) "$1" ;;
 ssh) shift; guest "$@" ;;
 *)
-	sed -n '2,9s/^# \?//p' "$0" >&2
+	sed -n '2,11s/^# \?//p' "$0" >&2
 	exit 2
 	;;
 esac

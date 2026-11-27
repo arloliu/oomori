@@ -3,7 +3,8 @@
 This document describes how oomori meets [spec.md](spec.md), as currently designed.
 It is kept current: when an experiment or the implementation settles something, the text here changes.
 
-No code exists yet, so most of this is a design to be tested.
+`TotalMemory` and `AvailableMemory` exist, with the resolution and the arithmetic they rest on.
+The sampler and the guard do not exist yet, so that part is a design to be tested.
 Each claim about the kernel or about another library carries one of three labels:
 
 - **measured** — run on a real kernel; the report is cited from [research/](research/).
@@ -186,24 +187,31 @@ It opens the directory and asks the kernel which mount the directory is on.
    on the node and in a container that is not privileged).
    A mount covering the candidate, a mount moved over it, a mount placed anywhere on the way down, on the directory itself included,
    and a symbolic link that leads back onto the candidate from elsewhere, all fail this,
-   and the candidate then does not show the level.
+   and the candidate then does not show the level
+   ([measured](research/2026-11-26-resolver-under-real-mounts.md) on 5.4 and 6.8, with the mounts placed by root on the node).
    Then `mountinfo` is read again.
    When the entry of a candidate that was walked is missing or changed there, the mounts moved during the walk and the resolution fails;
    that is never taken to mean that a level is not visible.
    The open directory pins its mount, so a mount ID that was freed and given to another mount in between cannot pass.
+   No run on a real kernel has placed a mount during the walk or produced a mount ID that cannot be read:
+   the second read, the pinning and that failure are unverified there,
+   and are covered by unit tests on directory trees with stated mount IDs only.
 
    The descriptor of a verified directory is kept until the levels are resolved again.
    A level's files are opened relative to it, never by path, without following a symbolic link,
    and each opened file must be on the same mount as its directory, since a bind mount can cover a single file.
    A candidate with a file that is not is rejected as the source of that level, and the next candidate is tried.
    The files in question are every one the level is read through:
-   `cgroup.controllers`, the limit, the usage and `memory.stat`, and `memory.use_hierarchy` on cgroup v1.
+   `cgroup.controllers`, the limit, the usage and `memory.stat`, and `memory.use_hierarchy` on cgroup v1
+   ([measured](research/2026-11-26-resolver-under-real-mounts.md) for each of them on 5.4 and 6.8).
 
    A level is visible when some candidate shows it, and it is read through the first candidate that supplies it,
    whatever the order of the candidates.
    When a level is visible and no candidate supplies it, the read fails:
    the level is not dropped, and the result does not fall back to the host terms.
-   A level whose candidate is hidden for the leaf can still be read for the parent, when the parent's directory passes.
+   A level whose candidate is hidden for the leaf can still be read for the parent, when the parent's directory passes,
+   and two candidates that each show part of the path supply their parts
+   ([measured](research/2026-11-26-resolver-under-real-mounts.md) on 5.4 and 6.8).
    When the mount ID of an open directory or file cannot be read or parsed, the resolution fails;
    it is never taken to mean that the level is not visible.
 
@@ -223,7 +231,7 @@ It opens the directory and asks the kernel which mount the directory is on.
    A running guard is stricter, as [Sampling and states](#sampling-and-states) says.
 6. **A missing file.**
    On cgroup v2 every visible level must have a readable `cgroup.controllers`; if not, the read fails.
-   A level whose `cgroup.controllers` does not list `memory` has no memory files and is skipped (read, not measured; plan 002 measures it).
+   A level whose `cgroup.controllers` does not list `memory` has no memory files and is skipped ([measured](research/2026-11-26-resolver-under-real-mounts.md) on 6.8).
    Otherwise the level's `memory.max`, `memory.current` and `memory.stat` must be readable, with one exception:
    at the mount point of a mount whose root field is `/`, when `memory.max` and `memory.current` both do not exist,
    the level is the real root of the hierarchy and is skipped (measured on 6.8 and 6.17).

@@ -64,13 +64,15 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
 - [x] The bound from `OOMORI_MEMORY_LIMIT` for both functions, with the units, the format and the errors the design states.
       The size parser has a fuzz target.
 - [x] Refuse cgroup v1 with `memory.use_hierarchy` of 0.
-- [ ] On both target kernels, in the guests of plan 001, with oomori's own resolver:
+- [x] On both target kernels, in the guests of plan 001, with oomori's own resolver:
       that the mount ID of an open directory and of an open file can be read and matches `mountinfo`;
       a cgroup v2 level without the memory controller; a covered mount; a mount moved over another;
       a mount placed on the way to the directory; a bind mount over one file; a symbolic link back onto the candidate;
       and two candidates that each show part of the path.
       These are the rules the design marks unverified.
-- [ ] Write the research report of those runs.
+      `kerneltest/guest/vm.sh resolve` runs them, and every check passed on both kernels.
+- [x] Write the research report of those runs
+      ([report](../research/2026-11-26-resolver-under-real-mounts.md)).
 - [ ] Ask the owner whether `memory.high` counts as a limit and whether swap counts as available;
       `docs/design.md` has the recommendations.
 - [ ] Add oomori's two functions, and `memlimit`'s own fallback composed with its cgroup reader,
