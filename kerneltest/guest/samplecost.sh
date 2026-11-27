@@ -8,7 +8,8 @@
 #              On the node, and in a container that is not privileged.
 # cost         What does one sample cost?
 #              On the node, in such a container, and on the node with 1000 more mounts.
-# descriptors  What does a descriptor kept open read after its file changed, and after a mount was placed over it?
+# descriptors  What does a descriptor kept open read after its file changed, after a mount was placed over it,
+#              and after the cgroup was replaced under the same path?
 #              On the node, and the whole of it as root.
 set -euo pipefail
 
@@ -143,6 +144,7 @@ refuse() {
 cleanup() {
 	umount "$cg/$limit" 2>/dev/null || true
 	umount "$cg" 2>/dev/null || true
+	rmdir "$cg.old" 2>/dev/null || true
 	# The probe ends when its input closes; the signal is for a probe that never came as far as opening it.
 	exec 3>&- 4<&-
 	if [ -n "${pid:-}" ]; then
@@ -169,7 +171,7 @@ descriptors() {
 		limit=memory.limit_in_bytes
 	fi
 	# A real limit is a whole number of pages, so this value cannot be one.
-	local fake=424242 before=536870912 after=402653184 f
+	local fake=424242 before=536870912 after=402653184 replaced=335544320 f
 	cg=$base/oomori-descriptors
 	scratch=$(mktemp -d)
 	failed=0
@@ -232,6 +234,34 @@ descriptors() {
 	umount "$cg"
 	phase directory-uncovered
 	refuse "after the unmount every read is of the real file again" "mount=OTHER|value=$fake\$|error="
+
+	# The two cases below have no pass condition: what a kept and a reopened file read is the result.
+	# The new cgroup gets its own limit, so a reading shows which of the two cgroups it came from.
+	# The descriptors stay those taken at the start, so each case leaves them on the cgroup it replaced.
+	sec "4. renamed: the directory renamed, a new one made under its name with limit $replaced, the probe moved into it"
+	if mv "$cg" "$cg.old" 2>&1; then
+		mkdir "$cg"
+		echo "$replaced" >"$cg/$limit"
+		echo "$pid" >"$cg/cgroup.procs"
+		echo "/proc/$pid/cgroup: $(grep -E '^0::|memory' "/proc/$pid/cgroup")"
+		phase renamed
+
+		# The same state as a cgroup removed and made again: the kept descriptors are on a removed cgroup,
+		# and the process is in a new one under the old path.
+		sec "5. remade: the renamed cgroup removed"
+		rmdir "$cg.old"
+	else
+		echo "the kernel refused to rename a cgroup directory"
+
+		sec "5. remade: the probe moved to the root, the cgroup removed and made again with limit $replaced, the probe moved back"
+		echo "$pid" >"$base/cgroup.procs"
+		rmdir "$cg"
+		mkdir "$cg"
+		echo "$replaced" >"$cg/$limit"
+		echo "$pid" >"$cg/cgroup.procs"
+	fi
+	echo "/proc/$pid/cgroup: $(grep -E '^0::|memory' "/proc/$pid/cgroup")"
+	phase remade
 
 	return "$failed"
 }

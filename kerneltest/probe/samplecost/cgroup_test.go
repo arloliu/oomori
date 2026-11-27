@@ -281,3 +281,27 @@ func TestOffMount(t *testing.T) {
 		})
 	}
 }
+
+func TestUnderCgroup(t *testing.T) {
+	// The host fixture with a file bound over memory.max, a tmpfs at a sibling with a longer name, and the mount point covered.
+	covered := v2HostMountinfo +
+		"900 806 0:50 /fake /sys/fs/cgroup/user.slice/memory.max rw - tmpfs tmpfs rw\n" +
+		"901 803 0:51 / /sys/fs/cgroupx rw - tmpfs tmpfs rw\n"
+	got := underCgroup(covered, nil)
+	want := []string{
+		"806 803 0:31 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot",
+		"900 806 0:50 /fake /sys/fs/cgroup/user.slice/memory.max rw - tmpfs tmpfs rw",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("underCgroup = %q, want %q", got, want)
+	}
+
+	// With the cgroup mount gone, a mount at its old point still counts when the point was seen before.
+	gone := "902 803 0:52 / /sys/fs/cgroup rw - tmpfs tmpfs rw\n"
+	if got := underCgroup(gone, nil); len(got) != 0 {
+		t.Fatalf("underCgroup without points = %q, want none", got)
+	}
+	if got := underCgroup(gone, []string{"/sys/fs/cgroup"}); len(got) != 1 {
+		t.Fatalf("underCgroup with the old point = %q, want the tmpfs", got)
+	}
+}
