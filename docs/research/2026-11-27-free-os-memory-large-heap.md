@@ -6,6 +6,8 @@
 - Probe: `kerneltest/probe/guard`, mode `free`,
   each run in a transient user scope with `MemorySwapMax=0` and a memory limit of the live heap and 4 GiB, 6 GiB for 16 GiB
 
+Superseded in part: the guard now spaces its calls from the end of the last one and backs off while they do not help, as [the design](../design.md#go-runtime-layer) says.
+
 ## Question
 
 [The remedy's report](2026-11-27-free-os-memory.md) measured calls of at most 72 ms with a live heap of about 1 GiB of buffers.
