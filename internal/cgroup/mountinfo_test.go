@@ -21,11 +21,14 @@ func byID(t *testing.T, mounts []Mount, id int) Mount {
 	return Mount{}
 }
 
-// The mountinfo fixtures hold the cgroup lines of the file only, which is what the guests recorded.
+// The first six fixtures hold the cgroup lines of the file only; the four named whole hold every line.
 func TestParseMountinfoFixtures(t *testing.T) {
 	t.Parallel()
 
-	const container = "/docker/9e660760d25a4e15f1902a1adc0951dad16e48511ae95ba0215015ed3e861d7e"
+	const (
+		container = "/docker/9e660760d25a4e15f1902a1adc0951dad16e48511ae95ba0215015ed3e861d7e"
+		scope     = "/system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope"
+	)
 
 	tests := []struct {
 		name  string
@@ -56,6 +59,22 @@ func TestParseMountinfoFixtures(t *testing.T) {
 		},
 		{
 			"cgroup v2 node", "linux-6.8/mountinfo.node", 1,
+			Mount{ID: 33, Root: "/", Point: "/sys/fs/cgroup", FSType: "cgroup2", Options: "rw"},
+		},
+		{
+			"whole file, cgroup v1 container", "linux-5.4/mountinfo.whole.docker", 36,
+			Mount{ID: 1524, Root: scope, Point: "/sys/fs/cgroup/memory", FSType: "cgroup", Options: "rw,memory"},
+		},
+		{
+			"whole file, hybrid node", "linux-5.4/mountinfo.whole.node", 98,
+			Mount{ID: 49, Root: "/", Point: "/sys/fs/cgroup/memory", FSType: "cgroup", Options: "rw,memory"},
+		},
+		{
+			"whole file, cgroup v2 container", "linux-6.8/mountinfo.whole.docker", 25,
+			Mount{ID: 1615, Root: "/", Point: "/sys/fs/cgroup", FSType: "cgroup2", Options: "rw"},
+		},
+		{
+			"whole file, cgroup v2 node", "linux-6.8/mountinfo.whole.node", 81,
 			Mount{ID: 33, Root: "/", Point: "/sys/fs/cgroup", FSType: "cgroup2", Options: "rw"},
 		},
 	}
@@ -181,12 +200,29 @@ func TestParseMountID(t *testing.T) {
 	}
 }
 
-func TestParseMountIDFixture(t *testing.T) {
+// Linux 5.4 writes three lines for a cgroup directory; Linux 6.8 adds the inode.
+func TestParseMountIDFixtures(t *testing.T) {
 	t.Parallel()
 
-	got, err := ParseMountID(fixture(t, "linux-6.17/fdinfo"))
-	require.NoError(t, err)
-	require.Equal(t, 1225, got)
+	tests := []struct {
+		file string
+		want int
+	}{
+		{"linux-5.4/fdinfo.node", 49},
+		{"linux-5.4/fdinfo.docker", 1524},
+		{"linux-6.8/fdinfo.node", 33},
+		{"linux-6.8/fdinfo.docker", 1615},
+		{"linux-6.17/fdinfo", 1225},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseMountID(fixture(t, tt.file))
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
 }
 
 // An ID that cannot be read is an error: it is never taken to mean that a level is not visible.

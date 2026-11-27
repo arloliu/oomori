@@ -33,14 +33,12 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
       open a cgroup directory and one of its files and compare the mount ID in `/proc/self/fdinfo` with `mountinfo`.
       The resolver in the design rests on this; if it cannot be read, stop and take the design back to the owner.
       It can be read, and it matches, in all four places ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)).
-- [ ] Parsers for `/proc/self/cgroup`, mountinfo, the `fdinfo` of an open file, `memory.stat`, the limit and usage files,
+- [x] Parsers for `/proc/self/cgroup`, mountinfo, the `fdinfo` of an open file, `memory.stat`, the limit and usage files,
       `cgroup.controllers`, `memory.use_hierarchy` and `/proc/meminfo`.
       Each takes a reader or a directory, bounds what it reads, has a fuzz target,
       and has fixtures named after the kernel they came from.
-      Written, with a fuzz target each; two fixtures are still owed before this is ticked.
-      The text of `fdinfo` was not recorded on 5.4 or 6.8: its fixture is from 6.17, and the other inputs are written by hand.
-      The `mountinfo` fixtures hold the cgroup lines only; a whole file was parsed on 6.17 alone.
-      The guest runs further down record both on the target kernels.
+      The text of `fdinfo` and the whole of `mountinfo` come from the guest runs further down,
+      on the node and in a container, on both target kernels.
 - [x] Resolution, step by step as the design lists it: which version, the path, the candidates, which levels are visible.
       The mount ID of a directory comes through a seam, so a fixture states which mount each directory is on.
       Fixtures: cgroup v1, cgroup v2, the hybrid layout of Ubuntu 20.04 with and without its cgroup v1 memory mount,

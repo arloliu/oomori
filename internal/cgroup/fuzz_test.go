@@ -44,7 +44,11 @@ func FuzzParseProcCgroup(f *testing.F) {
 }
 
 func FuzzParseMountinfo(f *testing.F) {
-	seed(f, []string{"linux-5.4/mountinfo.docker", "linux-5.4/mountinfo.node", "linux-6.8/mountinfo.docker"},
+	seed(f, []string{
+		"linux-5.4/mountinfo.docker", "linux-5.4/mountinfo.node", "linux-6.8/mountinfo.docker",
+		"linux-5.4/mountinfo.whole.docker", "linux-5.4/mountinfo.whole.node",
+		"linux-6.8/mountinfo.whole.docker", "linux-6.8/mountinfo.whole.node",
+	},
 		`36 35 0:30 /a\040b /mnt/x\011y\134 rw shared:1 - cgroup2 cgroup2 rw`+"\n", "36 35 0:30 / /mnt rw - tmpfs  rw\n")
 
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -60,7 +64,7 @@ func FuzzParseMountinfo(f *testing.F) {
 }
 
 func FuzzParseMountID(f *testing.F) {
-	seed(f, []string{"linux-6.17/fdinfo"}, "pos:\t0\nflags:\t0100000\nmnt_id:\t49\n", "mnt_id:\t-1\n", "mnt_id:\t2147483648\n")
+	seed(f, []string{"linux-5.4/fdinfo.node", "linux-6.8/fdinfo.node", "linux-6.17/fdinfo"}, "pos:\t0\nflags:\t0100000\nmnt_id:\t49\n", "mnt_id:\t-1\n", "mnt_id:\t2147483648\n")
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		id, err := ParseMountID(bytes.NewReader(data))

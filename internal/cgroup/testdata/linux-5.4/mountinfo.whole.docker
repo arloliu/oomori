@@ -1,0 +1,36 @@
+1384 731 0:271 / / rw,relatime master:389 - overlay overlay rw,lowerdir=/var/lib/docker/overlay2/l/NPZRU7XYTOR2ASQ3WFWZG7T5Y6:/var/lib/docker/overlay2/l/TAH7Z7N4AOBQBGIXMK3ETTIDE5,upperdir=/var/lib/docker/overlay2/92b918dca9dc1aa034676222bee72f964cb7eea6dc516e2cbbb20de4159c2184/diff,workdir=/var/lib/docker/overlay2/92b918dca9dc1aa034676222bee72f964cb7eea6dc516e2cbbb20de4159c2184/work,xino=off
+1385 1384 0:288 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+1386 1384 0:289 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+1388 1386 0:290 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+1389 1384 0:291 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro
+1406 1389 0:292 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,mode=755
+1407 1406 0:31 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/systemd ro,nosuid,nodev,noexec,relatime master:11 - cgroup cgroup rw,xattr,name=systemd
+1429 1406 0:34 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/cpuset ro,nosuid,nodev,noexec,relatime master:15 - cgroup cgroup rw,cpuset
+1430 1406 0:35 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/pids ro,nosuid,nodev,noexec,relatime master:16 - cgroup cgroup rw,pids
+1448 1406 0:36 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/hugetlb ro,nosuid,nodev,noexec,relatime master:17 - cgroup cgroup rw,hugetlb
+1449 1406 0:37 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/net_cls,net_prio ro,nosuid,nodev,noexec,relatime master:18 - cgroup cgroup rw,net_cls,net_prio
+1468 1406 0:38 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/blkio ro,nosuid,nodev,noexec,relatime master:19 - cgroup cgroup rw,blkio
+1469 1406 0:39 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/freezer ro,nosuid,nodev,noexec,relatime master:20 - cgroup cgroup rw,freezer
+1505 1406 0:40 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/rdma ro,nosuid,nodev,noexec,relatime master:21 - cgroup cgroup rw,rdma
+1506 1406 0:41 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/devices ro,nosuid,nodev,noexec,relatime master:22 - cgroup cgroup rw,devices
+1519 1406 0:42 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/cpu,cpuacct ro,nosuid,nodev,noexec,relatime master:23 - cgroup cgroup rw,cpu,cpuacct
+1524 1406 0:43 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/memory ro,nosuid,nodev,noexec,relatime master:24 - cgroup cgroup rw,memory
+1563 1406 0:44 /system.slice/docker-0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e.scope /sys/fs/cgroup/perf_event ro,nosuid,nodev,noexec,relatime master:25 - cgroup cgroup rw,perf_event
+1564 1386 0:287 / /dev/mqueue rw,nosuid,nodev,noexec,relatime - mqueue mqueue rw
+1578 1386 0:293 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw,size=65536k
+1579 1384 252:1 /home/ubuntu/resolve /resolve ro,relatime - ext4 /dev/vda1 rw
+1597 1384 252:1 /var/lib/docker/containers/0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e/resolv.conf /etc/resolv.conf rw,relatime - ext4 /dev/vda1 rw
+1598 1384 252:1 /var/lib/docker/containers/0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e/hostname /etc/hostname rw,relatime - ext4 /dev/vda1 rw
+1645 1384 252:1 /var/lib/docker/containers/0252cf2625c302c3d942cf91334124a9367d6479b0fdfd5cf008dbf2317f2a2e/hosts /etc/hosts rw,relatime - ext4 /dev/vda1 rw
+732 1385 0:288 /bus /proc/bus ro,nosuid,nodev,noexec,relatime - proc proc rw
+733 1385 0:288 /fs /proc/fs ro,nosuid,nodev,noexec,relatime - proc proc rw
+734 1385 0:288 /irq /proc/irq ro,nosuid,nodev,noexec,relatime - proc proc rw
+799 1385 0:288 /sys /proc/sys ro,nosuid,nodev,noexec,relatime - proc proc rw
+800 1385 0:288 /sysrq-trigger /proc/sysrq-trigger ro,nosuid,nodev,noexec,relatime - proc proc rw
+801 1385 0:303 / /proc/acpi ro,relatime - tmpfs tmpfs ro
+802 1385 0:289 /null /proc/kcore rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+803 1385 0:289 /null /proc/keys rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+804 1385 0:289 /null /proc/timer_list rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+805 1385 0:289 /null /proc/sched_debug rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+806 1385 0:304 / /proc/scsi ro,relatime - tmpfs tmpfs ro
+807 1389 0:305 / /sys/firmware ro,relatime - tmpfs tmpfs ro
