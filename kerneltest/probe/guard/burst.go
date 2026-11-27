@@ -32,10 +32,18 @@ func runtimeSamples() []metrics.Sample {
 //
 // A ticker at the guard's interval reads the runtime as the sampler does,
 // and records per tick how far the counted memory rose and how far it rose beyond the bytes admitted in that tick.
-// Each admission also reads the runtime synchronously and records how far it is from the last tick.
+// Each admission also reads the runtime synchronously and records how far it is from the last tick:
+// beyond the bytes admitted since the tick, and beyond the buffers whose making began since the tick.
+// The runtime maps a buffer when it is made,
+// and its reservation is held from admission until a sample after its release,
+// so the second is what the guard has not accounted for;
+// the first also counts buffers admitted before the tick and made after it.
 // The ticker is not the guard's own sampler: the two run at the same interval and are not aligned.
-func burst(interval, duration time.Duration, workers int, size int64, hold time.Duration, limit uint64) error {
+func burst(interval, duration time.Duration, workers int, size int64, hold time.Duration, limit uint64, free bool) error {
 	opts := []oomori.Option{oomori.WithInterval(interval)}
+	if free {
+		opts = append(opts, oomori.WithFreeOSMemory())
+	}
 	// A limit of 0 leaves GOMEMLIMIT unset and gives no bound, so the cgroup levels decide.
 	if limit > 0 {
 		debug.SetMemoryLimit(int64(limit)) //nolint:gosec // a flag well below 2^63
@@ -47,9 +55,9 @@ func burst(interval, duration time.Duration, workers int, size int64, hold time.
 	}
 	defer g.Close()
 
-	var admitted, lastTick, admittedAtTick atomic.Int64
+	var admitted, lastTick, admittedAtTick, made, madeAtTick atomic.Int64
 	var mu sync.Mutex
-	var lags, unaccountedLags []int64
+	var lags, unaccountedLags, beyondMade []int64
 	lastAdmission, widestStall := time.Now(), time.Duration(0)
 
 	s := runtimeSamples()
@@ -70,12 +78,15 @@ func burst(interval, duration time.Duration, workers int, size int64, hold time.
 				before := admitted.Add(size) - size
 				lag := counted(own) - lastTick.Load()
 				unaccounted := lag - (before - admittedAtTick.Load())
+				unmade := lag - (made.Load() - madeAtTick.Load())
 				mu.Lock()
 				widestStall = max(widestStall, time.Since(lastAdmission))
 				lastAdmission = time.Now()
 				lags = append(lags, lag)
 				unaccountedLags = append(unaccountedLags, unaccounted)
+				beyondMade = append(beyondMade, unmade)
 				mu.Unlock()
+				made.Add(size)
 				buf := make([]byte, size)
 				for i := 0; i < len(buf); i += 4096 {
 					buf[i] = 1
@@ -103,18 +114,21 @@ loop:
 			unaccountedGains = append(unaccountedGains, c-lastTick.Load()-(a-admittedAtTick.Load()))
 			lastTick.Store(c)
 			admittedAtTick.Store(a)
+			madeAtTick.Store(made.Load())
 			widest = max(widest, at.Sub(prevAt))
 			prevAt = at
 		}
 	}
 	wg.Wait()
+	// A stall that lasts until the end has no admission after it.
+	widestStall = max(widestStall, time.Since(lastAdmission))
 
 	total := g.Stats().Total
 	var gc runtime.MemStats
 	runtime.ReadMemStats(&gc)
 	pct := func(v int64) string { return fmt.Sprintf("%.2f%%", 100*float64(v)/float64(total)) }
-	fmt.Printf("mode=burst interval=%v workers=%d size=%d hold=%v gomaxprocs=%d gogc=%s gomemlimit=%d total=%d ticks=%d widest_tick=%v admissions=%d gcs=%d rejections=%d\n",
-		interval, workers, size, hold, runtime.GOMAXPROCS(0), os.Getenv("GOGC"), limit, total,
+	fmt.Printf("mode=burst free=%t interval=%v workers=%d size=%d hold=%v gomaxprocs=%d gogc=%s gomemlimit=%d total=%d ticks=%d widest_tick=%v admissions=%d gcs=%d rejections=%d\n",
+		free, interval, workers, size, hold, runtime.GOMAXPROCS(0), os.Getenv("GOGC"), limit, total,
 		len(gains), widest.Round(time.Millisecond), len(lags), gc.NumGC, g.Stats().Rejections)
 	fmt.Printf("gain_per_tick max=%s p99=%s  beyond_admitted max=%s p99=%s\n",
 		pct(slices.Max(gains)), pct(p99(gains)), pct(slices.Max(unaccountedGains)), pct(p99(unaccountedGains)))
@@ -127,8 +141,9 @@ loop:
 		end.Tightest, end.Budget, end.Available, end.Held,
 		m[0].Value.Uint64(), m[1].Value.Uint64(), m[2].Value.Uint64(), m[3].Value.Uint64())
 	if len(lags) > 0 {
-		fmt.Printf("sync_read_ahead_of_tick max=%s p99=%s  beyond_admitted max=%s p99=%s\n",
-			pct(slices.Max(lags)), pct(p99(lags)), pct(slices.Max(unaccountedLags)), pct(p99(unaccountedLags)))
+		fmt.Printf("sync_read_ahead_of_tick max=%s p99=%s  beyond_admitted max=%s p99=%s  beyond_made max=%s p99=%s\n",
+			pct(slices.Max(lags)), pct(p99(lags)), pct(slices.Max(unaccountedLags)), pct(p99(unaccountedLags)),
+			pct(slices.Max(beyondMade)), pct(p99(beyondMade)))
 	}
 
 	return nil

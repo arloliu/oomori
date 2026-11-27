@@ -28,6 +28,7 @@ func main() {
 	spinners := flag.Int("spinners", 0, "goroutines that only keep a processor busy, in the degraded mode")
 	size := flag.Int64("size", 16<<20, "bytes of one reservation in the burst mode")
 	hold := flag.Duration("hold", 10*time.Millisecond, "how long a filled buffer is kept in the burst mode")
+	free := flag.Bool("free", false, "turn on WithFreeOSMemory in the burst mode")
 	limit := flag.Uint64("limit", 2<<30, "the bound and GOMEMLIMIT of the burst mode, in bytes; 0 sets neither")
 	flag.Parse()
 
@@ -38,7 +39,7 @@ func main() {
 	case "degraded":
 		err = degraded(*interval, *duration, *workers, *spinners)
 	case "burst":
-		err = burst(*interval, *duration, *workers, *size, *hold, *limit)
+		err = burst(*interval, *duration, *workers, *size, *hold, *limit, *free)
 	default:
 		err = fmt.Errorf("unknown mode %q", *mode)
 	}
