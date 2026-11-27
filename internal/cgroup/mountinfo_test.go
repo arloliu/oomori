@@ -182,9 +182,8 @@ func TestParseMountID(t *testing.T) {
 		text string
 		want int
 	}{
-		// Written by hand, not captured.
-		// That the file has a mnt_id line with these IDs is measured on Linux 5.4 and 6.8;
-		// the lines around it are unverified there, and the second form is that of the 6.17 fixture.
+		// Written by hand, not captured: the first has the lines of Linux 5.4 and the second those of 6.8 and 6.17.
+		// The captured text of both target kernels is in TestParseMountIDFixtures.
 		{"three lines", "pos:\t0\nflags:\t0100000\nmnt_id:\t49\n", 49},
 		{"an inode line after it", "pos:\t0\nflags:\t0100000\nmnt_id:\t33\nino:\t1\n", 33},
 		{"the largest ID", "mnt_id:\t2147483647\n", 2147483647},

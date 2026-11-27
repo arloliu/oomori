@@ -55,6 +55,7 @@ on the node and in a container, for use as parser fixtures.
 
 Every check passed: 89 lines start with `OK ` on 6.8 and 85 on 5.4, and no line contains `FAIL`.
 The output ends with `every check passed` on both kernels.
+A repeat on each guest, after the script was made to fail on a probe that stops early, gave the same check lines.
 
 Mount IDs differ between the namespace of the node and the namespace of a scenario, because a new mount namespace gets new IDs.
 So the table names mounts by role.

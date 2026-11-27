@@ -42,7 +42,10 @@ Three columns are new:
 The two oomori columns come from `kerneltest/probe/resolve/` with `-cell total` and `-cell available`.
 `OOMORI_MEMORY_LIMIT` was not set.
 
-Each scenario was run once.
+Each scenario was run once, and the tables are from that run.
+The run was repeated once on each guest after the script was made to report a copy into a pod that fails:
+every column but "oomori available" was the same, apart from `MemTotal` on 6.8,
+which read 12 kB lower after the reboot, and the cells that follow from it.
 The output of `vm.sh automemlimit` of the earlier run and of this one were compared:
 the three release columns are identical on both kernels,
 except the two pod rows on 5.4 whose value is the limit of `kubepods.slice`, which changed with `MemTotal`.
@@ -118,8 +121,9 @@ and "parse error" is
 4. On cgroup v1 the limit of an ancestor is found in every such row by all of them.
    The four rows return the tightest limit in every release column, in the fallback column and in "oomori total".
 5. The covered mount row, "host service, limit 300M, covered":
-   on 6.8, v0.7.4 returns "not limited" and every other column returns 314572800;
-   on 5.4, v0.7.4 and v0.7.5 return "parse error" and every other column, "oomori total" included, returns 314572800.
+   on 6.8, v0.7.4 returns "not limited" and every other column of totals returns 314572800;
+   on 5.4, v0.7.4 and v0.7.5 return "parse error" and every other column of totals, "oomori total" included, returns 314572800.
+   "oomori available" is not a total, and reads just below it on both.
 6. `AvailableMemory` returned a number and no error in all thirty runs, fifteen on each kernel.
    Where a cgroup limit decides, it sits just below the total:
    313122816 against 314572800 in the first row on 6.8, and 313114624 against 314572800 on 5.4.
