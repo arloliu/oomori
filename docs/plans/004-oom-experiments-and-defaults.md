@@ -12,7 +12,8 @@ and choose the default parameters from those numbers.
 In scope:
 
 - Workloads under `kerneltest/` that allocate in bursts with and without the guard.
-- The default sampling interval and safety margin, and the documented `GOMEMLIMIT` ratio.
+- The default safety margin and the documented `GOMEMLIMIT` ratio;
+  the interval of 100 ms is the owner's choice, reopened only if an experiment here argues against it.
 - The open questions in `docs/design.md` that only measurement can settle.
 
 Out of scope:

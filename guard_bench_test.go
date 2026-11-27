@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 )
 
 func benchGuard(b *testing.B, host uint64) *guard {
@@ -81,5 +82,46 @@ func BenchmarkTryReserveRejected(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_, _ = g.TryReserve(1 << 30)
+	}
+}
+
+// BenchmarkSampleLive takes samples of the machine that runs it, through the real readers, without the sampler goroutine.
+// It skips where the guard has no support or the first sample fails.
+func BenchmarkSampleLive(b *testing.B) {
+	g, err := newGuard(platform(), "", nil)
+	if err != nil {
+		b.Skip(err)
+	}
+	b.Cleanup(func() { _ = g.Close() })
+	if g.seams.host == nil {
+		b.Skip("unsupported platform")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := g.sample(); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(len(g.last.terms.levels)), "levels")
+}
+
+// BenchmarkSampleLiveCold is BenchmarkSampleLive with 100 ms between two samples, untimed,
+// as the sampler leaves them; caches and the kernel's per-processor counters are then as a real sample finds them.
+func BenchmarkSampleLiveCold(b *testing.B) {
+	g, err := newGuard(platform(), "", nil)
+	if err != nil {
+		b.Skip(err)
+	}
+	b.Cleanup(func() { _ = g.Close() })
+	if g.seams.host == nil {
+		b.Skip("unsupported platform")
+	}
+	for b.Loop() {
+		b.StopTimer()
+		time.Sleep(100 * time.Millisecond) // the interval between two samples, injected
+		b.StartTimer()
+		if err := g.sample(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

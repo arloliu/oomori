@@ -369,6 +369,13 @@ the whole `mountinfo` of the 6.8 node, with 81 mounts, is 26 KiB, and its `memor
 
 One atomic number holds the available amount, `budget − held`.
 
+Each guard keeps its own account.
+Two guards in one process do not see each other's reservations:
+what one holds is subtracted only by that one, and the other sees the memory only once it is written and sampled,
+so both can admit against the same room.
+Each also runs its own sampler and, under `WithFreeOSMemory`, its own calls, which act on the whole process.
+A process creates one guard and shares it among its callers.
+
 - `TryReserve(n)` loads the number, fails when it is less than `n`,
   and otherwise swaps in the number minus `n`; it retries when the swap loses.
   The test and the subtraction are one step, so two callers can never both pass against room that only one of them fits in.
@@ -429,8 +436,8 @@ How a finished sample is published is under [Sampling and states](#sampling-and-
 `New` validates its options and the environment, resolves the cgroup directory and takes one sample before it returns.
 It returns an error when any of these fails, so no query ever runs before a first sample.
 
-Until plan 004 chooses otherwise, `New` without options uses a sampling interval of 100 ms, a safety margin of 20%,
-a stale age of 10 intervals, and no threshold for large reservations.
+`New` without options uses a sampling interval of 100 ms and a stale age of 10 intervals, both by the owner's choice;
+until plan 004 chooses otherwise, it uses a safety margin of 20% and no threshold for large reservations.
 
 A sample is complete only when every read it needs succeeded.
 An incomplete sample publishes nothing and does not move the time of the last success.
@@ -681,13 +688,48 @@ The value is fixed for the life of the container, so a bound from the downward A
 ## Go runtime layer
 
 The sampler reads the Go runtime through `runtime/metrics`:
-`/gc/gomemlimit:bytes`, `/gc/heap/goal:bytes`, `/gc/heap/live:bytes`, `/memory/classes/total:bytes`,
-`/memory/classes/heap/released:bytes` and `/memory/classes/heap/free:bytes`.
+`/gc/gomemlimit:bytes`, `/memory/classes/total:bytes` and `/memory/classes/heap/released:bytes`,
+the three the formula uses.
 The memory counted against the limit is total minus released, as `runtime/debug.SetMemoryLimit` documents (read).
 
 `go:linkname` is not used ([study of go-rtml](research/2026-11-24-go-rtml.md)).
 If sampling turns out to lag too far behind a burst, the remedies are a shorter interval
 or a synchronous `metrics.Read` for a large allocation.
+With every allocation reserved first, the runtime grew little beyond what was reserved between two samples
+([measured](research/2026-11-27-go-runtime-under-bursts.md)).
+
+Memory a program dropped counts as used until the runtime collects it and returns it to the system:
+its pages stay mapped and resident, so the runtime's term, the cgroup levels and the bound all count it.
+A `Reserve` that waits allocates nothing, so nothing triggers a collection,
+and a line can wait until the runtime's forced collection, about two minutes away
+([measured](research/2026-11-27-go-runtime-under-bursts.md)).
+`runtime.GC()` alone does not help: the memory it collects stays mapped as heap free.
+With `WithFreeOSMemory`, off by default, the guard calls `debug.FreeOSMemory()`
+once the first waiter in line has waited through two published samples,
+on a goroutine of its own so that a long collection never holds a sample back,
+and then asks for a fresh sample.
+That brought the widest gap between two admissions from about two minutes to about one second
+([measured](research/2026-11-27-free-os-memory.md);
+on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
+It is off by default because the call is a full collection that returns every free page of the process,
+and later allocations fault those pages in again.
+A call over a live heap rich in pointers takes the processors the marking needs:
+at two processors about 0.5 s for 4.5 GiB and 1 s for 9 GiB, against about 20 ms over buffers of up to 16 GiB
+([measured](research/2026-11-27-free-os-memory-large-heap.md)).
+The runtime's metrics cannot tell beforehand whether a call will help:
+garbage that was live at the last collection and dropped since reads as live until the next one,
+and that is the stalled line.
+So the calls are spaced by what the last one did:
+
+- A call starts no sooner than a gap after the last one ended, and none is asked for while one runs.
+  The gap starts at the stale age.
+- The first sample that began after a call judges it.
+  If the waiter the call ran for is still first in line, the call did not let it in,
+  and the gap doubles, up to two minutes, the period of the runtime's forced collection.
+- The gap returns to the stale age when any waiter in line is admitted,
+  also one behind a first waiter larger than the whole budget, which the line passes over.
+  A waiter that gives up changes nothing,
+  so a line stuck on memory outside the Go heap, whose waiters leave one by one, keeps backing off.
 
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.
@@ -771,13 +813,14 @@ var (
 | `Available` | Returns the available amount, in every state; it can be negative. |
 | `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving: false where it would return an error. It changes nothing and is not counted as a rejection. |
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
-| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. |
+| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Under `WithFreeOSMemory` a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
 | `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
 | `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; and the number of rejections. Its values are read one after another and can be an instant apart. |
 | `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them; it takes no context, so a sample whose read never returns holds it. A second call does nothing; concurrent calls are safe. |
 
 `New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
-the threshold for a large reservation and the caller's bound.
+the threshold for a large reservation, the caller's bound,
+and whether a waiting `Reserve` makes the guard return free memory to the system.
 Tests reach the files, the mount IDs, the clock and the host through unexported seams, not through options.
 
 On a platform without support `New` validates its options and the environment as everywhere, then succeeds and starts no sampler.
@@ -807,9 +850,11 @@ and plan 003 implements that.
    Plan 004 measures the false rejections this causes.
    If they are too many, the remedy is a shorter interval, not a rule that forgets a reservation by its age.
 3. **The stale age.**
-   A stale guard rejects by default, by the owner's decision; the other policy admits.
-   The age is provisional: 10 intervals.
-   Plan 003 measures how often a working system goes degraded, then puts the age to the owner.
+   Settled: 10 intervals, by the owner's choice;
+   a stale guard rejects by default, by the owner's decision, and the other policy admits.
+   In an hour of load no sample failed at 100 ms or 250 ms, on the development machine and on both target kernels,
+   and the widest gap between two successful samples was 291 ms
+   ([measured](research/2026-11-27-guard-on-target-kernels.md)).
 4. **Whether checking the mounts once is enough.**
    Provisional, by the owner's direction: `/proc/self/cgroup` on every sample,
    and the levels resolved again only on the triggers listed under [Sampling and states](#sampling-and-states).

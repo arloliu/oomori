@@ -106,29 +106,104 @@ func TestLevelsFileRemovedDuringASampleResolvesOnce(t *testing.T) {
 	assert.Equal(t, 3, tg.resolutions(), "gone for good: it fails after that one attempt")
 }
 
-func TestLevelsHiddenLeafFailsUntilRestored(t *testing.T) {
+func TestLevelsHiddenLevelsFailUntilRestored(t *testing.T) {
 	t.Parallel()
-	tr := newV2Tree(t)
-	tg := newTreeGuard(t, tr)
-	live := reserve(t, tg.guard, 100*mib)
-	released := reserve(t, tg.guard, 50*mib)
-	released.Release()
-	available := tg.Available()
-
-	require.NoError(t, os.RemoveAll(tr.Path("/cg/a/b")))
-	for range 2 {
-		require.ErrorIs(t, tg.sample(), errLostLevel)
-		assert.Equal(t, available, tg.Available(), "the available amount does not rise")
+	tests := map[string]struct {
+		hide    string
+		restore func(tr *cgrouptest.Tree)
+	}{
+		"the leaf": {"/cg/a/b", func(tr *cgrouptest.Tree) {
+			tr.V2Level("/cg/a/b", "2147483648", "104857600", "inactive_file 0\n")
+		}},
+		"every level": {"/cg/a", func(tr *cgrouptest.Tree) {
+			tr.V2Level("/cg/a", "1073741824", "629145600", "inactive_file 0\n")
+			tr.V2Level("/cg/a/b", "2147483648", "104857600", "inactive_file 0\n")
+		}},
 	}
-	tg.clock.advance(2 * time.Second)
-	tg.watch()
-	require.Equal(t, StateStale, tg.stateNow())
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr := newV2Tree(t)
+			tg := newTreeGuard(t, tr)
+			live := reserve(t, tg.guard, 100*mib)
+			released := reserve(t, tg.guard, 50*mib)
+			released.Release()
+			available := tg.Available()
 
-	tr.V2Level("/cg/a/b", "2147483648", "104857600", "inactive_file 0\n")
+			require.NoError(t, os.RemoveAll(tr.Path(tt.hide)))
+			for i := range 2 {
+				require.ErrorIs(t, tg.sample(), errLostLevel)
+				assert.Equal(t, available, tg.Available(), "the available amount does not rise")
+				assert.Equal(t, 2+i, tg.resolutions(), "every failed sample resolves again")
+			}
+			tg.clock.advance(2 * time.Second)
+			tg.watch()
+			require.Equal(t, StateStale, tg.stateNow())
+
+			tt.restore(tr)
+			require.NoError(t, tg.sample())
+			assert.Equal(t, StateHealthy, tg.stateNow())
+			assert.Equal(t, int64(1024-600-100)*mib, tg.Available(), "the live reservation stays held, the release came back")
+			live.Release()
+		})
+	}
+}
+
+// The leaf is covered on the first mount and still shown by a second one, so its level moves to the second.
+func TestLevelsLevelMovesToAnotherMount(t *testing.T) {
+	t.Parallel()
+	second := "38 35 0:30 / /cg2 rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw\n"
+	tr := cgrouptest.New(t, v2Path, v2Mount+second).On("/cg", 36).On("/cg2", 38)
+	for _, p := range []string{"/cg", "/cg2"} {
+		tr.File(p+"/cgroup.controllers", "cpu io memory\n")
+		tr.V2Level(p+"/a", "1073741824", "629145600", "inactive_file 0\n")
+		tr.V2Level(p+"/a/b", "2147483648", "104857600", "inactive_file 0\n")
+	}
+	tg := newTreeGuard(t, tr)
+	require.Equal(t, int64(1024-600)*mib, tg.Available())
+
+	// A failed read makes the next sample resolve again, and the leaf is then hidden on the first mount.
+	tr.On("/cg/a/b", 99)
+	require.NoError(t, os.Remove(tr.Path("/cg/a/b/memory.current")))
 	require.NoError(t, tg.sample())
-	assert.Equal(t, StateHealthy, tg.stateNow())
-	assert.Equal(t, int64(1024-600-100)*mib, tg.Available(), "the live reservation stays held, the release came back")
-	live.Release()
+	assert.Equal(t, 2, tg.resolutions())
+	assert.Len(t, tg.Stats().Levels, 2, "every level stays visible")
+	assert.Equal(t, int64(1024-600)*mib, tg.Available())
+}
+
+// The guard on cgroup v1: the process in /a/b, /a limited to 512 MiB with 400 MiB used.
+func TestLevelsCgroupV1(t *testing.T) {
+	t.Parallel()
+	stat := "total_inactive_file 0\nhierarchical_memory_limit 536870912\n"
+	tree := func(t *testing.T) *cgrouptest.Tree {
+		t.Helper()
+		tr := cgrouptest.New(t, v1Path, v1Mount).On("/cg", 49)
+		tr.V1Level("/cg", noLimit, "3221225472", "total_inactive_file 0\nhierarchical_memory_limit "+noLimit+"\n")
+
+		return tr.V1Level("/cg/a", "536870912", "419430400", stat).V1Level("/cg/a/b", noLimit, "104857600", stat)
+	}
+
+	tr := tree(t)
+	tg := newTreeGuard(t, tr)
+	assert.Equal(t, int64(112)*mib, tg.Available())
+	assert.Equal(t, "/a", tg.Stats().Tightest)
+	assert.Equal(t, uint64(512)*mib, tg.Stats().Total)
+
+	tr.File("/cg/a/memory.usage_in_bytes", "314572800\n")
+	require.NoError(t, tg.sample())
+	assert.Equal(t, int64(212)*mib, tg.Available(), "the next sample follows the usage")
+
+	t.Run("memory.use_hierarchy of 0 is refused", func(t *testing.T) {
+		t.Parallel()
+		tr := tree(t).File("/cg/a/memory.use_hierarchy", "0\n")
+		_, err := newGuard(seams{
+			levels:  &cgroupLevels{src: tr},
+			host:    (&fakeReads{total: 8 * gib, available: 8 * gib}).host,
+			runtime: (&fakeReads{rt: goRuntime{limit: math.MaxInt64}}).runtime,
+			clock:   &fakeClock{t: time.Unix(1000, 0)},
+		}, "", nil)
+		require.ErrorIs(t, err, cgroup.ErrNoHierarchy)
+	})
 }
 
 func TestLevelsFailedSampleInstallsNothing(t *testing.T) {

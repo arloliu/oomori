@@ -1,5 +1,7 @@
 package oomori
 
+import "time"
+
 // waiter is one call to Reserve that waits in line for room.
 // Its fields other than bytes and done are guarded by mu, and are final once done is closed.
 type waiter struct {
@@ -33,6 +35,61 @@ func (g *guard) publish(budget, took int64) {
 	g.budget.Store(budget)
 	// What the share of delta did not cover may still fit in the room that was there before.
 	g.serveRoom()
+	g.watchHead()
+}
+
+// maxFreeGap is the most the time between two calls to return memory grows to:
+// the period of the runtime's forced collection.
+const maxFreeGap = 2 * time.Minute
+
+// watchHead counts the publishes the first waiter in line has waited through,
+// and asks for free memory to be returned to the system once it has waited two.
+// A call starts no sooner than the gap after the last one ended.
+// The gap doubles, up to maxFreeGap,
+// when the waiter a call ran for still waits in front at the first sample begun after it,
+// and returns to the stale age when any waiter in line is admitted; one that gives up changes nothing.
+// The caller holds mu, with lastSuccess set to the start of the sample being published.
+func (g *guard) watchHead() {
+	if g.admitted != g.admittedSeen {
+		g.freeGap, g.admittedSeen = 0, g.admitted
+	}
+	if len(g.queue) == 0 {
+		g.head, g.headWaits = nil, 0
+
+		return
+	}
+	if g.queue[0] != g.head {
+		g.head, g.headWaits = g.queue[0], 0
+	}
+	g.headWaits++
+	if !g.cfg.freeOS {
+		return
+	}
+	if g.freeFor != nil && !g.freeing && !g.lastSuccess.Before(g.lastFree) {
+		if g.head == g.freeFor {
+			g.freeGap = min(2*g.gap(), max(maxFreeGap, g.cfg.staleAge))
+		}
+		g.freeFor = nil
+	}
+	if g.freeing || g.headWaits < 2 {
+		return
+	}
+	if !g.lastFree.IsZero() && g.seams.clock.now().Sub(g.lastFree) < g.gap() {
+		return
+	}
+	g.freeing, g.freeFor = true, g.head
+	// freeing keeps the channel empty until the call ends, so this never blocks.
+	g.freeReq <- struct{}{}
+}
+
+// gap is the least time from the end of one call to return memory to the start of the next.
+// The caller holds mu.
+func (g *guard) gap() time.Duration {
+	if g.freeGap == 0 {
+		return g.cfg.staleAge
+	}
+
+	return g.freeGap
 }
 
 // serveRoom grants the waiters in order against the available amount, each by one compare-and-swap.
@@ -72,6 +129,7 @@ func (g *guard) serve(budget int64, take func(int64) bool) int64 {
 		}
 		taken += w.bytes
 		w.decided, w.granted = true, true
+		g.admitted++
 		close(w.done)
 	}
 	g.setQueue(kept)

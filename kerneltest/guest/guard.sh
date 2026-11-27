@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Runs inside the guest, next to the guard probe, and uses sudo to start each run in a scope of its own.
+# Each run is a transient systemd scope with a memory limit, so the guard reads a cgroup with a limit,
+# on cgroup v1 and v2 alike.
+#
+# Usage: guard.sh [cost] [burst] [stall] [degraded]; with no argument, all four in that order.
+#
+# cost      the processor time of a guard alone, at 100 ms and 250 ms, beside a control without a guard
+# burst     reservations of 1, 16 and 64 MiB in 4 and 16 goroutines, at both intervals, 15 s each
+# stall     16 goroutines of 64 MiB for 150 s, with WithFreeOSMemory off and on, with GOMEMLIMIT and with the cgroup limit only
+# degraded  one hour of load, both intervals side by side
+set -euo pipefail
+
+dir=$(cd "$(dirname "$0")" && pwd)
+probe=$dir/guard
+# The guest has 4 GiB; the scope leaves the rest to the node.
+scope_limit=2G
+limit=$((1536 << 20))
+
+if [ ! -x "$probe" ]; then
+	echo "no guard binary beside this script; vm.sh builds and pushes it" >&2
+	exit 1
+fi
+
+# inscope ARGS...: runs the probe in a new scope with the memory limit.
+# MemoryLimit is the name on cgroup v1 and MemoryMax on v2; both are given, and describe shows which one took.
+inscope() {
+	sudo systemd-run --scope --quiet -p MemoryMax=$scope_limit -p MemoryLimit=$scope_limit "$probe" "$@"
+}
+
+describe() {
+	echo "kernel $(uname -r), $(nproc) processors, $(awk '/MemTotal/ { print $2 " kB" }' /proc/meminfo)"
+	# The scope's own limit, read from inside it, shows that the limit applies on this cgroup version.
+	sudo systemd-run --scope --quiet -p MemoryMax=$scope_limit -p MemoryLimit=$scope_limit sh -c '
+		cat /proc/self/cgroup
+		path=$(sed -n "s/^[0-9]*:memory:\(.*\)/\1/p" /proc/self/cgroup)
+		if [ -n "$path" ]; then
+			echo "limit $(cat /sys/fs/cgroup/memory$path/memory.limit_in_bytes)"
+		else
+			echo "limit $(cat /sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup)/memory.max)"
+		fi'
+}
+
+# The control without a goroutine is the runtime alone; with two, the wake-ups of the sampler and the watchdog.
+cost() {
+	inscope -mode control -tickers 0 -duration 30s
+	for interval in 100ms 250ms; do
+		inscope -mode control -tickers 2 -interval $interval -duration 30s
+		inscope -mode idle -interval $interval -duration 30s
+	done
+}
+
+burst() {
+	for interval in 100ms 250ms; do
+		for size in 1048576 16777216 67108864; do
+			for workers in 4 16; do
+				inscope -mode burst -interval $interval -size $size -workers $workers -duration 15s -limit $limit
+			done
+		done
+	done
+}
+
+stall() {
+	for free in false true; do
+		inscope -mode burst -size 67108864 -workers 16 -duration 150s -limit $limit -free=$free
+		inscope -mode burst -size 67108864 -workers 16 -duration 150s -limit 0 -free=$free
+	done
+}
+
+# One processor of the two is kept busy, as half the machine was on the development machine.
+degraded() {
+	inscope -mode degraded -interval 100ms -duration 1h -workers 8 -spinners 1 >"$dir/degraded-100ms.txt" 2>&1 &
+	inscope -mode degraded -interval 250ms -duration 1h -workers 8 -spinners 1 >"$dir/degraded-250ms.txt" 2>&1 &
+	wait
+	grep -v '^progress' "$dir/degraded-100ms.txt" "$dir/degraded-250ms.txt"
+}
+
+describe
+parts=("$@")
+[ ${#parts[@]} -gt 0 ] || parts=(cost burst stall degraded)
+for p in "${parts[@]}"; do
+	case $p in
+	cost | burst | stall | degraded) ;;
+	*) echo "unknown part $p" >&2; exit 2 ;;
+	esac
+	echo "== $p"
+	"$p"
+done

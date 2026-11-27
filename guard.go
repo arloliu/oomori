@@ -119,9 +119,23 @@ type guard struct {
 	wake chan struct{}
 	// queue is the line of the calls to Reserve that wait for room, the first in front.
 	queue []*waiter
+	// head is the first waiter in line at the last publish, and headWaits the publishes it waited through.
+	head      *waiter
+	headWaits int
+	// freeing is true while memory is being returned to the system, and freeFor is the first waiter that call ran for,
+	// until a sample begun after the call shows whether it still waits.
+	freeing bool
+	freeFor *waiter
+	// lastFree is when the last call to return memory ended; the next waits freeGap after it, or the stale age when 0.
+	lastFree time.Time
+	freeGap  time.Duration
+	// admitted counts the waiters granted from the line, and admittedSeen the count at the last publish.
+	admitted, admittedSeen uint64
 
 	// request asks the sampler for a fresh sample; it holds one request, which every waiter shares.
-	request   chan struct{}
+	request chan struct{}
+	// freeReq asks for memory to be returned to the system; it holds one request.
+	freeReq   chan struct{}
 	stop      chan struct{}
 	done      sync.WaitGroup
 	closeOnce sync.Once
@@ -131,6 +145,10 @@ type guard struct {
 var _ Guard = (*guard)(nil)
 
 // New creates a guard, takes one sample and starts the sampler.
+//
+// Each guard keeps its own account: two guards in one process do not see each other's reservations,
+// so both can admit against the same room.
+// Create one guard and share it.
 //
 // It reads OOMORI_MEMORY_LIMIT once; the least of that bound and the bounds of the options applies.
 // On a platform without support it validates the options and the environment as everywhere,
@@ -163,7 +181,7 @@ func newGuard(s seams, env string, opts []Option) (*guard, error) {
 	}
 	g := &guard{
 		cfg: cfg, seams: s,
-		wake: make(chan struct{}), request: make(chan struct{}, 1), stop: make(chan struct{}),
+		wake: make(chan struct{}), request: make(chan struct{}, 1), freeReq: make(chan struct{}, 1), stop: make(chan struct{}),
 	}
 	if s.host == nil {
 		g.state.Store(int32(StateUnsupported))

@@ -51,13 +51,16 @@ plan 004 may change it, and this plan's verification is then run again.
       With it, `TestReserveFairness` admits it within 3 samples of joining the line; five runs gave 2, 2, 3, 3 and 2.
 - [x] `Close`, and every row of the API table in the design.
 - [x] `Stats`.
-- [ ] Sampling cost: a hierarchy five levels deep, intervals of 100 ms and 250 ms,
+- [x] Sampling cost: a hierarchy five levels deep, intervals of 100 ms and 250 ms,
       reopening the files against keeping them open and using `pread`.
       Before a descriptor is kept open, check on both target kernels that `pread` returns the new value
       after the limit, the usage and `memory.stat` changed,
       and that it still reads the real file after a mount is placed over the file's name.
       Both checks are done, and a kept descriptor passes them on 5.4 and 6.8
-      ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)); the cost comparison at five levels is not.
+      ([report](../research/2026-11-26-mount-id-and-kept-descriptors.md)).
+      At five levels, on the development machine, a kept descriptor took 22 µs a sample against 43 µs for a reopen,
+      and a process holding only the guard 0.34% of one core at 100 ms and 0.10% at 250 ms
+      ([report](../research/2026-11-27-sampler-cost-and-failures.md)).
 - [x] Query path benchmarks: `Available`, `CanAllocate`, and `TryReserve` with `Release`, from 1 to 64 goroutines.
       Successful and rejected reservations are reported apart:
       released room returns once per interval, so a loop that mostly rejects must not pass for reservation throughput.
@@ -67,9 +70,14 @@ plan 004 may change it, and this plan's verification is then run again.
       The owner accepts it: one shared atomic number bounds the total
       ([study](../research/2026-11-27-admission-design-alternatives.md)).
       `Available` and `CanAllocate` take below 1 ns.
-- [ ] Go runtime signal: the sampled `runtime/metrics` values against a synchronous `metrics.Read`,
+- [x] Go runtime signal: the sampled `runtime/metrics` values against a synchronous `metrics.Read`,
       under bursts of allocation; the cost of `metrics.Read`.
-      Done so far: the read of the three values the formula uses costs about 200 ns and allocates nothing.
+      The read of the three values the formula uses costs 242 ns and allocates nothing.
+      With every allocation reserved first, the runtime rose at most 9.38% of the total beyond what was admitted
+      between a sample and the next admission ([report](../research/2026-11-27-go-runtime-under-bursts.md)).
+      The same runs found a stall of about two minutes when dropped buffers fill the budget.
+      The owner chose `WithFreeOSMemory`, off by default, which brought the widest gap to about one second
+      ([report](../research/2026-11-27-free-os-memory.md)).
 - [x] Extend `kerneltest/probe/samplecost` before it is run on the target kernels.
       It reads cgroup v2 only; cgroup v1 needs the `memory` line of `/proc/self/cgroup`, the cgroup v1 mount that carries `memory`
       with its root field taken off the path, and the file names of cgroup v1.
@@ -93,9 +101,13 @@ plan 004 may change it, and this plan's verification is then run again.
       and a mount ID that cannot be read.
       Each needs a way to hold the resolver between two steps or to take a file of `/proc` away.
       When one cannot be produced on a real kernel, say so in the report and leave the rule labelled unverified.
-- [ ] How often a working system goes degraded, at both intervals, over an hour of load.
+- [x] How often a working system goes degraded, at both intervals, over an hour of load.
       Put the result and the stale age to the owner, and record the answer in `docs/design.md`.
       The default policy is decided: a stale guard rejects.
+      No sample failed in an hour at either interval, on the development machine
+      ([report](../research/2026-11-27-sampler-cost-and-failures.md)) and on both target kernels
+      ([report](../research/2026-11-27-guard-on-target-kernels.md)).
+      The owner kept the stale age at 10 intervals, recorded in `docs/design.md`.
 - [ ] Write the research reports and update `docs/design.md`, `README.md` and `doc.go`.
 
 ## Verification

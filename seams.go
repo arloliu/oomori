@@ -15,6 +15,8 @@ type seams struct {
 	host    hostReader
 	runtime runtimeReader
 	clock   clock
+	// freeOS returns free memory to the system: debug.FreeOSMemory, or a fake in a test.
+	freeOS func()
 	// hooks hold a goroutine between two steps in a test, and are nil otherwise.
 	hooks hooks
 }
