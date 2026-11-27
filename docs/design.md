@@ -370,6 +370,13 @@ the whole `mountinfo` of the 6.8 node, with 81 mounts, is 26 KiB, and its `memor
 
 One atomic number holds the available amount, `budget − held`.
 
+Each guard keeps its own account.
+Two guards in one process do not see each other's reservations:
+what one holds is subtracted only by that one, and the other sees the memory only once it is written and sampled,
+so both can admit against the same room.
+Each also runs its own sampler and, under `WithFreeOSMemory`, its own calls, which act on the whole process.
+A process creates one guard and shares it among its callers.
+
 - `TryReserve(n)` loads the number, fails when it is less than `n`,
   and otherwise swaps in the number minus `n`; it retries when the swap loses.
   The test and the subtraction are one step, so two callers can never both pass against room that only one of them fits in.

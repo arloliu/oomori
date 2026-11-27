@@ -68,6 +68,9 @@ Buffers a program dropped count as used until the Go runtime returns them to the
 so a line can wait for the runtime's next forced collection, about two minutes away;
 with `WithFreeOSMemory` the guard calls `debug.FreeOSMemory` once the first in line has waited two samples,
 and spaces the calls further apart while they do not let that one in.
+Each guard keeps its own account:
+two guards in one process do not see each other's reservations and can admit against the same room,
+so create one guard and share it.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
 
 A guard whose samples fail keeps answering from an amount that only falls.

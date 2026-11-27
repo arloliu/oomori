@@ -146,6 +146,10 @@ var _ Guard = (*guard)(nil)
 
 // New creates a guard, takes one sample and starts the sampler.
 //
+// Each guard keeps its own account: two guards in one process do not see each other's reservations,
+// so both can admit against the same room.
+// Create one guard and share it.
+//
 // It reads OOMORI_MEMORY_LIMIT once; the least of that bound and the bounds of the options applies.
 // On a platform without support it validates the options and the environment as everywhere,
 // then succeeds in the unsupported mode and starts no sampler.
