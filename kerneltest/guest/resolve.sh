@@ -274,6 +274,92 @@ two_candidates() {
 	refuse "the covering file is never read" "$fake"
 }
 
+# paused STEP ACTION: runs the probe held before the resolver's call STEP, runs ACTION there, then lets it go on.
+# ACTION finds the probe's process ID in $held.
+# What the probe prints is the last answer; the PAUSE line tells where the action came.
+paused() {
+	local step=$1 action=$2 line pid
+	answer=
+	mkfifo "$scratch/in" "$scratch/out"
+	"$probe" -pause "$step" <"$scratch/in" >"$scratch/out" 2>&1 &
+	pid=$!
+	exec 3>"$scratch/in" 4<"$scratch/out"
+	while IFS= read -r line <&4; do
+		echo "$line"
+		answer+=$line$'\n'
+		[ "$line" = "PAUSE $step" ] && break
+	done
+	held=$pid
+	"$action"
+	echo >&3
+	while IFS= read -r line <&4; do
+		echo "$line"
+		answer+=$line$'\n'
+	done
+	exec 3>&- 4<&-
+	wait "$pid" || {
+		echo "FAIL the probe exited with an error"
+		failed=1
+	}
+	rm "$scratch/in" "$scratch/out"
+}
+
+# The rules below hold the resolver after its walk and before its second read of mountinfo.
+move_candidate() {
+	mkdir "$scratch/moved"
+	control "the candidate moves to another mount point" mount --move "$base" "$scratch/moved"
+}
+
+moved_during_walk() {
+	paused mountinfo2 move_candidate
+	expect "the resolution fails" '^resolution err=.*changed in mountinfo during the walk'
+	refuse "no level is reported, so the host terms are not given alone" '^level '
+}
+
+# A busy mount can only be taken off lazily; the directories the resolver holds keep it alive.
+# Then new mounts are made, and none of them may get the ID of a mount the resolver still holds a directory on.
+unmount_candidate() {
+	local i ids reused=0
+	control "the candidate is unmounted while the resolver holds directories on it" umount -l "$base"
+	mkdir "$scratch/new"
+	for i in $(seq 50); do
+		mkdir "$scratch/new/$i"
+		mount -t tmpfs new "$scratch/new/$i"
+	done
+	ids=$(sed -n 's/^mountid \([0-9]*\) of .*/\1/p' <<<"$answer" | sort -u)
+	echo "held mount IDs: $(tr '\n' ' ' <<<"$ids")"
+	for i in $ids; do
+		awk -v id="$i" '$1 == id { found = 1 } END { exit !found }' /proc/self/mountinfo && reused=1
+	done
+	control "no new mount has the ID of a mount the resolver holds a directory on" test "$reused" = 0
+}
+
+unmounted_during_walk() {
+	paused mountinfo2 unmount_candidate
+	expect "the resolution fails" '^resolution err=.*changed in mountinfo during the walk'
+	refuse "no level is reported, so the host terms are not given alone" '^level '
+}
+
+# No pass condition: the candidate's entry is unchanged, and what the resolution returns is recorded.
+cover_candidate() {
+	control "a tmpfs is mounted over the candidate's mount point" mount -t tmpfs cover "$base"
+}
+
+covered_during_walk() {
+	paused mountinfo2 cover_candidate
+}
+
+# The probe's view of its own descriptors is taken away before the resolver asks for the first mount ID.
+hide_fdinfo() {
+	control "a tmpfs is mounted over the probe's fdinfo" mount -t tmpfs hide "/proc/$held/fdinfo"
+}
+
+mount_id_unreadable() {
+	paused mountid1 hide_fdinfo
+	expect "the resolution fails" '^resolution err='
+	refuse "no level is reported" '^level '
+}
+
 # inside CGROUP SCENARIO: runs in the mount namespace of one scenario.
 # The shell moves itself into the cgroup, so the probe resolves that cgroup as its own.
 inside() {
@@ -389,6 +475,10 @@ main() {
 	scenario "a bind mount over one file of the leaf" "$top/leaf" file_covered
 	scenario "a symbolic link in place of a mount point, back onto that mount" "$top/leaf" link_back
 	scenario "two mounts that each show part of the path" "$top/leaf" two_candidates
+	scenario "the candidate moved after the walk, before the second read of mountinfo" "$top/leaf" moved_during_walk
+	scenario "the candidate unmounted after the walk, then new mounts made" "$top/leaf" unmounted_during_walk
+	scenario "a tmpfs mounted over the candidate after the walk" "$top/leaf" covered_during_walk
+	scenario "the mount ID of an open directory cannot be read" "$top/leaf" mount_id_unreadable
 
 	sec result
 	if [ "$failed" = 0 ]; then

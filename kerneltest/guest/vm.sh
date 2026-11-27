@@ -2,7 +2,7 @@
 # Boots an Ubuntu cloud image under QEMU with KVM, installs a single-node Kubernetes cluster in it,
 # and records what a container can see of its memory cgroup: in a pod, and under Docker and Podman.
 #
-# Usage: vm.sh fetch|up|start|provision|probe|reserved|containers|pressure|automemlimit|mountid|samplecost|descriptors|resolve|guard [part...]|ssh|down
+# Usage: vm.sh fetch|up|start|provision|probe|reserved|containers|pressure|automemlimit|mountid|samplecost|descriptors|resolve|guard [part...]|observe start [duration]|observe status|collect|clean|ssh|down
 #
 # up makes a new guest from the published image; start boots the guest that up made, as it was left.
 #
@@ -197,6 +197,21 @@ guard() {
 	guest bash guard.sh "$@" '2>&1' | tee "$work/out/guard${1:+-$1}.txt"
 }
 
+# observe VERB...: the observer of the mounts in every environment of the guest; observe.sh says what each verb does.
+# start returns at once and the observers run on in the guest; collect keeps what they printed.
+observe() {
+	mkdir -p "$work/bin" "$work/out"
+	if [ "${1:-}" = start ]; then
+		(cd "$here/../probe/samplecost" && CGO_ENABLED=0 go build -o "$work/bin/samplecost" .)
+		push "$work/bin/samplecost" "$here/observe.sh"
+	fi
+	if [ "${1:-}" = collect ]; then
+		guest sudo bash observe.sh collect '2>&1' | tee "$work/out/observe.txt"
+	else
+		guest sudo bash observe.sh "$@" '2>&1'
+	fi
+}
+
 down() {
 	[ -f "$work/qemu.pid" ] || return 0
 	kill "$(cat "$work/qemu.pid")" 2>/dev/null || true
@@ -206,6 +221,7 @@ down() {
 case ${1:-} in
 fetch | up | start | provision | probe | reserved | containers | pressure | automemlimit | mountid | samplecost | descriptors | resolve | down) "$1" ;;
 guard) shift; guard "$@" ;;
+observe) shift; observe "$@" ;;
 ssh) shift; guest "$@" ;;
 *)
 	sed -n '2,11s/^# \?//p' "$0" >&2

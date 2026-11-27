@@ -3,6 +3,7 @@
 // The modes reopen, reopen-check, kept and resolve time one sample under each way the design could read the files.
 // The mode fresh shows whether a descriptor kept open returns a new value after the process wrote to new memory.
 // The mode mountid compares the mount ID of every directory and file of the levels with the entry in mountinfo.
+// The mode observe looks, at every interval, for a change to the cgroup mounts or to what the paths of the levels lead to.
 // The mode hold keeps the descriptors of the process's own level and prints, for every line on standard input,
 // what each way of reaching a file reads, so that a script can change the cgroup or place a mount in between.
 //
@@ -20,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const (
@@ -45,6 +47,9 @@ type options struct {
 	path    string
 	deepest int
 	write   int
+
+	interval time.Duration
+	duration time.Duration
 }
 
 // level is one directory of a walk, with the mount ID of everything that was opened in it.
@@ -105,6 +110,8 @@ func run() error {
 		return err
 	case "hold":
 		return hold(r, opt)
+	case "observe":
+		return observe(r, opt)
 	default:
 		return timed(r, opt)
 	}
@@ -112,7 +119,7 @@ func run() error {
 
 func parseFlags() (options, error) {
 	var opt options
-	modes := []string{"reopen", "reopen-check", "kept", "resolve", "fresh", "mountid", "hold"}
+	modes := []string{"reopen", "reopen-check", "kept", "resolve", "fresh", "mountid", "hold", "observe"}
 	flags := flag.NewFlagSet("samplecost", flag.ContinueOnError)
 	flags.StringVar(&opt.mode, "mode", "reopen", strings.Join(modes, ", "))
 	flags.IntVar(&opt.samples, "n", 1000, "samples of a timed mode")
@@ -121,6 +128,8 @@ func parseFlags() (options, error) {
 	flags.StringVar(&opt.path, "path", "", "cgroup path to use in place of the one in /proc/self/cgroup")
 	flags.IntVar(&opt.deepest, "levels", 0, "read the files of only this many of the deepest directories; 0 reads all")
 	flags.IntVar(&opt.write, "write", 256, "MiB of new memory that fresh, and hold on the line alloc, write to")
+	flags.DurationVar(&opt.interval, "interval", 100*time.Millisecond, "how often observe looks")
+	flags.DurationVar(&opt.duration, "duration", time.Hour, "how long observe runs")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		return opt, err
 	}
