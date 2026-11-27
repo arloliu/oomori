@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Runs as the login user inside the guest, next to the three automemlimit probes, and uses sudo.
-# Runs every probe in every scenario and prints one table row per scenario.
+# Runs as the login user inside the guest, next to the three automemlimit probes and the resolve probe, and uses sudo.
+# Runs every program in every scenario and prints one table row per scenario.
 # The pods of pods.yaml and Docker must already be there.
 set -euo pipefail
 
 image=docker.io/library/busybox:1.36
 dir=$(pwd)
-versions=(v0.7.4 v0.7.5 v1.0.2)
+# One column per program: a binary beside this script, and its arguments.
+columns=(v0.7.4 v0.7.5 v1.0.2 "v1.0.2 with fallback" "oomori total" "oomori available")
+programs=(aml-v0.7.4 aml-v0.7.5 aml-v1.0.2 "aml-v1.0.2 -fallback" "resolve -cell total" "resolve -cell available")
 slice=oomoritest.slice
 kube=(sudo env KUBECONFIG=/etc/kubernetes/admin.conf kubectl)
 
@@ -27,7 +29,7 @@ sudo systemctl daemon-reload
 sudo systemctl restart "$slice"
 
 # A process that covers the cgroup mount with a bind mount of its own level, then runs the probe.
-cover="p=\$(awk -F: '$select' /proc/self/cgroup) && mount --bind \"$base\$p\" \"$base\" && exec \"\$0\""
+cover="p=\$(awk -F: '$select' /proc/self/cgroup) && mount --bind \"$base\$p\" \"$base\" && exec \"\$0\" \"\$@\""
 
 # Reduces the probe's line to the limit, or to the error when there is one.
 cell() {
@@ -41,40 +43,47 @@ cell() {
 }
 
 row() {
-	echo "| $1 | $2 | $3 | $4 | $5 |"
+	local cell line='|'
+	for cell in "$@"; do
+		line+=" $cell |"
+	done
+	echo "$line"
 }
 
 # on_host SCENARIO EXPECTED [systemd-run arguments...] [-- command prefix...]
 on_host() {
-	local scenario=$1 expected=$2 props=() cells=()
+	local scenario=$1 expected=$2 props=() cells=() program
 	shift 2
 	while [ $# -gt 0 ] && [ "$1" != -- ]; do
 		props+=("$1")
 		shift
 	done
 	[ $# -gt 0 ] && shift
-	for v in "${versions[@]}"; do
-		cells+=("$(cell sudo systemd-run --quiet --wait --pipe --collect "${props[@]}" "$@" "$dir/aml-$v")")
+	for program in "${programs[@]}"; do
+		read -ra program <<<"$program"
+		cells+=("$(cell sudo systemd-run --quiet --wait --pipe --collect "${props[@]}" "$@" "$dir/${program[@]}")")
 	done
 	row "$scenario" "$expected" "${cells[@]}"
 }
 
 # in_docker SCENARIO EXPECTED [docker run arguments...]
 in_docker() {
-	local scenario=$1 expected=$2 cells=()
+	local scenario=$1 expected=$2 cells=() program
 	shift 2
-	for v in "${versions[@]}"; do
-		cells+=("$(cell sudo docker run --rm -v "$dir:/aml:ro" "$@" "$image" "/aml/aml-$v")")
+	for program in "${programs[@]}"; do
+		read -ra program <<<"$program"
+		cells+=("$(cell sudo docker run --rm -v "$dir:/aml:ro" "$@" "$image" "/aml/${program[@]}")")
 	done
 	row "$scenario" "$expected" "${cells[@]}"
 }
 
 # in_pod SCENARIO EXPECTED POD CONTAINER
 in_pod() {
-	local scenario=$1 expected=$2 pod=$3 container=$4 cells=()
-	for v in "${versions[@]}"; do
-		"${kube[@]}" cp "$dir/aml-$v" "$pod:/tmp/aml-$v" -c "$container" >/dev/null 2>&1 || true
-		cells+=("$(cell "${kube[@]}" exec "$pod" -c "$container" -- "/tmp/aml-$v")")
+	local scenario=$1 expected=$2 pod=$3 container=$4 cells=() program
+	for program in "${programs[@]}"; do
+		read -ra program <<<"$program"
+		"${kube[@]}" cp "$dir/${program[0]}" "$pod:/tmp/${program[0]}" -c "$container" >/dev/null 2>&1 || true
+		cells+=("$(cell "${kube[@]}" exec "$pod" -c "$container" -- "/tmp/${program[@]}")")
 	done
 	row "$scenario" "$expected" "${cells[@]}"
 }
@@ -87,8 +96,8 @@ kubepods=$(cat "$base/kubepods.slice/$limit")
 echo "kubepods.slice $limit=$kubepods"
 echo
 
-row Scenario "Tightest cgroup limit" "${versions[@]}"
-row --- --- --- --- ---
+row Scenario "Tightest cgroup limit" "${columns[@]}"
+row --- --- "${columns[@]/*/---}"
 on_host "host service, limit 300M" 314572800 -p MemoryMax=300M
 on_host "host service, no limit, slice limited to 128M" 134217728 --slice="$slice"
 on_host "host service, limit 1G, slice limited to 128M" 134217728 --slice="$slice" -p MemoryMax=1G

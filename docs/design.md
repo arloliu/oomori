@@ -531,16 +531,17 @@ TotalMemory = min(MemTotal, limit_i of every limited level, bound)
 - It has the blind spots listed above.
 
 What it adds over `automemlimit` v1.0.2
-([comparison](research/2026-11-25-automemlimit-real-kernels.md) on both target kernels):
+([measured](research/2026-11-26-oomori-beside-automemlimit.md) in fifteen scenarios on each target kernel):
 it returns the memory of the machine when there is no limit, where `FromCgroup` returns an error,
 and it caps a limit above the memory of the machine.
 v1.0.2 was right in every scenario where the limit can be read, so the function adds no reading it gets wrong.
-`memlimit` has a fallback of its own for the first point.
-Its source hides a parse error behind the fallback and does not cap a limit above the memory of the machine
-([read](research/2026-11-25-automemlimit-versions.md)); the comparison on real kernels did not exercise it,
-and plan 002 adds it.
-Whether v1.0.2 alone would be enough is settled by
-[plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).
+`memlimit` has a fallback of its own for the first point, and with it v1.0.2 returns the same number as `TotalMemory`
+in every scenario but one: a limit of 64 GiB on a machine with 4 GiB, which the fallback returns as it is.
+So for the total alone v1.0.2 with its fallback would have been enough, except for that cap.
+The source of the fallback also hides a parse error behind it
+([read](research/2026-11-25-automemlimit-versions.md)); no scenario produced one.
+On cgroup v2, in the scenarios where only a parent has the lower limit, every column is too high, `TotalMemory` included:
+that is the blind spot the bound of the caller is for, and the comparison did not set it.
 The function costs little either way, because the sampler needs the same path resolution to read usage.
 
 ### AvailableMemory

@@ -73,8 +73,9 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
       ([report](../research/2026-11-26-resolver-under-real-mounts.md)).
 - [ ] Ask the owner whether `memory.high` counts as a limit and whether swap counts as available;
       `docs/design.md` has the recommendations.
-- [ ] Add oomori's two functions, and `memlimit`'s own fallback composed with its cgroup reader,
-      to the real-kernel `automemlimit` comparison from plan 001.
+- [x] Add oomori's two functions, and `memlimit`'s own fallback composed with its cgroup reader,
+      to the real-kernel `automemlimit` comparison from plan 001
+      ([report](../research/2026-11-26-oomori-beside-automemlimit.md)).
 - [x] Create `README.md` and `doc.go`, and write the Godoc of the exported functions.
 
 ## Verification
