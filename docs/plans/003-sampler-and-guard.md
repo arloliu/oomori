@@ -29,7 +29,7 @@ plan 004 may change it, and this plan's verification is then run again.
 
 ## Steps
 
-- [ ] The available amount as one atomic number, with `TryReserve` as a single compare-and-swap,
+- [x] The available amount as one atomic number, with `TryReserve` as a single compare-and-swap,
       `Release` into a pending amount, and the sampler applying the change in budget plus what it took.
 - [ ] The seams tests need: readers for the files, the mount IDs, the host and the Go runtime, and a clock.
       The unsupported mode of the guard is built on them here; plan 005 adds the readers of the other platforms.
