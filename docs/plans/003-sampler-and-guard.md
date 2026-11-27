@@ -77,8 +77,8 @@ plan 004 may change it, and this plan's verification is then run again.
       Not done: the observer, and a cgroup replaced under an unchanged path.
 - [ ] On both target kernels, with oomori's own resolver, the three rules of the resolution that only unit tests cover
       ([report](../research/2026-11-26-resolver-under-real-mounts.md), under Limits):
-      a candidate moved or unmounted while the resolver walks, so that its entry in the second read of `mountinfo`
-      is changed or missing;
+      a candidate moved or unmounted while the resolver walks,
+      so that its entry in the second read of `mountinfo` is changed or missing;
       a mount unmounted while a directory on it is open, to see whether its mount ID can go to another mount;
       and a mount ID that cannot be read.
       Each needs a way to hold the resolver between two steps or to take a file of `/proc` away.
