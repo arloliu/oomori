@@ -408,6 +408,19 @@ It may be handed to another goroutine, and the owner calls `Release`;
 two goroutines releasing the same variable at once is a caller's error.
 It holds no atomic field, so copying it is not flagged by `go vet`, and releasing two copies is likewise a caller's error.
 
+Calls to `Reserve` that do not fit wait in one line, in the order they arrived.
+A published sample hands the room it gives back to the line first, in order,
+before it adds what is left to the available amount,
+so a large request is not lost to small ones that come back faster;
+it stops at the first waiter that does not fit,
+and passes over a waiter larger than the whole budget, which would otherwise hold the line.
+A waiter that gives up, by its context, lets the ones behind it take the room there is at once.
+A `Reserve` that finds others waiting joins the line even when its request would fit.
+`TryReserve` never waits and is not held back by the line.
+With 2000 waiters of 10 bytes against a budget of 10000 and one of 1000 bytes among them,
+the large one was admitted within 3 published samples of joining the line in every run
+([read](research/2026-11-27-admission-design-alternatives.md) and the test `TestReserveFairness`).
+
 There is one sampler goroutine.
 It alone takes samples, on its timer and on request, so samples never overlap and never finish out of order.
 How a finished sample is published is under [Sampling and states](#sampling-and-states).
@@ -758,7 +771,7 @@ var (
 | `Available` | Returns the available amount, in every state; it can be negative. |
 | `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving and without the wait for a fresh sample: false where it would return an error. It changes nothing and is not counted as a rejection. |
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
-| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. When the request does not fit it waits, and is woken by each published sample, because released room comes back only then, and by a change to stale or closed. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. Waiters are served in no promised order. |
+| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. |
 | `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
 | `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; and the number of rejections. Its values are read one after another and can be an instant apart. |
 | `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them. A second call does nothing; concurrent calls are safe. |
@@ -820,9 +833,7 @@ and plan 003 implements that.
    - judge the two layers separately: the Go layer answers whether collection still works,
      the cgroup layer answers how far the cgroup is from a kill.
 7. **Fairness among callers blocked in `Reserve`.**
-   No order is promised.
-   Plan 003 measures whether a large request starves behind small ones, with a gate stated there,
-   or agrees with the owner to leave `Reserve` out.
+   Settled: they wait in one line, by the owner's choice; see [Reservations](#reservations).
 8. **The safety margin's base.**
    Provisional: a fraction of `total`.
    The experiments in plan 004 may show a better base.
@@ -862,3 +873,6 @@ These choices were made there; each is the owner's to overturn.
 | A reading above 2^60 bytes is an error. | Clamping it. |
 | Without options: 100 ms, 20% margin, stale after 10 intervals, no threshold. | The other end of the owner's starting ranges. |
 | A `Reservation` has one owner; concurrent release of one variable is a caller's error. | An atomic flag inside it, which costs a `go vet` exception. |
+| Calls to `Reserve` that wait are served strictly in the order they arrived, and a later one joins the line even when it would fit. | Serving whichever waiter fits, which lets small ones pass a large one again. |
+| A waiter larger than the whole budget is passed over and keeps its place. | Holding the line behind it until its context ends. |
+| `TryReserve` is not held back by the line. | Refusing it while anyone waits, which changes when a request that fits is admitted. |

@@ -3,6 +3,7 @@ package oomori
 import (
 	"context"
 	"math"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -428,20 +429,18 @@ func TestReserveLargeThatDoesNotFitAsksOnce(t *testing.T) {
 	assert.Equal(t, before+1, h.reads.calls(), "one sample was asked for, and no more")
 }
 
-// TestReserveFairness puts one request for a tenth of the budget behind a steady stream of small ones.
-// The design promises no order; the starting gate is that the large one is admitted within 10 published samples.
-// It is a measurement that reports the count and does not judge it:
-// without a queue the gate is not met, and the choice between a queue and leaving Reserve out is the owner's.
+// TestReserveFairness puts one request for a tenth of the budget behind a steady stream of small ones:
+// 2000 waiters of 10 bytes ask for twice the budget at every moment.
+// Each sample is published once every granted small reservation was released,
+// and the count starts when the large request is in line.
+// The starting gate is that it is admitted within 10 published samples; the line gives at most 3.
 func TestReserveFairness(t *testing.T) {
-	if testing.Short() {
-		t.Skip("a measurement, run without -short")
-	}
 	t.Parallel()
 	const (
-		budget = 10000
-		small  = 10
-		// 2000 waiters ask for twice the budget at every moment.
+		budget  = 10000
+		small   = 10
 		streams = 2 * budget / small
+		large   = budget / 10
 	)
 	h := newHarness(budget)
 	g := h.guard(t)
@@ -462,42 +461,44 @@ func TestReserveFairness(t *testing.T) {
 	}
 	admitted := make(chan struct{})
 	go func() {
-		r, err := g.Reserve(ctx, budget/10)
-		if err == nil {
+		if r, err := g.Reserve(ctx, large); err == nil {
 			r.Release()
 			close(admitted)
 		}
 	}()
+	require.Eventually(t, func() bool { return g.inLine(large) }, 10*time.Second, time.Millisecond)
 
-	const most = 100
-	samples := 0
-	for ; samples < most; samples++ {
+	isAdmitted := func() bool {
 		select {
 		case <-admitted:
+			return true
 		default:
-			require.NoError(t, g.sample())
-			// The waiters woken by this sample have taken its room before the next one is published.
-			require.Eventually(t, func() bool {
-				select {
-				case <-admitted:
-					return true
-				default:
-					return g.Available() < small
-				}
-			}, 10*time.Second, time.Millisecond)
-
-			continue
+			return false
 		}
-
-		break
+	}
+	samples := 0
+	for ; samples < 100 && !isAdmitted(); samples++ {
+		// Everything held has been released, so the next sample gives the whole budget back.
+		require.Eventually(t, func() bool {
+			return isAdmitted() || g.pending.Load() == g.budget.Load()-g.Available()
+		}, 10*time.Second, time.Millisecond)
+		if isAdmitted() {
+			break
+		}
+		require.NoError(t, g.sample())
 	}
 	cancel()
 	wg.Wait()
-	if samples == most {
-		t.Logf("the large request was not admitted within %d published samples", most)
-	} else {
-		t.Logf("the large request was admitted after %d published samples", samples)
-	}
+	t.Logf("the large request was admitted after %d published samples", samples)
+	assert.LessOrEqual(t, samples, 3)
+}
+
+// inLine reports whether a waiter for n bytes is in the line.
+func (g *guard) inLine(n int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return slices.ContainsFunc(g.queue, func(w *waiter) bool { return w.bytes == n })
 }
 
 // wakeAllLocked wakes every waiter as a published sample does, without a sample.

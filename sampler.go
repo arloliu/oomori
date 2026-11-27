@@ -118,6 +118,11 @@ func (g *guard) watch() {
 	}
 	if g.seams.clock.now().Sub(g.lastSuccess) > g.cfg.staleAge {
 		g.state.Store(int32(StateStale))
+		var err error
+		if g.cfg.policy == StaleReject {
+			err = ErrStale
+		}
+		g.drain(err)
 		g.wakeAll()
 	}
 }
@@ -125,13 +130,6 @@ func (g *guard) watch() {
 // takePending takes everything released so far, when a sample begins.
 func (g *guard) takePending() int64 {
 	return g.pending.Swap(0)
-}
-
-// publish applies a successful sample: the available amount gets, in one step,
-// the change in budget plus what the sample took from pending.
-func (g *guard) publish(budget, took int64) {
-	g.available.Add(budget - g.budget.Load() + took)
-	g.budget.Store(budget)
 }
 
 // giveBack returns to pending what a sample took, when the sample failed or was discarded.

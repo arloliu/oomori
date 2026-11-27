@@ -63,7 +63,7 @@ The budget is the least room over them minus a safety margin, 20% of the total b
 no file read, no system call, no lock, no allocation.
 A released amount comes back on the next sample that began after the release,
 so the kernel has seen the memory charged by then.
-`Reserve` waits for room until its context is done.
+`Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
 
 A guard whose samples fail keeps answering from an amount that only falls.

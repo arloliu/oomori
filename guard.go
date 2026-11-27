@@ -95,6 +95,8 @@ type guard struct {
 	budget     atomic.Int64
 	state      atomic.Int32
 	rejections atomic.Uint64
+	// queued is the length of queue, so a Reserve that finds the line empty can try the room without mu.
+	queued atomic.Int32
 
 	cfg   config
 	seams seams
@@ -109,8 +111,10 @@ type guard struct {
 	last        sampled
 	// started and ended count the samples begun and finished; one sampler runs them in order.
 	started, ended uint64
-	// wake is closed and replaced to wake every waiter.
+	// wake is closed and replaced to wake every caller that waits for a fresh sample.
 	wake chan struct{}
+	// queue is the line of the calls to Reserve that wait for room, the first in front.
+	queue []*waiter
 
 	// request asks the sampler for a fresh sample; it holds one request, which every waiter shares.
 	request   chan struct{}
@@ -225,9 +229,12 @@ func (g *guard) TryReserve(bytes int64) (Reservation, error) {
 // Reserve is TryReserve that waits for room until ctx is done.
 //
 // After the size, closed and ErrStale, a context that is already done returns its error.
-// A request that does not fit waits, and is tried again on each published sample and on a change to stale or closed:
-// released room comes back only on a published sample.
-// Waiters are served in no promised order.
+// A request that does not fit joins a line of the calls to Reserve that wait.
+// Each published sample hands the room it gives back to the line in order before any other caller sees it,
+// because released room comes back only on a published sample.
+// A later Reserve does not pass an earlier one that waits, but TryReserve is not held back by the line.
+// A request larger than the whole budget is passed over, so it cannot hold the line.
+// Every wait ends when ctx is done, and on a change to stale or closed.
 //
 // Returns:
 //   - Reservation: as TryReserve; a nil error always comes with a live or a zero Reservation
@@ -251,24 +258,42 @@ func (g *guard) Reserve(ctx context.Context, bytes int64) (Reservation, error) {
 		if err := g.waitFresh(ctx.Done()); err != nil {
 			return Reservation{}, ctx.Err()
 		}
-	}
-	for {
 		if decided, err := g.decided(); decided {
 			return Reservation{}, err
 		}
-		// The channel is taken before the attempt, so a sample published in between is not missed.
-		wake := g.wakeChan()
+	}
+	if g.queued.Load() == 0 {
 		if r, ok := g.reserveRoom(bytes); ok {
 			return r, nil
 		}
-		select {
-		case <-wake:
-		case <-ctx.Done():
+	}
+
+	g.mu.Lock()
+	// The state is written under mu, so a waiter that joins the line here cannot miss a change to stale or closed.
+	if decided, err := g.decided(); decided {
+		g.mu.Unlock()
+
+		return Reservation{}, err
+	}
+	w := g.enqueue(bytes)
+	g.serveRoom()
+	g.mu.Unlock()
+
+	select {
+	case <-w.done:
+	case <-ctx.Done():
+		g.mu.Lock()
+		if !w.decided {
+			g.dequeue(w)
+			g.mu.Unlock()
 			g.rejections.Add(1)
 
 			return Reservation{}, ctx.Err()
 		}
+		g.mu.Unlock()
 	}
+
+	return w.result(g)
 }
 
 // Close sets the state to closed, wakes every waiter, stops the sampler and the watchdog and waits for them.
@@ -282,6 +307,7 @@ func (g *guard) Close() error {
 		first = true
 		g.mu.Lock()
 		g.state.Store(int32(StateClosed))
+		g.drain(ErrClosed)
 		g.wakeAll()
 		g.mu.Unlock()
 
@@ -394,13 +420,6 @@ func (g *guard) waitFresh(cancel <-chan struct{}) error {
 	}
 
 	return nil
-}
-
-func (g *guard) wakeChan() <-chan struct{} {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	return g.wake
 }
 
 // wakeAll wakes every waiter; the caller holds mu.

@@ -43,13 +43,12 @@ plan 004 may change it, and this plan's verification is then run again.
       in the order the design gives; the stale age and its two policies.
 - [x] The Go runtime layer as the design's formula, read on every sample.
 - [x] The slow path for a large reservation: a request to the sampler and a wait, off while the threshold is 0.
-- [x] Blocking `Reserve`, woken by each published sample and by a change to stale or closed;
+- [x] Blocking `Reserve`, decided by a published sample, by a change to stale or closed and by its context;
       or agree with the owner to leave it out of the first release.
-- [ ] Fairness of `Reserve`: one request for a tenth of the budget behind a steady stream of small ones.
-      Measured with `TestReserveFairness` (run without `-short`): 2000 waiters of 10 bytes against a budget of 10000,
-      each sample published once the room of the last was taken.
-      In four runs the large request was admitted after 12, 50, 15 and 1 published samples.
-      The gate of 10 is not met; the choice between a queue and leaving `Reserve` out is put to the owner.
+- [x] Fairness of `Reserve`: one request for a tenth of the budget behind a steady stream of small ones.
+      Without a line it was admitted after 12, 50, 15 and 1 published samples, so the owner chose a line for `Reserve`
+      ([study](../research/2026-11-27-admission-design-alternatives.md)).
+      With it, `TestReserveFairness` admits it within 3 samples of joining the line; five runs gave 2, 2, 3, 3 and 2.
 - [x] `Close`, and every row of the API table in the design.
 - [x] `Stats`.
 - [ ] Sampling cost: a hierarchy five levels deep, intervals of 100 ms and 250 ms,
@@ -65,7 +64,8 @@ plan 004 may change it, and this plan's verification is then run again.
       Measured on one 32-thread development machine: `TryReserve` with `Release` at 7.5 ns an operation on one goroutine
       and 40 ns at 64, in total, so 64 goroutines complete about a fifth as many;
       padding the two numbers apart did not change it.
-      The gate is not met; it is put to the owner.
+      The owner accepts it: one shared atomic number bounds the total
+      ([study](../research/2026-11-27-admission-design-alternatives.md)).
       `Available` and `CanAllocate` take below 1 ns.
 - [ ] Go runtime signal: the sampled `runtime/metrics` values against a synchronous `metrics.Read`,
       under bursts of allocation; the cost of `metrics.Read`.
@@ -250,6 +250,7 @@ Starting gates, adjusted to what is measured with the reason recorded:
 
 - The sampler uses less than 1% of one core, and one sample takes less than 1 ms.
 - `TryReserve` with `Release` at 64 goroutines completes at least as many operations per second in total as at one goroutine.
+  Adjusted by the owner: 40 ns an operation at 64 goroutines, on one development machine, is accepted.
 - The memory the Go runtime gains between two samples, under the burst workload,
   stays below the default safety margin of 20% of the total.
   If it does not, the test is repeated at a shorter interval.
