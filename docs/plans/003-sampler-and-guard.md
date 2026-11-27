@@ -116,7 +116,7 @@ plan 004 may change it, and this plan's verification is then run again.
       ([report](../research/2026-11-27-guard-on-target-kernels.md)).
       The owner kept the stale age at 10 intervals, recorded in `docs/design.md`.
 - [x] Write the research reports and update `docs/design.md`, `README.md` and `doc.go`.
-      `README.md` and `doc.go` name no blind spot and point to the design, so neither changed.
+      `README.md` and `doc.go` name no blind spot and point to the design, so neither changed for these reports.
 
 ## Verification
 
