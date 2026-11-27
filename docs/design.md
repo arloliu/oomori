@@ -682,8 +682,8 @@ The value is fixed for the life of the container, so a bound from the downward A
 ## Go runtime layer
 
 The sampler reads the Go runtime through `runtime/metrics`:
-`/gc/gomemlimit:bytes`, `/gc/heap/goal:bytes`, `/gc/heap/live:bytes`, `/memory/classes/total:bytes`,
-`/memory/classes/heap/released:bytes` and `/memory/classes/heap/free:bytes`.
+`/gc/gomemlimit:bytes`, `/memory/classes/total:bytes` and `/memory/classes/heap/released:bytes`,
+the three the formula uses.
 The memory counted against the limit is total minus released, as `runtime/debug.SetMemoryLimit` documents (read).
 
 `go:linkname` is not used ([study of go-rtml](research/2026-11-24-go-rtml.md)).
