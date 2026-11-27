@@ -487,7 +487,7 @@ In an hour on each target kernel, in every environment measured, they did not
 Two side effects are put to the owner:
 the renamed cgroup on cgroup v1 under [Known blind spots](#known-blind-spots),
 and the super options of the cgroup2 superblock, which a mount of cgroup2 elsewhere on the machine can change,
-failing the one resolution whose two reads of `mountinfo` straddle the change.
+failing the one resolution whose two reads of `mountinfo` straddle the change (read; not produced on a kernel).
 If either, or another side effect, sends the rule back, it goes back to the stricter one.
 Under it a file is checked against its directory's mount wherever it is opened:
 on every sample when files are reopened, and at each resolution when they are kept.

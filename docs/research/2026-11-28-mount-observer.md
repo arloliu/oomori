@@ -87,7 +87,8 @@ The trigger in that run was not reproduced: the options were restored with a rem
 and the Podman pod started then did not clear them; they stayed the same all hour.
 
 oomori compares the super options in its second read of `mountinfo`.
-A change of them between the two reads fails that resolution, and the next one passes.
+By its code (read; not produced on a kernel), a change of them between the two reads fails that resolution,
+and the next one passes.
 Between resolutions `mountinfo` is not read, so a change then has no effect on samples.
 
 ## Conclusion
@@ -100,7 +101,7 @@ Between resolutions `mountinfo` is not read, so a change then has no effect on s
    when something mounts cgroup2 from the initial user namespace with other options.
    It was seen once at a Podman start, with its cause not reproduced;
    a cgroup2 mount and `--cgroupns=host` cause it at will.
-   For oomori it fails at most the one resolution that straddles the change.
+   For oomori, by its code, it fails at most the one resolution that straddles the change.
 
 ## Limits
 
