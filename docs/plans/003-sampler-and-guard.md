@@ -101,12 +101,13 @@ plan 004 may change it, and this plan's verification is then run again.
       and a mount ID that cannot be read.
       Each needs a way to hold the resolver between two steps or to take a file of `/proc` away.
       When one cannot be produced on a real kernel, say so in the report and leave the rule labelled unverified.
-- [ ] How often a working system goes degraded, at both intervals, over an hour of load.
+- [x] How often a working system goes degraded, at both intervals, over an hour of load.
       Put the result and the stale age to the owner, and record the answer in `docs/design.md`.
       The default policy is decided: a stale guard rejects.
-      Done so far: no sample failed in an hour at either interval, on the development machine
+      No sample failed in an hour at either interval, on the development machine
       ([report](../research/2026-11-27-sampler-cost-and-failures.md)) and on both target kernels
-      ([report](../research/2026-11-27-guard-on-target-kernels.md)); the stale age is not yet put to the owner.
+      ([report](../research/2026-11-27-guard-on-target-kernels.md)).
+      The owner kept the stale age at 10 intervals, recorded in `docs/design.md`.
 - [ ] Write the research reports and update `docs/design.md`, `README.md` and `doc.go`.
 
 ## Verification

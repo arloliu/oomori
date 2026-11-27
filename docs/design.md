@@ -430,8 +430,8 @@ How a finished sample is published is under [Sampling and states](#sampling-and-
 `New` validates its options and the environment, resolves the cgroup directory and takes one sample before it returns.
 It returns an error when any of these fails, so no query ever runs before a first sample.
 
-Until plan 004 chooses otherwise, `New` without options uses a sampling interval of 100 ms, a safety margin of 20%,
-a stale age of 10 intervals, and no threshold for large reservations.
+`New` without options uses a sampling interval of 100 ms and a stale age of 10 intervals, both by the owner's choice;
+until plan 004 chooses otherwise, it uses a safety margin of 20% and no threshold for large reservations.
 
 A sample is complete only when every read it needs succeeded.
 An incomplete sample publishes nothing and does not move the time of the last success.
@@ -827,9 +827,11 @@ and plan 003 implements that.
    Plan 004 measures the false rejections this causes.
    If they are too many, the remedy is a shorter interval, not a rule that forgets a reservation by its age.
 3. **The stale age.**
-   A stale guard rejects by default, by the owner's decision; the other policy admits.
-   The age is provisional: 10 intervals.
-   Plan 003 measures how often a working system goes degraded, then puts the age to the owner.
+   Settled: 10 intervals, by the owner's choice;
+   a stale guard rejects by default, by the owner's decision, and the other policy admits.
+   In an hour of load no sample failed at 100 ms or 250 ms, on the development machine and on both target kernels,
+   and the widest gap between two successful samples was 291 ms
+   ([measured](research/2026-11-27-guard-on-target-kernels.md)).
 4. **Whether checking the mounts once is enough.**
    Provisional, by the owner's direction: `/proc/self/cgroup` on every sample,
    and the levels resolved again only on the triggers listed under [Sampling and states](#sampling-and-states).
