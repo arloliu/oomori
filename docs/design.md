@@ -28,6 +28,14 @@ query path (one or two atomic loads; no file read, no system call, no allocation
 The sampler is the only code that reads `/proc` and the cgroup files, and one goroutine runs it.
 A large reservation asks that goroutine for a fresh sample and waits; see [Large allocations](#large-allocations).
 
+The code is in two packages.
+`internal/cgroup` resolves the cgroup levels and reads them.
+The root package reads `/proc/meminfo`, parses the caller's bound and holds the formulas.
+The formulas take the memory of the machine from one function that returns the total and the available amount,
+so a platform without cgroups supplies that function and nothing else.
+`internal/cgroup/cgrouptest` builds the directory trees with stated mount IDs that the tests of both packages run on;
+it is an ordinary package that imports `testing`, because a `_test.go` file cannot be shared between packages.
+
 ## Three quantities
 
 The design uses three different amounts of memory, and they must not share a name.
@@ -102,6 +110,11 @@ Where no level gave one, on Linux or on another platform, it is `MemTotal − Me
 the used memory of the whole machine.
 Because of the clamp on `headroom_host`, the raw available amount never exceeds the total.
 
+Two things are in no term, by the owner's decision.
+`memory.high` is not a limit: no level's `limit_i` is lowered by it, and the file is not read.
+Swap is not available memory: no term adds free swap, and no formula uses a swap limit or a swap usage,
+though a `memory.stat` that is read can hold such keys.
+
 The Go runtime layer:
 
 ```
@@ -165,14 +178,17 @@ It opens the directory and asks the kernel which mount the directory is on.
    Otherwise a `0::` line means cgroup v2.
    Neither line means no cgroup level is visible.
 2. **The path.**
-   The path from that line must start with `/` and have no `.` or `..` component; otherwise the resolution fails.
+   The path from that line must start with `/` and have no empty, `.` or `..` component, so `/a//b` is refused;
+   otherwise the resolution fails.
    The kernel writes `..` there when a process was moved outside the root of its cgroup namespace (read).
 3. **Candidates.**
    The mounts of the needed kind in `/proc/self/mountinfo`, with its octal escapes decoded,
    whose root field is `/` or a prefix of the process's path by whole path components,
    so that `/foo` is a prefix of `/foo/bar` and not of `/foobar`.
-   An entry whose root field or mount point has a `.` or `..` component is not a candidate, and is skipped without an error:
+   An entry whose root field or mount point has an empty, `.` or `..` component is not a candidate, and is skipped without an error:
    a container that also mounts the hierarchy of its host gets such a root field for that mount (read).
+   A line of `mountinfo` that does not parse fails the resolution, whatever mount it describes:
+   a skipped line could be a candidate, and a level would then look invisible and its limit would be missed.
 4. **Which levels are visible.**
    The levels of the process are its own cgroup and every cgroup above it, up to the root: each prefix of its path.
    A candidate shows a level when the candidate's root field is a prefix of the level's path
@@ -189,8 +205,14 @@ It opens the directory and asks the kernel which mount the directory is on.
    and a symbolic link that leads back onto the candidate from elsewhere, all fail this,
    and the candidate then does not show the level
    ([measured](research/2026-11-26-resolver-under-real-mounts.md) on 5.4 and 6.8, with the mounts placed by root on the node).
+   An open that fails because nothing is there, because what is there is not a directory, or because it is a symbolic link
+   (`ENOENT`, `ENOTDIR`, `ELOOP`) means the candidate does not show the level.
+   A cgroup removed before the open is expected to fail the same way (unverified).
+   Any other error of an open fails the resolution, even when another candidate could supply the level:
+   a mount point that refuses access is not known to be hidden.
    Then `mountinfo` is read again.
-   When the entry of a candidate that was walked is missing or changed there, the mounts moved during the walk and the resolution fails;
+   Every candidate is compared, one that showed no level included.
+   When the entry of a candidate is missing or changed there, the mounts moved during the walk and the resolution fails;
    that is never taken to mean that a level is not visible.
    The open directory pins its mount, so a mount ID that was freed and given to another mount in between cannot pass.
    No run on a real kernel has placed a mount during the walk or produced a mount ID that cannot be read:
@@ -326,6 +348,23 @@ That run shows a later mount changes what is read; it does not show which entry 
 
 systemd writes `MemoryMax=` to `memory.max` and `MemoryHigh=` to `memory.high`.
 A service's limit is on the leaf and a slice's limit is on an ancestor, so walking up on the host covers both.
+oomori does not read `memory.high`; see [Headroom](#headroom).
+
+Every read is bounded, and a file larger than its bound is an error:
+a parse of the part that fitted could drop the line that matters.
+
+| File | Bound |
+|---|---|
+| `/proc/self/mountinfo` | 16 MiB |
+| `/proc/self/cgroup` | 256 KiB |
+| the `fdinfo` of an open file, `memory.stat`, `/proc/meminfo` | 64 KiB |
+| `cgroup.controllers` | 4 KiB |
+| a file that holds one value: the limit, the usage, `memory.use_hierarchy` | 128 bytes |
+| a size given by the caller, in the variable or an option | 64 characters |
+
+The bounds are far above what was recorded on the target kernels:
+the whole `mountinfo` of the 6.8 node, with 81 mounts, is 26 KiB, and its `memory.stat` is under 1 KiB
+(the fixtures under `internal/cgroup/testdata/`).
 
 ## Reservations
 
@@ -503,6 +542,8 @@ func AvailableMemory() (uint64, error) // how much is left now
 
 Both share the path resolution and the limit reading of the sampler; there is one implementation.
 Both read files on every call and are not meant for a hot path.
+A call resolves the levels afresh, reads them and closes every descriptor; nothing is kept between calls.
+The bound in the environment is validated before any file is read, so a bad value is an error whatever the cgroup holds.
 The hot path uses a `Guard`.
 
 ### TotalMemory
@@ -527,7 +568,7 @@ TotalMemory = min(MemTotal, limit_i of every limited level, bound)
   )
   ```
 
-- `memory.high` is not counted for now; see the [open questions](#open-questions).
+- `memory.high` is not counted, by the owner's decision; see [Headroom](#headroom).
 - It has the blind spots listed above.
 
 What it adds over `automemlimit` v1.0.2
@@ -535,8 +576,9 @@ What it adds over `automemlimit` v1.0.2
 it returns the memory of the machine when there is no limit, where `FromCgroup` returns an error,
 and it caps a limit above the memory of the machine.
 v1.0.2 was right in every scenario where the limit can be read, so the function adds no reading it gets wrong.
-`memlimit` has a fallback of its own for the first point, and with it v1.0.2 returns the same number as `TotalMemory`
-in every scenario but one: a limit of 64 GiB on a machine with 4 GiB, which the fallback returns as it is.
+`memlimit` has a fallback of its own for the first point,
+and with it v1.0.2 returns the same number as `TotalMemory` in every scenario but one:
+a limit of 64 GiB on a machine with 4 GiB, which the fallback returns as it is.
 So for the total alone v1.0.2 with its fallback would have been enough, except for that cap.
 The source of the fallback also hides a parse error behind it
 ([read](research/2026-11-25-automemlimit-versions.md)); no scenario produced one.
@@ -648,6 +690,10 @@ which the user documentation must point out.
 | macOS | `Total` from gopsutil's `mem.VirtualMemory`, which reads sysctl `hw.memsize` (read) | `Available` from the same call: free plus inactive pages from `host_statistics` (read) | cross-compilation, `go vet`, tests with a fake reader |
 | other | `errors.ErrUnsupported` | `errors.ErrUnsupported` | cross-compilation |
 
+Only the Linux row is built so far.
+Until [plans/005-windows-macos-host-memory.md](plans/005-windows-macos-host-memory.md) is done,
+`TotalMemory` and `AvailableMemory` return `errors.ErrUnsupported` on every other platform, without reading the variable.
+
 On Windows and macOS the guard has a host layer and a Go runtime layer and no cgroup layer.
 A caller's bound applies there too, with the host's used memory as its usage; see [Headroom](#headroom).
 On other platforms the guard admits every request and says so in its statistics;
@@ -729,7 +775,7 @@ Past those, `Available` returns the largest `int64`, `CanAllocate` returns true,
 
 ## Open questions
 
-Each one names the plan that settles it.
+Each one names the plan that settles it, or says that none does yet.
 A recommendation is not a decision.
 Where a question needs a rule before it is settled, the provisional rule is the one stated in the sections above,
 and plan 003 implements that.
@@ -747,30 +793,23 @@ and plan 003 implements that.
    The rule is fixed: the whole of `held` is subtracted, and nothing leaves it before a sample that began after the release.
    Plan 004 measures the false rejections this causes.
    If they are too many, the remedy is a shorter interval, not a rule that forgets a reservation by its age.
-3. **`memory.high`.**
-   Exceeding it throttles and reclaims but does not kill.
-   Whether it counts as a limit is undecided;
-   it is raised with the owner in [plans/002-cgroup-resolution-and-totals.md](plans/002-cgroup-resolution-and-totals.md).
-4. **The stale age.**
+3. **The stale age.**
    A stale guard rejects by default, by the owner's decision; the other policy admits.
    The age is provisional: 10 intervals.
    Plan 003 measures how often a working system goes degraded, then puts the age to the owner.
-5. **Whether checking the mounts once is enough.**
+4. **Whether checking the mounts once is enough.**
    Provisional, by the owner's direction: `/proc/self/cgroup` on every sample,
    and the levels resolved again only on the triggers listed under [Sampling and states](#sampling-and-states).
    Plan 003 observes the cgroup mounts of a running process in each environment measured, and tests what a kept descriptor reads.
    Plan 004 moves the process and lowers its limit while it runs.
    Either may send the rule back to checking on every sample.
-6. **The cost of reading `memory.stat`.**
+5. **The cost of reading `memory.stat`.**
    On a large hierarchy the read can make the kernel aggregate statistics.
    Whether the file can stay open and be re-read with `pread` is measured in
    [plans/003-sampler-and-guard.md](plans/003-sampler-and-guard.md).
    On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
    ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)); what a read costs on a large hierarchy is still open.
-7. **Swap.**
-   Recommendation: do not count swap as available.
-   Confirmed with the owner in plan 002.
-8. **Reclaimable garbage counted as used.**
+6. **Reclaimable garbage counted as used.**
    The headroom formulas count garbage not yet collected, and free spans the runtime keeps, as used.
    The expectation, not yet measured, is that with a large live heap `headroom_go` approaches zero before every collection,
    so the guard would reject periodically with no real pressure.
@@ -780,24 +819,23 @@ and plan 003 implements that.
    - subtract the runtime's free heap, or an estimate of what is reclaimable, from the cgroup usage;
    - judge the two layers separately: the Go layer answers whether collection still works,
      the cgroup layer answers how far the cgroup is from a kill.
-9. **Fairness among callers blocked in `Reserve`.**
+7. **Fairness among callers blocked in `Reserve`.**
    No order is promised.
    Plan 003 measures whether a large request starves behind small ones, with a gate stated there,
    or agrees with the owner to leave `Reserve` out.
-10. **The safety margin's base.**
-    Provisional: a fraction of `total`.
-    The experiments in plan 004 may show a better base.
-11. **The threshold for a large reservation.**
-    Implemented in plan 003 with no default, chosen in plan 004.
-12. **Resolution rules that nothing has measured.**
-    That the mount ID can be read, and that it tells a file or directory under a bind mount from the real one, is measured
-    ([report](research/2026-11-26-mount-id-and-kept-descriptors.md)).
-    Still open: skipping a cgroup v2 level whose `cgroup.controllers` lacks `memory`,
-    and the resolver itself against a covered mount, a mount moved over another,
-    a mount placed on the way to the directory, a bind mount over one file, a symbolic link back onto the candidate,
-    and two candidates that each show part of the path.
-    Plan 002 tests each on fixtures and on a real kernel.
-13. **Memory released before it was written.**
+8. **The safety margin's base.**
+   Provisional: a fraction of `total`.
+   The experiments in plan 004 may show a better base.
+9. **The threshold for a large reservation.**
+   Implemented in plan 003 with no default, chosen in plan 004.
+10. **Resolution rules not measured on a real kernel.**
+    The resolver was run against real mounts on 5.4 and 6.8, and each rule it was run against held
+    ([report](research/2026-11-26-resolver-under-real-mounts.md)).
+    Three rules were not reached there and rest on unit tests alone:
+    the second read of `mountinfo` when a mount is placed during the walk,
+    the pinning of a mount by an open directory, and the failure on a mount ID that cannot be read.
+    No plan measures them yet.
+11. **Memory released before it was written.**
     How large the blind spot is with `GOMEMLIMIT` unset, and whether the Go runtime layer closes it when set.
     Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
 

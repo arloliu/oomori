@@ -77,7 +77,8 @@ so the available amount can be optimistic even with a bound.
 
 ## What is not counted
 
-- `memory.high` and swap, for now.
+- `memory.high`: it is not a limit.
+- Swap: it is not available memory.
 - The limit of the Go runtime, `GOMEMLIMIT`.
 - cgroup v1 with `memory.use_hierarchy` set to 0 is refused with an error, not handled.
 

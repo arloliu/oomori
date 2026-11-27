@@ -25,7 +25,7 @@
 //
 // # What is not counted
 //
-// memory.high and swap are not counted for now.
+// memory.high is not counted as a limit, and swap is not counted as available.
 // The limit of the Go runtime, GOMEMLIMIT, is not part of either number.
 //
 // # Platforms

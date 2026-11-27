@@ -145,3 +145,5 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-11-26 | An empty string given to the option that takes a size as a string is an error. | Owner's choice: an option that was passed never means "no bound", so an empty configuration value is noticed. |
 | 2026-11-26 | A guard whose snapshot is stale rejects by default; admitting is the other policy. | Owner's choice. What makes a guard stale, a stalled sampler or reads that keep failing, mostly comes with a shortage of processor time or memory. |
 | 2026-11-26 | The usual allocation of the first consumer is a large buffer that is filled straight after it is allocated. | Owner's statement; the documentation leads with releasing a reservation after the fill. |
+| 2026-11-27 | `memory.high` does not count as a limit. | Owner's choice. |
+| 2026-11-27 | Swap does not count as available memory. | Owner's choice. |

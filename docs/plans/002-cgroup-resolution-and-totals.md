@@ -1,6 +1,6 @@
 # 002 — cgroup resolution, total memory and available memory
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -71,8 +71,9 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
       `kerneltest/guest/vm.sh resolve` runs them, and every check passed on both kernels.
 - [x] Write the research report of those runs
       ([report](../research/2026-11-26-resolver-under-real-mounts.md)).
-- [ ] Ask the owner whether `memory.high` counts as a limit and whether swap counts as available;
+- [x] Ask the owner whether `memory.high` counts as a limit and whether swap counts as available;
       `docs/design.md` has the recommendations.
+      Neither counts; both answers are in the decision log of `docs/spec.md` and under Headroom in `docs/design.md`.
 - [x] Add oomori's two functions, and `memlimit`'s own fallback composed with its cgroup reader,
       to the real-kernel `automemlimit` comparison from plan 001
       ([report](../research/2026-11-26-oomori-beside-automemlimit.md)).
@@ -146,4 +147,31 @@ Arithmetic, Headroom, Resolving the cgroup directory, and A limit supplied by th
 
 ## Outcome
 
-Filled in when the plan is done.
+Built: the parsers, the resolver and the level reading in `internal/cgroup`,
+and `TotalMemory` and `AvailableMemory` with the bound from `OOMORI_MEMORY_LIMIT` in the root package, on Linux.
+`kerneltest/guest/vm.sh` gained `resolve`, which runs the library's own resolver against real mounts,
+and `start`, which boots a guest without rebuilding it.
+
+Research files:
+
+- [the resolver under real mounts](../research/2026-11-26-resolver-under-real-mounts.md):
+  every check passed on 5.4 and 6.8, and a run with the refusal to follow a link removed fails in the link scenario alone.
+- [oomori beside automemlimit](../research/2026-11-26-oomori-beside-automemlimit.md):
+  for the total alone, v1.0.2 with its fallback would have been enough in every scenario but a limit above the memory of the machine.
+
+The owner decided that `memory.high` is not a limit and that swap is not available memory.
+
+How it differs from the plan:
+
+- Three rules of the resolver have no measured answer and rest on unit tests:
+  the second read of `mountinfo` when a mount is placed during the walk, the pinning of a mount by an open directory,
+  and the failure on a mount ID that cannot be read.
+  `docs/design.md` labels them unverified and keeps them as an open question that no plan covers yet.
+- The mounts of the guest runs were placed by root on the node, not inside a container;
+  the container run was a baseline with no mount changed.
+- On cgroup v2 `TotalMemory` is too high in the comparison scenarios where only a parent has the lower limit,
+  as every `automemlimit` column is; the bound of the caller is the remedy, and the comparison did not set it.
+- `AvailableMemory` was checked on real kernels for the absence of an error, not for its value.
+- Choices the design did not state were made while implementing and are now in `docs/design.md`:
+  the bound on each read, which errors of an open mean a hidden level, and the order of validation.
+- The guest scripts were not run through `shellcheck`, which was not installed.
