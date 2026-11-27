@@ -115,6 +115,23 @@ func (tr *Tree) After(p string, fn func()) *Tree {
 	return tr
 }
 
+// SetCgroup replaces the text of /proc/self/cgroup, as when the process is moved to another cgroup.
+func (tr *Tree) SetCgroup(text string) *Tree {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.cgroup = text
+
+	return tr
+}
+
+// MountinfoReads returns how many times /proc/self/mountinfo was read.
+func (tr *Tree) MountinfoReads() int {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+
+	return tr.reads
+}
+
 // V1Level creates the files a cgroup v1 level is read through, in the directory dir.
 func (tr *Tree) V1Level(dir, limit, usage, stat string) *Tree {
 	tr.t.Helper()

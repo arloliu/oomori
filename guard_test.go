@@ -21,9 +21,9 @@ func sample(g *guard, budget int64) {
 	g.publish(budget, g.takePending())
 }
 
-func reserve(t *testing.T, g *guard, n int64) reservation {
+func reserve(t *testing.T, g *guard, n int64) Reservation {
 	t.Helper()
-	r, ok := g.tryReserve(n)
+	r, ok := g.reserveRoom(n)
 	require.True(t, ok, "reserve %d with %d available", n, g.available.Load())
 
 	return r
@@ -37,7 +37,7 @@ func TestReserveSubtractsAndRejects(t *testing.T) {
 	assert.Equal(t, int64(20), g.available.Load())
 	assert.Equal(t, int64(80), r.bytes)
 
-	_, ok := g.tryReserve(21)
+	_, ok := g.reserveRoom(21)
 	assert.False(t, ok, "a request larger than the room left is rejected")
 	assert.Equal(t, int64(20), g.available.Load(), "a rejection changes nothing")
 
@@ -55,7 +55,7 @@ func TestReserveSampleBetweenLoadAndSwap(t *testing.T) {
 	assert.True(t, fits)
 	assert.False(t, swapped, "the swap must lose against the published sample")
 
-	_, ok := g.tryReserve(80)
+	_, ok := g.reserveRoom(80)
 	assert.False(t, ok, "the retry is judged against the new budget")
 	reserve(t, g, 60)
 	assert.Equal(t, int64(0), g.available.Load())
@@ -71,7 +71,7 @@ func TestReserveCompetingAttempts(t *testing.T) {
 	_, swappedB := g.reserveAgainst(seenB, 80)
 	assert.False(t, swappedB, "the second swap against the same room loses")
 
-	_, ok := g.tryReserve(80)
+	_, ok := g.reserveRoom(80)
 	assert.False(t, ok)
 	assert.Equal(t, int64(20), g.available.Load())
 }
@@ -92,7 +92,7 @@ func TestReserveConcurrentNeverOveradmits(t *testing.T) {
 		wg.Go(func() {
 			<-start
 			for {
-				if _, ok := g.tryReserve(size); !ok {
+				if _, ok := g.reserveRoom(size); !ok {
 					return
 				}
 				admitted[i] += size
@@ -127,7 +127,7 @@ func TestPublishRacingReserversLosesNoUpdate(t *testing.T) {
 		wg.Go(func() {
 			<-start
 			for range attempts {
-				if _, ok := g.tryReserve(1); ok {
+				if _, ok := g.reserveRoom(1); ok {
 					admitted[i]++
 				}
 			}
@@ -154,13 +154,13 @@ func TestReleaseZeroAndTwice(t *testing.T) {
 	t.Parallel()
 	g := newTestGuard(100)
 
-	var zero reservation
-	zero.release()
+	var zero Reservation
+	zero.Release()
 	assert.Equal(t, int64(0), g.pending.Load())
 
 	r := reserve(t, g, 30)
-	r.release()
-	r.release()
+	r.Release()
+	r.Release()
 	assert.Equal(t, int64(30), g.pending.Load(), "a second release of one variable does nothing")
 }
 
@@ -179,10 +179,10 @@ func TestReleaseComesBackOnlyThroughASample(t *testing.T) {
 	t.Parallel()
 	g := newTestGuard(100)
 	r := reserve(t, g, 80)
-	r.release() // released before it was ever written
+	r.Release() // released before it was ever written
 
 	assert.Equal(t, int64(20), g.available.Load(), "a release gives nothing back at once")
-	_, ok := g.tryReserve(80)
+	_, ok := g.reserveRoom(80)
 	assert.False(t, ok)
 
 	sample(g, 100)
@@ -195,9 +195,9 @@ func TestReleaseLandsInTheRightSample(t *testing.T) {
 	before := reserve(t, g, 30)
 	after := reserve(t, g, 50)
 
-	before.release()
+	before.Release()
 	took := g.takePending()
-	after.release()
+	after.Release()
 	g.publish(100, took)
 	assert.Equal(t, int64(50), g.available.Load(), "only the release before the sample began comes back")
 	assert.Equal(t, int64(50), g.pending.Load())
@@ -211,7 +211,7 @@ func TestReleaseFailedSampleGivesNothingBack(t *testing.T) {
 	t.Parallel()
 	g := newTestGuard(100)
 	r := reserve(t, g, 80)
-	r.release()
+	r.Release()
 
 	g.giveBack(g.takePending())
 	assert.Equal(t, int64(20), g.available.Load())
@@ -226,11 +226,11 @@ func TestReleaseFilledBetweenSamplesFallsOnce(t *testing.T) {
 	g := newTestGuard(100)
 	r := reserve(t, g, 80)
 	// filled, so the kernel charges the 80, and released before the next sample
-	r.release()
+	r.Release()
 
 	sample(g, 20)
 	assert.Equal(t, int64(20), g.available.Load(), "the 80 is counted once, in usage")
-	_, ok := g.tryReserve(80)
+	_, ok := g.reserveRoom(80)
 	assert.False(t, ok)
 }
 
@@ -240,7 +240,7 @@ func TestReleaseFilledBeforeSampleReleasedDuringIt(t *testing.T) {
 	r := reserve(t, g, 80)
 	// filled before the sample begins
 	took := g.takePending()
-	r.release()
+	r.Release()
 	g.publish(20, took)
 	assert.Equal(t, int64(-60), g.available.Load(), "the 80 is counted twice: in usage and held")
 
@@ -258,7 +258,7 @@ func TestReleaseFilledAcrossSamplesThenFailedSample(t *testing.T) {
 	assert.Equal(t, int64(-60), g.available.Load())
 
 	took := g.takePending()
-	r.release() // while the sample is in flight
+	r.Release() // while the sample is in flight
 	g.publish(20, took)
 	assert.Equal(t, int64(-60), g.available.Load())
 
@@ -272,8 +272,8 @@ func TestReleaseFilledAcrossSamplesThenFailedSample(t *testing.T) {
 func TestReserveAndReleaseAllocateNothing(t *testing.T) {
 	g := newTestGuard(1 << 40)
 	allocs := testing.AllocsPerRun(1000, func() {
-		r, _ := g.tryReserve(1)
-		r.release()
+		r, _ := g.reserveRoom(1)
+		r.Release()
 	})
 	assert.Zero(t, allocs)
 }

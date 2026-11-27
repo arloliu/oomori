@@ -4,7 +4,7 @@ This document describes how oomori meets [spec.md](spec.md), as currently design
 It is kept current: when an experiment or the implementation settles something, the text here changes.
 
 `TotalMemory` and `AvailableMemory` exist, with the resolution and the arithmetic they rest on.
-The sampler and the guard do not exist yet, so that part is a design to be tested.
+The sampler and the guard exist; what the plans have not measured yet is still labelled below.
 Each claim about the kernel or about another library carries one of three labels:
 
 - **measured** — run on a real kernel; the report is cited from [research/](research/).

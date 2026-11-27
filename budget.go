@@ -1,0 +1,89 @@
+package oomori
+
+import (
+	"math"
+
+	"github.com/arloliu/oomori/internal/cgroup"
+)
+
+// The terms a sample's tightest term can be.
+const (
+	termHost    = "host"
+	termBound   = "bound"
+	termRuntime = "go runtime"
+)
+
+// goRuntime is what one sample reads of the Go runtime, in bytes.
+type goRuntime struct {
+	// limit is GOMEMLIMIT, which reads math.MaxInt64 when it is unset.
+	limit uint64
+	// total is all the memory the runtime has mapped.
+	total uint64
+	// released is the heap memory the runtime has given back to the system.
+	released uint64
+}
+
+// sampled is everything one sample computed, kept for the statistics.
+type sampled struct {
+	terms   terms
+	visible bool
+	total   uint64
+	raw     uint64
+	// goRoom is the headroom of the Go runtime layer, and goLimited is false when it has no term.
+	goRoom    uint64
+	goLimited bool
+	budget    int64
+}
+
+// margin returns total × parts / 1000000, rounded down, without an intermediate value that could overflow.
+func margin(total, parts uint64) uint64 {
+	return total/partsPerUnit*parts + total%partsPerUnit*parts/partsPerUnit
+}
+
+// headroom returns the room the Go runtime has left under GOMEMLIMIT.
+// The memory counted against the limit is the total minus what was released.
+//
+// Returns:
+//   - uint64: the room left, in bytes, and 0 when the runtime is at or over its limit
+//   - bool: false when GOMEMLIMIT is unset, and the layer has no term
+func (r goRuntime) headroom() (uint64, bool) {
+	if r.limit == math.MaxInt64 {
+		return 0, false
+	}
+
+	return cgroup.Sub(r.limit, cgroup.Sub(r.total, r.released)), true
+}
+
+// compute returns what a sample yields from its readings and the margin in parts per million.
+func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
+	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable()}
+	s.goRoom, s.goLimited = rt.headroom()
+	room := s.raw
+	if s.goLimited {
+		room = min(room, s.goRoom)
+	}
+	// Each operand is at most 2^60, so neither the conversions nor the difference leave the int64 range.
+	s.budget = int64(room) - int64(margin(s.total, parts)) //nolint:gosec // both are at most 2^60
+
+	return s
+}
+
+// tightest returns the term with the least headroom: a cgroup level by its path, the host, the bound or the Go runtime.
+func (s sampled) tightest() string {
+	name, least := termHost, s.terms.hostAvailable
+	for _, lv := range s.terms.levels {
+		if room, limited := lv.Headroom(); limited && room < least {
+			name, least = lv.Path, room
+		}
+	}
+	if s.terms.bound != 0 {
+		if room := cgroup.Sub(s.terms.bound, s.terms.ownWorkingSet()); room < least {
+			name, least = termBound, room
+		}
+	}
+	if s.goLimited && s.goRoom < least {
+		name = termRuntime
+	}
+
+	return name
+}

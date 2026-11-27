@@ -6,8 +6,11 @@
 // The level with the least room decides, which need not be the cgroup of the process itself.
 // Page cache that can be dropped does not count as used.
 //
-// A runtime memory guard built on the same readings is planned and is not in the package yet.
-// It will lower the chance of an out-of-memory kill; it will not rule one out.
+// New creates a Guard on the same readings, which answers at run time whether an allocation is safe to make.
+// A background goroutine samples the cgroup levels, the machine and the Go runtime.
+// Available, CanAllocate and TryReserve answer from one atomic number, without a file read, a system call or a lock.
+// A released amount comes back only on a sample that began after the release.
+// The guard lowers the chance of an out-of-memory kill; it does not rule one out.
 //
 // # A limit the process cannot see
 //
@@ -26,9 +29,10 @@
 // # What is not counted
 //
 // memory.high is not counted as a limit, and swap is not counted as available.
-// The limit of the Go runtime, GOMEMLIMIT, is not part of either number.
+// The limit of the Go runtime, GOMEMLIMIT, is not part of either number; a guard counts it.
 //
 // # Platforms
 //
-// Only Linux is supported for now; elsewhere both functions return errors.ErrUnsupported.
+// Only Linux is supported for now; elsewhere both functions return errors.ErrUnsupported,
+// and a guard admits every request and reports StateUnsupported.
 package oomori

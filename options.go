@@ -1,0 +1,176 @@
+package oomori
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/arloliu/oomori/internal/cgroup"
+)
+
+// The defaults of a guard created without options.
+// They are provisional until the out-of-memory experiments choose them.
+const (
+	defaultInterval       = 100 * time.Millisecond
+	defaultMargin         = 0.2
+	defaultStaleIntervals = 10
+
+	// partsPerUnit is the resolution of the safety margin: parts per million.
+	partsPerUnit = 1000000
+)
+
+// StalePolicy says what a guard does with a request while it is stale.
+type StalePolicy int
+
+const (
+	// StaleReject rejects every request with ErrStale while the guard is stale.
+	// It is the default.
+	StaleReject StalePolicy = iota
+	// StaleAdmit admits every request without accounting while the guard is stale,
+	// and returns a zero Reservation for it.
+	StaleAdmit
+)
+
+// Option configures a guard created by New.
+type Option func(*config) error
+
+// config is what New was given, validated.
+type config struct {
+	interval time.Duration
+	// parts is the safety margin in parts per million of the total.
+	parts uint64
+	// staleAge is 0 until it is set or defaulted.
+	staleAge  time.Duration
+	policy    StalePolicy
+	threshold int64
+	// bound is the least bound of the options and the environment, and 0 when there is none.
+	bound uint64
+}
+
+// WithInterval sets the sampling interval, which must be above 0.
+// The default is 100 ms.
+func WithInterval(d time.Duration) Option {
+	return func(c *config) error {
+		if d <= 0 {
+			return fmt.Errorf("interval %v is not above 0", d)
+		}
+		c.interval = d
+
+		return nil
+	}
+}
+
+// WithSafetyMargin sets the safety margin as a fraction of the total, at least 0 and below 1.
+// It is rounded to the nearest part per million.
+// The default is 0.2.
+func WithSafetyMargin(fraction float64) Option {
+	return func(c *config) error {
+		// A NaN fails this test.
+		if !(fraction >= 0 && fraction < 1) {
+			return fmt.Errorf("safety margin %v is not at least 0 and below 1", fraction)
+		}
+		c.parts = uint64(math.Round(fraction * partsPerUnit))
+
+		return nil
+	}
+}
+
+// WithStaleAge sets how long after the start of the last successful sample the guard becomes stale.
+// It must be at least one interval.
+// The default is 10 intervals.
+func WithStaleAge(d time.Duration) Option {
+	return func(c *config) error {
+		if d <= 0 {
+			return fmt.Errorf("stale age %v is not above 0", d)
+		}
+		c.staleAge = d
+
+		return nil
+	}
+}
+
+// WithStalePolicy sets what the guard does with a request while it is stale.
+// The default is StaleReject.
+func WithStalePolicy(p StalePolicy) Option {
+	return func(c *config) error {
+		if p != StaleReject && p != StaleAdmit {
+			return fmt.Errorf("stale policy %d is not known", p)
+		}
+		c.policy = p
+
+		return nil
+	}
+}
+
+// WithLargeThreshold sets the size from which a reservation first waits for a fresh sample.
+// 0 turns the wait off, and is the default.
+func WithLargeThreshold(bytes int64) Option {
+	return func(c *config) error {
+		if bytes < 0 {
+			return fmt.Errorf("large threshold %d is negative", bytes)
+		}
+		c.threshold = bytes
+
+		return nil
+	}
+}
+
+// WithMemoryLimit sets an upper bound on the memory the process may use, from 1 to 2^60 bytes.
+// The least of every bound given, by an option or by OOMORI_MEMORY_LIMIT, applies.
+func WithMemoryLimit(bytes uint64) Option {
+	return func(c *config) error {
+		if bytes == 0 || bytes > cgroup.MaxBytes {
+			return fmt.Errorf("memory limit %d is not from 1 to 2^60 bytes", bytes)
+		}
+		c.addBound(bytes)
+
+		return nil
+	}
+}
+
+// WithMemoryLimitString sets an upper bound as a size in the form OOMORI_MEMORY_LIMIT takes, such as 512Mi.
+// An empty string is an error: an option that was passed never means no bound.
+func WithMemoryLimitString(size string) Option {
+	return func(c *config) error {
+		bound, err := parseSize(size)
+		if err != nil {
+			return fmt.Errorf("memory limit: %w", err)
+		}
+		c.addBound(bound)
+
+		return nil
+	}
+}
+
+// configure applies the options over the defaults and the bound in the environment variable.
+func configure(env string, opts []Option) (config, error) {
+	c := config{interval: defaultInterval, parts: uint64(defaultMargin * partsPerUnit)}
+	var err error
+	if c.bound, err = envBound(env); err != nil {
+		return config{}, err
+	}
+	for _, opt := range opts {
+		if opt == nil {
+			return config{}, errors.New("a nil option")
+		}
+		if err := opt(&c); err != nil {
+			return config{}, err
+		}
+	}
+	if c.staleAge == 0 {
+		c.staleAge = defaultStaleIntervals * c.interval
+	}
+	if c.staleAge < c.interval {
+		return config{}, fmt.Errorf("stale age %v is below one interval of %v", c.staleAge, c.interval)
+	}
+
+	return c, nil
+}
+
+// addBound lowers the bound to b, or sets it when there is none.
+func (c *config) addBound(b uint64) {
+	if c.bound == 0 || b < c.bound {
+		c.bound = b
+	}
+}
