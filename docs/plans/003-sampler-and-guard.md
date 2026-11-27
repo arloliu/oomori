@@ -75,7 +75,9 @@ plan 004 may change it, and this plan's verification is then run again.
       The read of the three values the formula uses costs 242 ns and allocates nothing.
       With every allocation reserved first, the runtime rose at most 9.38% of the total beyond what was admitted
       between a sample and the next admission ([report](../research/2026-11-27-go-runtime-under-bursts.md)).
-      The same runs found a stall of about two minutes when dropped buffers fill the budget; it is put to the owner.
+      The same runs found a stall of about two minutes when dropped buffers fill the budget.
+      The owner chose `WithFreeOSMemory`, off by default, which brought the widest gap to about one second
+      ([report](../research/2026-11-27-free-os-memory.md)).
 - [x] Extend `kerneltest/probe/samplecost` before it is run on the target kernels.
       It reads cgroup v2 only; cgroup v1 needs the `memory` line of `/proc/self/cgroup`, the cgroup v1 mount that carries `memory`
       with its root field taken off the path, and the file names of cgroup v1.

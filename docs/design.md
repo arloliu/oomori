@@ -689,6 +689,23 @@ The memory counted against the limit is total minus released, as `runtime/debug.
 `go:linkname` is not used ([study of go-rtml](research/2026-11-24-go-rtml.md)).
 If sampling turns out to lag too far behind a burst, the remedies are a shorter interval
 or a synchronous `metrics.Read` for a large allocation.
+With every allocation reserved first, the runtime grew little beyond what was reserved between two samples
+([measured](research/2026-11-27-go-runtime-under-bursts.md)).
+
+Memory a program dropped counts as used until the runtime collects it and returns it to the system:
+its pages stay mapped and resident, so the runtime's term, the cgroup levels and the bound all count it.
+A `Reserve` that waits allocates nothing, so nothing triggers a collection,
+and a line can wait until the runtime's forced collection, about two minutes away
+([measured](research/2026-11-27-go-runtime-under-bursts.md)).
+`runtime.GC()` alone does not help: the memory it collects stays mapped as heap free.
+With `WithFreeOSMemory`, off by default, the guard calls `debug.FreeOSMemory()`
+once the first waiter in line has waited through two published samples, at most once per stale age,
+on a goroutine of its own so that a long collection never holds a sample back,
+and then asks for a fresh sample.
+That brought the widest gap between two admissions from about two minutes to about one second
+([measured](research/2026-11-27-free-os-memory.md)).
+It is off by default because the call is a full collection that returns every free page of the process,
+and later allocations fault those pages in again.
 
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.
@@ -772,13 +789,14 @@ var (
 | `Available` | Returns the available amount, in every state; it can be negative. |
 | `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving: false where it would return an error. It changes nothing and is not counted as a rejection. |
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
-| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. |
+| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Under `WithFreeOSMemory` a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
 | `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
 | `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; and the number of rejections. Its values are read one after another and can be an instant apart. |
 | `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them; it takes no context, so a sample whose read never returns holds it. A second call does nothing; concurrent calls are safe. |
 
 `New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
-the threshold for a large reservation and the caller's bound.
+the threshold for a large reservation, the caller's bound,
+and whether a waiting `Reserve` makes the guard return free memory to the system.
 Tests reach the files, the mount IDs, the clock and the host through unexported seams, not through options.
 
 On a platform without support `New` validates its options and the environment as everywhere, then succeeds and starts no sampler.
