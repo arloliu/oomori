@@ -271,7 +271,7 @@ unwritten() {
 
 # The container has a cgroup namespace of its own, the default on cgroup v2, so the slice's limit is not visible in it.
 pressure() {
-	local i
+	local i before code
 	if [ "$v2" = 0 ]; then
 		echo "cgroup v1: memory.pressure does not exist"
 		return 0
@@ -279,9 +279,11 @@ pressure() {
 	parent_slice 256M
 	for i in $(seq "$runs"); do
 		echo "PRESSURE_RUN i=$i"
+		before=$(oom_kills)
+		code=0
 		docker run --rm --cgroup-parent "$slice" -v "$probe:/oom:ro" "$image" /oom -workload grow -size 1048576 -duration 60s 2>&1 |
-			grep '^PRESSURE ' || true
-		echo "PRESSURE_END i=$i exit=${PIPESTATUS[0]}"
+			grep '^PRESSURE ' || code=$?
+		echo "PRESSURE_END i=$i exit=$code oom_kills=$(($(oom_kills) - before))"
 	done
 	systemctl stop "$slice"
 }
