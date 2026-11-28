@@ -82,11 +82,14 @@ func (r goRuntime) headroom() (uint64, bool) {
 // compute returns what a sample yields from its readings and the margin in parts per million.
 func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
 	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable(), reclaimable: rt.reclaimable()}
-	// What the runtime holds spare counts as used in every term the kernel reports; it is room for the process.
-	if spare := rt.spare(); spare > 0 {
+	s.goRoom, s.goLimited = rt.headroom()
+	// What the runtime holds spare counts as used in every term the kernel reports.
+	// It is room for the process only where the runtime, without it, leaves less room than the kernel:
+	// then the runtime returns the free heap before it grows past GOMEMLIMIT, though the heap be in pieces too small to reuse.
+	// Elsewhere a large allocation the pieces cannot hold makes the runtime map more than the kernel's room.
+	if spare := rt.spare(); spare > 0 && s.goLimited && cgroup.Sub(s.goRoom, spare) <= s.raw {
 		s.raw = min(s.raw+spare, s.total)
 	}
-	s.goRoom, s.goLimited = rt.headroom()
 	room := s.raw
 	if s.goLimited {
 		room = min(room, s.goRoom)
@@ -110,7 +113,7 @@ func (s sampled) tightest() string {
 			name = termBound
 		}
 	}
-	// Every kernel term gains the spare memory alike, so the Go runtime is weighed against the raw amount that holds it.
+	// Every kernel term gains the spare memory alike, when it gains it, so the Go runtime is weighed against the raw amount.
 	if s.goLimited && s.goRoom < s.raw {
 		name = termRuntime
 	}
