@@ -18,8 +18,8 @@ func limited(limit, usage, inactiveFile uint64) cgroup.Reading {
 	return cgroup.Reading{Limited: true, Limit: limit, Usage: usage, InactiveFile: inactiveFile}
 }
 
-// unlimited returns the reading of a level without one.
-func unlimited(usage uint64) cgroup.Reading {
+// noLimitLevel returns the reading of a level without one.
+func noLimitLevel(usage uint64) cgroup.Reading {
 	return cgroup.Reading{Usage: usage}
 }
 
@@ -36,7 +36,7 @@ func TestTermsTotalAndAvailable(t *testing.T) {
 		{"no cgroup level", terms{hostTotal: 8 * gib, hostAvailable: 6 * gib}, 8 * gib, 6 * gib},
 		{
 			"every level unlimited",
-			terms{levels: []cgroup.Reading{unlimited(100 * mib), unlimited(3 * gib)}, hostTotal: 8 * gib, hostAvailable: 6 * gib},
+			terms{levels: []cgroup.Reading{noLimitLevel(100 * mib), noLimitLevel(3 * gib)}, hostTotal: 8 * gib, hostAvailable: 6 * gib},
 			8 * gib, 6 * gib,
 		},
 		{
@@ -84,7 +84,7 @@ func TestTermsTotalAndAvailable(t *testing.T) {
 		{
 			"an unlimited leaf under a limited parent on cgroup v1",
 			terms{
-				levels:    []cgroup.Reading{limited(512*mib, 100*mib, 0), limited(512*mib, 400*mib, 0), unlimited(3 * gib)},
+				levels:    []cgroup.Reading{limited(512*mib, 100*mib, 0), limited(512*mib, 400*mib, 0), noLimitLevel(3 * gib)},
 				hostTotal: 8 * gib, hostAvailable: 6 * gib,
 			},
 			512 * mib, 112 * mib,
@@ -132,13 +132,13 @@ func TestTermsBound(t *testing.T) {
 		{"a bound below the usage", terms{levels: leaf, hostTotal: 8 * gib, hostAvailable: 6 * gib, bound: 300 * mib}, 300 * mib, 0},
 		{
 			"a bound over a level without a limit",
-			terms{levels: []cgroup.Reading{unlimited(900 * mib)}, hostTotal: 8 * gib, hostAvailable: 6 * gib, bound: 1 * gib},
+			terms{levels: []cgroup.Reading{noLimitLevel(900 * mib)}, hostTotal: 8 * gib, hostAvailable: 6 * gib, bound: 1 * gib},
 			1 * gib, 124 * mib,
 		},
 		// The own level gave no reading, so the usage is that of the nearest level above it.
 		{
 			"the usage of the nearest level that gave a reading",
-			terms{levels: []cgroup.Reading{unlimited(700 * mib), unlimited(3 * gib)}, hostTotal: 8 * gib, hostAvailable: 6 * gib, bound: 1 * gib},
+			terms{levels: []cgroup.Reading{noLimitLevel(700 * mib), noLimitLevel(3 * gib)}, hostTotal: 8 * gib, hostAvailable: 6 * gib, bound: 1 * gib},
 			1 * gib, 324 * mib,
 		},
 		// No level gave a reading: the usage is the used memory of the whole machine.

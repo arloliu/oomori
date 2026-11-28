@@ -207,6 +207,28 @@ func TestAPIUnsupported(t *testing.T) {
 	require.Error(t, err)
 }
 
+// Unlimited is the unsupported mode on any platform, with no option and no variable read.
+func TestAPIUnlimited(t *testing.T) {
+	t.Setenv(envLimit, "0")
+	g := Unlimited()
+
+	assert.Equal(t, int64(math.MaxInt64), g.Available())
+	assert.True(t, g.CanAllocate(1<<60))
+	r, err := g.TryReserve(1 << 60)
+	require.NoError(t, err)
+	r.Release()
+	r, err = g.Reserve(t.Context(), 1<<60)
+	require.NoError(t, err)
+	r.Release()
+	_, err = g.TryReserve(-1)
+	require.ErrorIs(t, err, ErrInvalidSize)
+	assert.Equal(t, StateUnsupported, g.Stats().State)
+
+	require.NoError(t, g.Close())
+	_, err = g.TryReserve(1)
+	require.ErrorIs(t, err, ErrClosed)
+}
+
 func TestAPIThresholdOfZeroCausesNoSample(t *testing.T) {
 	t.Parallel()
 	h := newHarness(1000)
