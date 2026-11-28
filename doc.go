@@ -34,6 +34,8 @@
 //
 // # Platforms
 //
-// Only Linux is supported for now; elsewhere both functions return errors.ErrUnsupported,
-// and a guard admits every request and reports StateUnsupported.
+// On Linux both functions and the guard read the machine and the cgroup levels.
+// On Windows and macOS they read the memory of the machine only, through GlobalMemoryStatusEx and gopsutil;
+// that read has never been run on either.
+// Elsewhere both functions return errors.ErrUnsupported, and a guard admits every request and reports StateUnsupported.
 package oomori
