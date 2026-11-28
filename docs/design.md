@@ -229,7 +229,8 @@ It opens the directory and asks the kernel which mount the directory is on.
    A candidate with a file that is not is rejected as the source of that level, and the next candidate is tried.
    The files in question are every one the level is read through:
    `cgroup.controllers`, the limit, the usage and `memory.stat`, and `memory.use_hierarchy` on cgroup v1
-   ([measured](research/2026-11-26-resolver-under-real-mounts.md) for each of them on 5.4 and 6.8).
+   ([measured](research/2026-11-26-resolver-under-real-mounts.md) for each of them on 5.4 and 6.8),
+   and on cgroup v1 `tasks` of the process's own level below the root, which the check of membership reads.
 
    A level is visible when some candidate shows it, and it is read through the first candidate that supplies it,
    whatever the order of the candidates.
@@ -338,7 +339,16 @@ These follow from the visibility table and go into the user documentation.
   Once the old cgroup is removed, a kept file gives `ENODEV` and a file opened from the kept directory gives `ENOENT`,
   so the guard resolves again and reaches the new cgroup by path;
   the same holds on either version for a cgroup removed and made again.
-  Whether to close this on cgroup v1 is put to the owner.
+  By the owner's decision this is closed on cgroup v1 when the process's own level is visible:
+  every sample, after its reads, requires `tasks` of that level to list the process's main thread,
+  whose cgroup is the one `/proc/self/cgroup` names, and resolves again when it does not.
+  `cgroup.procs` would not do, since it lists a process while any of its threads is in the cgroup.
+  With the check the guard read the new cgroup on the first sample after the move, and without it the old one
+  until the old one was removed ([measured](research/2026-11-28-guard-follows-a-renamed-cgroup.md) on 5.4).
+  It stays open when the process's own level is hidden and a visible level above it is replaced,
+  and for a move made after the check of a sample.
+  The root is not asked: the real root cannot be renamed,
+  and a process moved out of the root of its cgroup namespace sees a path with `..`, which no resolution accepts (read).
 
 ## cgroup files
 
@@ -460,9 +470,11 @@ readings that old must not make the guard healthy again.
 Every sample re-reads `/proc/self/cgroup`.
 The mounts are checked once, when the levels are resolved, and a sample does not repeat the check.
 What a resolution yields, the kept descriptors and which levels are visible, is installed only by a sample that succeeds.
-A sample resolves the levels again, mount ID test included, in three cases only:
+A sample resolves the levels again, mount ID test included, in four cases only:
 when nothing is installed; when the version or the path in `/proc/self/cgroup` differs from the baseline's;
-and when a directory or file can no longer be opened or read through what is installed.
+when a directory or file can no longer be opened or read through what is installed;
+and on cgroup v1 when `tasks` of the process's own level no longer lists the process's main thread,
+as under [Known blind spots](#known-blind-spots).
 A sample that resolves again first drops every kept descriptor, and a failed sample installs nothing,
 so once a sample that resolved again has failed, every sample resolves again until one succeeds.
 A sample that fails without having resolved again leaves what is installed in place.
@@ -484,11 +496,12 @@ The most is 0.16% of one processor at 100 ms, so cost does not decide; checking 
 Plan 003 observed, under a stated set of operations, whether the mounts a guard depends on change while a process runs.
 In an hour on each target kernel, in every environment measured, they did not
 ([measured](research/2026-11-28-mount-observer.md)).
-Two side effects are put to the owner:
-the renamed cgroup on cgroup v1 under [Known blind spots](#known-blind-spots),
-and the super options of the cgroup2 superblock, which a mount of cgroup2 elsewhere on the machine can change,
-failing the one resolution whose two reads of `mountinfo` straddle the change (read; not produced on a kernel).
-If either, or another side effect, sends the rule back, it goes back to the stricter one.
+Two side effects were found.
+The renamed cgroup on cgroup v1 is closed by the check of membership under [Known blind spots](#known-blind-spots).
+The super options of the cgroup2 superblock, which a mount of cgroup2 elsewhere on the machine can change,
+fail the one resolution whose two reads of `mountinfo` straddle the change (read; not produced on a kernel);
+that one is with the owner.
+If it, or another side effect, sends the rule back, it goes back to the stricter one.
 Under it a file is checked against its directory's mount wherever it is opened:
 on every sample when files are reopened, and at each resolution when they are kept.
 A file found off that mount makes the sample resolve again at once, within its one attempt,
@@ -879,8 +892,8 @@ and plan 003 implements that.
    Plan 003 observed the cgroup mounts of a running process for an hour in each environment measured, and saw no change
    ([measured](research/2026-11-28-mount-observer.md));
    it found the renamed cgroup on cgroup v1 read through the kept descriptors
-   ([measured](research/2026-11-28-cgroup-replaced-under-path.md)).
-   Both side effects named under [Sampling and states](#sampling-and-states) are with the owner.
+   ([measured](research/2026-11-28-cgroup-replaced-under-path.md)), which a check of membership now closes.
+   The super options named under [Sampling and states](#sampling-and-states) are with the owner.
    Plan 004 moves the process and lowers its limit while it runs.
    Either may send the rule back to checking on every sample.
 5. **The cost of reading `memory.stat`.**
