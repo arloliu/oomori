@@ -2,7 +2,8 @@
 //
 // Modes:
 //
-//	idle      the guard alone for -duration: the processor time of the process per sample and per second
+//	idle      the guard alone for -duration: the processor time of the process per sample and per second;
+//	          with -poll, also the oldest its last successful sample got and how often it was not healthy
 //	control   no guard, -tickers goroutines that only wake every interval: the same measure, for comparison
 //	degraded  the guard under a load of reservations and busy goroutines for -duration: how many samples failed, and why
 //	burst     reservations of -size in -workers goroutines: how far the Go runtime moves between two samples,
@@ -41,12 +42,13 @@ func main() {
 	calls := flag.Int("calls", 3, "calls of debug.FreeOSMemory in the free mode")
 	offheap := flag.Bool("offheap", false, "hold -drop bytes outside the Go heap in the free mode instead of dropping them")
 	collected := flag.Bool("collected", false, "in the free mode, collect while the garbage is still held, then drop it")
+	poll := flag.Duration("poll", 0, "in the idle mode, how often to read the guard's freshness; 0 never does")
 	flag.Parse()
 
 	var err error
 	switch *mode {
 	case "idle":
-		err = idle(*interval, *duration)
+		err = idle(*interval, *duration, *poll)
 	case "control":
 		err = control(*interval, *duration, *tickers)
 	case "degraded":

@@ -3,7 +3,7 @@
 # Each run is a transient systemd scope with a memory limit, so the guard reads a cgroup with a limit,
 # on cgroup v1 and v2 alike.
 #
-# Usage: guard.sh [cost] [burst] [stall] [degraded] [unhelpful] [deep] [rename]; with no argument, the first four.
+# Usage: guard.sh [cost] [burst] [stall] [degraded] [unhelpful] [deep] [rename] [quota]; with no argument, the first four.
 #
 # cost      the processor time of a guard alone, at 100 ms and 250 ms, beside a control without a guard
 # burst     reservations of 1, 16 and 64 MiB in 4 and 16 goroutines, at both intervals, 15 s each
@@ -13,6 +13,9 @@
 # deep      five cgroup levels, the tightest in the middle: the cost and an hour's load cut to 5 minutes
 # rename    the guard's own cgroup replaced under the same path while it runs:
 #           renamed away on cgroup v1, removed and made again on cgroup v2, and the process moved into the new one
+# quota     1, 6 and 10 guards in one scope held to 30% of a processor, the quota Kubernetes sets for a limit of 300m:
+#           their processor time and the throttling at 100 ms and 500 ms, their freshness with the quota kept busy,
+#           and how long debug.FreeOSMemory takes there over a live heap of bytes and of pointers
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -139,12 +142,66 @@ rename() {
 	sudo rmdir "$cg" 2>/dev/null || true
 }
 
+# inquota N SPIN ARGS...: N probes with ARGS in one scope held to 30% of a processor,
+# with SPIN 1 beside a loop that keeps the quota busy; prints what each probe prints, then the scope's cpu.stat.
+inquota() {
+	local n=$1 spin=$2
+	shift 2
+	# shellcheck disable=SC2016 # the script is for the shell in the scope
+	sudo systemd-run --scope --quiet -p CPUQuota=30% -p MemoryMax=$scope_limit -p MemoryLimit=$scope_limit sh -c '
+		n=$1 spin=$2 probe=$3
+		shift 3
+		if [ "$spin" = 1 ]; then
+			sh -c "while :; do :; done" &
+			s=$!
+		fi
+		pids=""
+		for _ in $(seq "$n"); do
+			"$probe" "$@" &
+			pids="$pids $!"
+		done
+		# shellcheck disable=SC2086 # one word per process
+		wait $pids
+		[ "$spin" = 1 ] && kill "$s"
+		v1=$(sed -n "s/^[0-9]*:cpu,cpuacct:\(.*\)/\1/p" /proc/self/cgroup)
+		if [ -n "$v1" ]; then
+			d=/sys/fs/cgroup/cpu,cpuacct$v1
+			echo "CPUSTAT cgroup=$v1 usage_usec=$(($(cat "$d/cpuacct.usage") / 1000)) $(tr "\n" " " <"$d/cpu.stat")"
+		else
+			d=/sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup)
+			echo "CPUSTAT cgroup=${d#/sys/fs/cgroup} $(tr "\n" " " <"$d/cpu.stat")"
+		fi' sh "$n" "$spin" "$probe" "$@"
+}
+
+# quota: the control is the runtime alone in each process, so the difference is what the guards take.
+quota() {
+	local n interval shape
+	for n in 1 6 10; do
+		echo "-- n=$n control"
+		inquota "$n" 0 -mode control -tickers 0 -duration 120s
+		for interval in 100ms 500ms; do
+			echo "-- n=$n interval=$interval idle"
+			inquota "$n" 0 -mode idle -interval "$interval" -duration 120s
+		done
+	done
+	for n in 1 6 10; do
+		for interval in 100ms 500ms; do
+			echo "-- n=$n interval=$interval busy"
+			inquota "$n" 1 -mode idle -interval "$interval" -duration 120s -poll 50ms
+		done
+	done
+	for shape in bytes pointers; do
+		echo "-- free shape=$shape"
+		inquota 1 0 -mode free -shape "$shape" -live 134217728 -drop 134217728 -calls 3
+	done
+}
+
 describe
 parts=("$@")
 [ ${#parts[@]} -gt 0 ] || parts=(cost burst stall degraded)
 for p in "${parts[@]}"; do
 	case $p in
-	cost | burst | stall | degraded | unhelpful | deep | rename) ;;
+	cost | burst | stall | degraded | unhelpful | deep | rename | quota) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"

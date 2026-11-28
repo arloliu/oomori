@@ -75,7 +75,7 @@ func control(interval, duration time.Duration, tickers int) error {
 }
 
 // idle runs the guard with nothing else in the process, so its processor time is that of the sampler and the watchdog.
-func idle(interval, duration time.Duration) error {
+func idle(interval, duration, poll time.Duration) error {
 	g, err := oomori.New(oomori.WithInterval(interval))
 	if err != nil {
 		return err
@@ -87,7 +87,7 @@ func idle(interval, duration time.Duration) error {
 		return err
 	}
 	began := time.Now()
-	time.Sleep(duration)
+	oldest, unhealthy := freshness(g, duration, poll)
 	elapsed := time.Since(began)
 	after, err := cpuTime()
 	if err != nil {
@@ -95,9 +95,38 @@ func idle(interval, duration time.Duration) error {
 	}
 
 	st := g.Stats()
-	fmt.Printf("mode=idle interval=%v elapsed=%v levels=%d tightest=%q state=%v failures=%d\n",
-		interval, elapsed.Round(time.Millisecond), len(st.Levels), st.Tightest, st.State, st.Failures)
+	fmt.Printf("mode=idle interval=%v elapsed=%v levels=%d tightest=%q state=%v failures=%d oldest=%v unhealthy_polls=%d\n",
+		interval, elapsed.Round(time.Millisecond), len(st.Levels), st.Tightest, st.State, st.Failures,
+		oldest.Round(time.Millisecond), unhealthy)
 	report(after.sub(before), elapsed, interval)
 
 	return nil
+}
+
+// freshness polls the guard every poll for duration and returns the oldest its last successful sample got,
+// and how many polls found it not healthy; with poll 0 it only sleeps, so that the processor time is the guard's alone.
+func freshness(g oomori.Guard, duration, poll time.Duration) (time.Duration, int) {
+	if poll <= 0 {
+		time.Sleep(duration)
+
+		return 0, 0
+	}
+	var oldest time.Duration
+	unhealthy := 0
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	for stop := time.After(duration); ; {
+		select {
+		case <-stop:
+			return oldest, unhealthy
+		case now := <-t.C:
+			st := g.Stats()
+			if !st.LastSuccess.IsZero() {
+				oldest = max(oldest, now.Sub(st.LastSuccess))
+			}
+			if st.State != oomori.StateHealthy {
+				unhealthy++
+			}
+		}
+	}
 }
