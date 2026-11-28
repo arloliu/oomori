@@ -14,5 +14,8 @@ func platform() seams {
 		runtime: newRuntimeReader(),
 		clock:   realClock{},
 		freeOS:  debug.FreeOSMemory,
+
+		freeRuntime: newRuntimeReader(),
+		jitter:      newJitter(),
 	}
 }

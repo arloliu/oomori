@@ -1,6 +1,11 @@
 package oomori
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/arloliu/oomori/internal/cgroup"
+)
 
 // start runs the sampler and the watchdog until Close.
 func (g *guard) start() {
@@ -48,16 +53,37 @@ func (g *guard) freeLoop() {
 	}
 }
 
-// freeOnce returns free memory to the system, records when the call ended and asks for a fresh sample.
+// freeOnce returns free memory to the system, judges the call, records when it ended and asks for a fresh sample.
+// The call helped when the runtime released at least a hundredth of the total during it:
+// the gap returns to one interval then, and doubles, up to maxFreeGap, when not.
+// A failed read of the runtime leaves the gap as it was.
 func (g *guard) freeOnce() {
+	before, errBefore := g.readFreeRuntime()
 	g.seams.freeOS()
+	after, errAfter := g.readFreeRuntime()
 	g.mu.Lock()
 	g.freeing, g.lastFree = false, g.seams.clock.now()
+	if errBefore == nil && errAfter == nil {
+		if cgroup.Sub(after.released, before.released) >= g.last.total/100 {
+			g.freeGap = 0
+		} else {
+			g.freeGap = min(2*g.gap(), max(maxFreeGap, g.cfg.staleAge))
+		}
+	}
 	g.mu.Unlock()
 	select {
 	case g.request <- struct{}{}:
 	default:
 	}
+}
+
+// readFreeRuntime reads the Go runtime for freeOnce, through a reader of its own.
+func (g *guard) readFreeRuntime() (goRuntime, error) {
+	if g.seams.freeRuntime == nil {
+		return goRuntime{}, errors.New("no reader of the Go runtime")
+	}
+
+	return g.seams.freeRuntime()
 }
 
 // sample takes one sample and publishes it, or records its failure.

@@ -25,6 +25,10 @@ type goRuntime struct {
 	objects uint64
 	// heapFree is heap memory the runtime holds free and has not given back to the system.
 	heapFree uint64
+	// live is the heap the last collection marked live, and cycles counts the collections completed.
+	// Neither enters the budget: the guard reads them only to choose when to return memory.
+	live   uint64
+	cycles uint64
 }
 
 // spare is the memory of the process that the runtime reuses before it asks the system for more:
@@ -45,6 +49,13 @@ func (r goRuntime) reclaimable() uint64 {
 	return r.objects + r.heapFree
 }
 
+// garbage estimates what a collection and a return of free memory would give back:
+// the objects beyond the heap the last collection marked live, and the free heap.
+// An object live at the last collection and dropped since is not in it, so it can be too low, never too high.
+func (r goRuntime) garbage() uint64 {
+	return cgroup.Sub(r.objects, r.live) + r.heapFree
+}
+
 // sampled is everything one sample computed, kept for the statistics.
 type sampled struct {
 	terms   terms
@@ -55,8 +66,12 @@ type sampled struct {
 	goRoom    uint64
 	goLimited bool
 	budget    int64
-	// reclaimable is what the Go runtime could give back, as goRuntime.reclaimable says.
+	// reclaimable is what the Go runtime could give back, as goRuntime.reclaimable says,
+	// and garbage what it likely gives back, as goRuntime.garbage says.
 	reclaimable uint64
+	garbage     uint64
+	// cycles counts the collections the Go runtime completed.
+	cycles uint64
 }
 
 // margin returns total × parts / 1000000, rounded down, without an intermediate value that could overflow.
@@ -81,7 +96,8 @@ func (r goRuntime) headroom() (uint64, bool) {
 
 // compute returns what a sample yields from its readings and the margin in parts per million.
 func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
-	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable(), reclaimable: rt.reclaimable()}
+	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable(),
+		reclaimable: rt.reclaimable(), garbage: rt.garbage(), cycles: rt.cycles}
 	s.goRoom, s.goLimited = rt.headroom()
 	// What the runtime holds spare counts as used in every term the kernel reports.
 	// It is room for the process only where the runtime, without it, leaves less room than the kernel:

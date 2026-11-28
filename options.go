@@ -124,16 +124,18 @@ func WithLargeThreshold(bytes int64) Option {
 
 // WithoutFreeOSMemory stops the guard from calling debug.FreeOSMemory.
 //
-// By default the guard calls it in two cases, on a goroutine of its own, never the sampler's:
-// when the room left is less than what the Go runtime could give back,
-// that is every heap object and the free heap it still holds;
+// By default the guard calls it in three cases, on a goroutine of its own, never the sampler's:
+// when the room left is less than the garbage the Go runtime likely holds,
+// that is the heap objects beyond what the last collection marked live, and the free heap;
+// when no collection has completed for 30 seconds and the room left is less than every heap object and the free heap;
 // and when the first Reserve in line has waited through two published samples.
 // Memory a program dropped but the runtime has not collected counts as used,
 // and the guard stops admitting before the heap grows enough for the runtime to collect it,
-// so without the calls the room stays used until the runtime's forced collection, about two minutes away.
-// A call starts no sooner than the stale age after the last one ended.
-// That gap doubles, up to two minutes, each time a call did not let in what it ran for,
-// and returns to the stale age once one does.
+// so without the calls the room stays used until the runtime's next collection,
+// which under GOGC=off and no GOMEMLIMIT never comes.
+// A call starts no sooner than one interval after the last one ended.
+// That gap doubles, up to two minutes, each time a call gave back less than a hundredth of the total,
+// and returns to one interval once one gives back more.
 // The call is a full collection that returns every free page;
 // over a large live heap rich in pointers it keeps the processors busy for a second or more.
 func WithoutFreeOSMemory() Option {

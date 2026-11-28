@@ -122,19 +122,14 @@ type guard struct {
 	// head is the first waiter in line at the last publish, and headWaits the publishes it waited through.
 	head      *waiter
 	headWaits int
-	// freeing is true while memory is being returned to the system, and freeFor is the first waiter that call ran for,
-	// until a sample begun after the call shows whether it still waits.
+	// freeing is true while memory is being returned to the system.
 	freeing bool
-	freeFor *waiter
-	// forRoom is true when the last call ran because the room ran short, with roomAtCall the available amount then,
-	// until a sample begun after the call shows whether the room grew.
-	forRoom    bool
-	roomAtCall int64
-	// lastFree is when the last call to return memory ended; the next waits freeGap after it, or the stale age when 0.
+	// lastFree is when the last call to return memory ended; the next waits freeGap after it, or one interval when 0.
 	lastFree time.Time
 	freeGap  time.Duration
-	// admitted counts the waiters granted from the line, and admittedSeen the count at the last publish.
-	admitted, admittedSeen uint64
+	// cycles is the count of collections at the last sample, and cycleAt when a sample first saw it.
+	cycles  uint64
+	cycleAt time.Time
 
 	// request asks the sampler for a fresh sample; it holds one request, which every waiter shares.
 	request chan struct{}

@@ -355,6 +355,13 @@ func TestSampleCountsSpareMemory(t *testing.T) {
 			h.reads.rt = tt.rt
 			g := h.guard(t)
 			assert.Equal(t, tt.want, g.Available())
+
+			// The live heap and the count of collections never move the budget.
+			h2 := newHarness(1000)
+			h2.reads.available = 500
+			h2.reads.rt = tt.rt
+			h2.reads.rt.live, h2.reads.rt.cycles = tt.rt.objects+123, 9
+			assert.Equal(t, tt.want, h2.guard(t).Available())
 		})
 	}
 }
