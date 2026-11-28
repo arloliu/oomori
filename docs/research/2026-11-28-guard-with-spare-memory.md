@@ -8,7 +8,7 @@
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revision: `f0764f4`, which counts the spare memory as room
 
-Superseded in part: that rule was replaced by plan 006, as [2026-11-28-spare-memory-under-retained-growth.md](2026-11-28-spare-memory-under-retained-growth.md) reports; its runs are made again.
+Superseded in part: that rule was replaced by plan 006, as [2026-11-28-spare-memory-under-retained-growth.md](2026-11-28-spare-memory-under-retained-growth.md) reports; its runs were made again in [2026-11-29-guard-with-bound-spare.md](2026-11-29-guard-with-bound-spare.md).
 
 ## Question
 

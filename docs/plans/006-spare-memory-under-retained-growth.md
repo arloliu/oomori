@@ -1,6 +1,6 @@
 # 006 — Spare memory under retained growth, fragmentation and two kernels
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -37,9 +37,7 @@ Depends on [004-oom-experiments-and-defaults.md](004-oom-experiments-and-default
 - [x] The cost of the rule chosen on the fitting burst and the paced steady load of plan 004.
 - [x] One large allocation against a free heap of enough bytes, fragmented and not.
 - [x] Two processes under cgroup v1 and v2 on one kernel.
-- [ ] The rule chosen, its tests, the design and the README; plan 003's runs again if the rule changes.
-  In place: the free heap alone, and only where the Go runtime layer binds first, with its tests, the design and the README;
-  it fails the gate on false rejections, so the rule, the default pair, plan 003's runs and the larger samples wait for the owner.
+- [x] The rule chosen, its tests, the design and the README; plan 003's runs again if the rule changes.
 
 ## Verification
 
@@ -51,4 +49,21 @@ Depends on [004-oom-experiments-and-defaults.md](004-oom-experiments-and-default
 
 ## Outcome
 
-Filled in when the plan is done.
+The rule of plan 004 over-admitted a heap that keeps what it allocates:
+with `GOGC` off, 46 of 80 guarded runs were killed.
+The free heap counted everywhere over-admitted a large request when the free heap was in pieces and the cgroup bound first:
+every such run was killed, with the guard's defaults.
+By the owner's choice the guard now counts only the free heap as spare,
+and as room only where the Go runtime layer, without it, leaves no more room than the kernel;
+none of the runs that had been killed was killed under it
+([report](../research/2026-11-28-spare-memory-under-retained-growth.md)).
+Plan 003's runs hold under it, and with `GOMEMLIMIT` set and the calls to return memory off a waiting `Reserve` stalls again
+([report](../research/2026-11-29-guard-with-bound-spare.md)).
+
+The gate on false rejections fails: 12% to 28% of a fitting burst at `GOMEMLIMIT` 85% with margins of 10% and 20%,
+and the paced steady load gets a quarter of its throughput.
+The owner chose to keep the rule and to measure a shorter least gap between the calls to return memory first,
+in [007-shorter-gap-between-calls.md](007-shorter-gap-between-calls.md), before the default margin and the README's `GOMEMLIMIT` are chosen again.
+Two guarded processes in one cgroup are killed in 36% to 48% of runs on 5.4 and 2% to 6% on 6.8, under either version of cgroup;
+the shares of `GOMEMLIMIT` remain the remedy.
+The larger samples were run where the gates were judged on kills; samples of 100 or more wait for the rule of plan 007.
