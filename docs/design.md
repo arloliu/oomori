@@ -332,11 +332,14 @@ These follow from the visibility table and go into the user documentation.
 - Several processes in one cgroup, each with its own guard.
   Reservations do not cross processes, so only the cgroup's readings tie the guards together:
   what one process admits reaches the others once it is written and sampled, and until then they can admit against the same room.
-  Only the safety margin covers that, and a shorter interval narrows it.
-  The margin must then cover the sum, over the other processes, of what each can admit before a guard's next published sample shows it:
+  The safety margin covers that, and a shorter interval narrows it.
+  The margin must then cover the sum, over the other processes,
+  of what each can admit before a guard's next published sample shows it:
   what it holds in reservations, what it released before writing,
-  and what it writes within one interval of the reading guard, or within its stale age when that guard's sampler falls behind.
-  The rule that a release returns only on a sample begun after it keeps a process's own account and adds nothing for the others,
+  and what it writes within one interval of the reading guard,
+  or within its stale age when that guard's sampler falls behind.
+  The rule that a release returns only on a sample begun after it keeps a process's own account,
+  and adds nothing for the others,
   who never see its reservations.
   `TryReserve` bounds what one process admits within one of its own intervals by its budget;
   `CanAllocate` holds nothing, so a path that only asks admits any amount within an interval, and its peak counts in full.
@@ -344,6 +347,15 @@ These follow from the visibility table and go into the user documentation.
   Two guarded processes bursting in one scope of 256 MiB were killed in 12 of 20 runs on 5.4 and in none on 6.8,
   once the guard returned free memory by default: a call lowers the usage both guards read, and both admit into it
   ([measured](research/2026-11-28-oom-kill-rates.md)).
+  A share of the limit for each process, set as its `GOMEMLIMIT`, bounds each one without coordination,
+  because the Go runtime layer counts only the process's own memory:
+  what the runtime has mapped, written or not, less what it released.
+  It does not count memory outside the Go runtime, so the shares must leave room for that.
+  The margin is of the total, not of the share, so with shares it has to be small:
+  a share of 40% with the default margin of 20% leaves a process at most 20% of the limit.
+  With shares of 40% and a margin of 5%, the same pair was never killed in 80 runs
+  ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+  A busy process cannot use the share of an idle one.
   Coordination across processes is with the owner.
 - A mount placed after the levels were resolved.
   The mounts are checked when the levels are resolved and not again while the path stays the same.

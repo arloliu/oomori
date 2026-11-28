@@ -97,6 +97,12 @@ The safety margin is what covers the gap:
 size it to the sum, over the other processes, of what each can admit within one interval,
 or within the stale age when a sampler falls behind, plus what each holds in reservations or released before writing.
 A path that calls only `CanAllocate` holds nothing, so its peak within an interval counts in full.
+Giving each process its own share of the limit as `GOMEMLIMIT`, through `memlimit` with a ratio per process,
+bounds each one by itself, since the guard's Go runtime term counts only its own process.
+Leave part of the limit out of the shares for memory the Go runtime does not count, such as cgo,
+and lower the margin with `WithSafetyMargin`: it is a fraction of the limit, not of the share.
+Two processes with 40% each and a margin of 5% were never killed in the measurements;
+a busy process cannot borrow the share of an idle one.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
 
