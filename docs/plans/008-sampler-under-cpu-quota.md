@@ -1,6 +1,6 @@
 # 008 — The sampler under a small CPU quota
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -33,9 +33,9 @@ Depends on [003-sampler-and-guard.md](003-sampler-and-guard.md).
 ## Steps
 
 - [x] A part that runs N guarded probes in one scope with a CPU quota, and reads the scope's `cpu.stat` at the end.
-- [ ] Idle and with the quota kept busy, 1, 6 and 10 processes, at 100 ms and 500 ms, and the baseline without guards, on 5.4 and 6.8.
-- [ ] The call to return memory under the quota, over both heaps.
-- [ ] The report, and a sentence in the README on the interval for many processes under a small CPU limit.
+- [x] Idle and with the quota kept busy, 1, 6 and 10 processes, at 100 ms and 500 ms, and the baseline without guards, on 5.4 and 6.8.
+- [x] The call to return memory under the quota, over both heaps.
+- [x] The report, and a sentence in the README on the interval for many processes under a small CPU limit.
 
 ## Verification
 
@@ -46,4 +46,10 @@ Depends on [003-sampler-and-guard.md](003-sampler-and-guard.md).
 
 ## Outcome
 
-Filled in when the plan is done.
+Done 2026-11-29 ([report](../research/2026-11-29-sampler-under-cpu-quota.md)).
+Under 300 millicores, 10 guarded processes take 6.8% of the quota on 6.8 and 8.6% on 5.4 at 100 ms,
+and 1.5% and 1.9% at 500 ms; one process takes about 1% at 100 ms.
+With the quota used up no guard went stale, and a sample came at most half an interval late.
+One call to return memory over a live heap of 128 MiB rich in pointers took 100 to 200 ms of wall time
+and about 55 ms of processor time, and once paused the program 101 ms on 6.8.
+The README recommends 500 ms for many processes under a small CPU limit.
