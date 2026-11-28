@@ -15,6 +15,8 @@ func newRuntimeReader() runtimeReader {
 		{Name: "/gc/gomemlimit:bytes"},
 		{Name: "/memory/classes/total:bytes"},
 		{Name: "/memory/classes/heap/released:bytes"},
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/memory/classes/heap/free:bytes"},
 	}
 
 	return func() (goRuntime, error) {
@@ -29,6 +31,8 @@ func newRuntimeReader() runtimeReader {
 			limit:    samples[0].Value.Uint64(),
 			total:    samples[1].Value.Uint64(),
 			released: samples[2].Value.Uint64(),
+			objects:  samples[3].Value.Uint64(),
+			heapFree: samples[4].Value.Uint64(),
 		}, nil
 	}
 }

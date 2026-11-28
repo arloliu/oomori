@@ -21,6 +21,28 @@ type goRuntime struct {
 	total uint64
 	// released is the heap memory the runtime has given back to the system.
 	released uint64
+	// objects is the heap memory held by objects, live or not yet collected.
+	objects uint64
+	// heapFree is heap memory the runtime holds free and has not given back to the system.
+	heapFree uint64
+}
+
+// spare is the memory of the process that the runtime reuses before it asks the system for more:
+// the free heap it holds.
+// Objects made since the last collection are not spare, even under GOMEMLIMIT:
+// the live heap of the last collection does not count what was made and kept since,
+// so the difference can be memory that is still reachable.
+func (r goRuntime) spare() uint64 {
+	return r.heapFree
+}
+
+// reclaimable is the most a collection and a return of free memory could give back to the system:
+// every heap object and the free heap the runtime still holds.
+// Which objects are garbage is known only after a collection;
+// one live at the last collection and dropped since reads as live until the next,
+// so the live heap of the last collection cannot be subtracted.
+func (r goRuntime) reclaimable() uint64 {
+	return r.objects + r.heapFree
 }
 
 // sampled is everything one sample computed, kept for the statistics.
@@ -33,6 +55,8 @@ type sampled struct {
 	goRoom    uint64
 	goLimited bool
 	budget    int64
+	// reclaimable is what the Go runtime could give back, as goRuntime.reclaimable says.
+	reclaimable uint64
 }
 
 // margin returns total × parts / 1000000, rounded down, without an intermediate value that could overflow.
@@ -41,7 +65,8 @@ func margin(total, parts uint64) uint64 {
 }
 
 // headroom returns the room the Go runtime has left under GOMEMLIMIT.
-// The memory counted against the limit is the total minus what was released.
+// The memory counted against the limit is the total minus what was released,
+// and the guard counts that minus the spare memory, which the runtime reuses before it maps more.
 //
 // Returns:
 //   - uint64: the room left, in bytes, and 0 when the runtime is at or over its limit
@@ -51,13 +76,20 @@ func (r goRuntime) headroom() (uint64, bool) {
 		return 0, false
 	}
 
-	return cgroup.Sub(r.limit, cgroup.Sub(r.total, r.released)), true
+	return cgroup.Sub(r.limit, cgroup.Sub(cgroup.Sub(r.total, r.released), r.spare())), true
 }
 
 // compute returns what a sample yields from its readings and the margin in parts per million.
 func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
-	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable()}
+	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable(), reclaimable: rt.reclaimable()}
 	s.goRoom, s.goLimited = rt.headroom()
+	// What the runtime holds spare counts as used in every term the kernel reports.
+	// It is room for the process only where the runtime, without it, leaves less room than the kernel:
+	// then the runtime returns the free heap before it grows past GOMEMLIMIT, though the heap be in pieces too small to reuse.
+	// Elsewhere a large allocation the pieces cannot hold makes the runtime map more than the kernel's room.
+	if spare := rt.spare(); spare > 0 && s.goLimited && cgroup.Sub(s.goRoom, spare) <= s.raw {
+		s.raw = min(s.raw+spare, s.total)
+	}
 	room := s.raw
 	if s.goLimited {
 		room = min(room, s.goRoom)
@@ -78,10 +110,11 @@ func (s sampled) tightest() string {
 	}
 	if s.terms.bound != 0 {
 		if room := cgroup.Sub(s.terms.bound, s.terms.ownWorkingSet()); room < least {
-			name, least = termBound, room
+			name = termBound
 		}
 	}
-	if s.goLimited && s.goRoom < least {
+	// Every kernel term gains the spare memory alike, when it gains it, so the Go runtime is weighed against the raw amount.
+	if s.goLimited && s.goRoom < s.raw {
 		name = termRuntime
 	}
 

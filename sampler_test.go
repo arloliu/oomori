@@ -332,6 +332,33 @@ func TestSampleGoRuntimeLayer(t *testing.T) {
 	}
 }
 
+func TestSampleCountsSpareMemory(t *testing.T) {
+	t.Parallel()
+	const unset = 1<<63 - 1
+	tests := []struct {
+		name string
+		rt   goRuntime
+		want int64
+	}{
+		{"free heap is not room without a limit", goRuntime{limit: unset, heapFree: 100}, 500},
+		{"free heap is room where the Go runtime leaves less room", goRuntime{limit: 800, total: 400, heapFree: 300}, 700},
+		{"free heap is not room where the kernel leaves less room", goRuntime{limit: 2000, total: 400, heapFree: 300}, 500},
+		{"objects are not spare under a limit", goRuntime{limit: 2000, objects: 300}, 500},
+		{"spare is capped at the total", goRuntime{limit: 2000, total: 1800, heapFree: 800}, 1000},
+		{"the Go layer counts the objects as used", goRuntime{limit: 600, total: 500, objects: 300, heapFree: 50}, 150},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(1000)
+			h.reads.available = 500
+			h.reads.rt = tt.rt
+			g := h.guard(t)
+			assert.Equal(t, tt.want, g.Available())
+		})
+	}
+}
+
 func TestSampleFollowsTheGoRuntimeLimit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(1000)
@@ -368,6 +395,19 @@ func TestStatsReportsTheSample(t *testing.T) {
 	assert.Equal(t, uint64(1), st.Rejections)
 	require.Len(t, st.Levels, 2)
 	assert.Equal(t, LevelStats{Path: "/a/b", Limited: true, Limit: 3000, Usage: 1500, WorkingSet: 1000}, st.Levels[0])
+}
+
+func TestTightestCountsTheSpareMemory(t *testing.T) {
+	t.Parallel()
+	h := newHarness(8000)
+	h.reads.levels = []cgroup.Reading{{Path: "/a", Limited: true, Limit: 1000, Usage: 900}}
+	// The level has 100 of room and 180 with the spare 80; the Go runtime has 150, so it binds.
+	h.reads.rt = goRuntime{limit: 2000, total: 1930, heapFree: 80}
+	g := h.guard(t)
+
+	st := g.Stats()
+	assert.Equal(t, int64(150), st.Budget)
+	assert.Equal(t, termRuntime, st.Tightest)
 }
 
 func fmtPolicy(p StalePolicy) string {

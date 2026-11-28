@@ -1,6 +1,6 @@
 # 004 — Out-of-memory experiments and default parameters
 
-- Status: todo
+- Status: done
 
 ## Goal
 
@@ -46,25 +46,38 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 
 ## Steps
 
-- [ ] Burst allocation in a cgroup limited to 256 MiB and to 512 MiB, 50 runs with the guard and 50 without.
-- [ ] A parent tighter than the leaf: parent 256 MiB, leaf unlimited or 1 GiB.
+- [x] Burst allocation in a cgroup limited to 256 MiB and to 512 MiB, 50 runs with the guard and 50 without
+      ([report](../research/2026-11-28-oom-kill-rates.md)): every unguarded run killed, no guarded one.
+- [x] A parent tighter than the leaf: parent 256 MiB, leaf unlimited or 1 GiB.
       On the host, where every level is visible, and inside a container, where only the own level is.
       Inside the container, add a sibling that uses memory.
-- [ ] Page cache: fill it with heavy file reads and writes, then allocate.
-- [ ] Two processes with their own guards in one cgroup, bursting at the same time.
-- [ ] A limit lowered while the process runs, and the process moved to another cgroup.
-- [ ] Parameter sweep: `GOMEMLIMIT` at 75%, 80% and 85% of `TotalMemory`, set through `memlimit`,
-      against a safety margin of 10%, 15% and 20%.
-- [ ] Steady load with no real pressure: live heap about half the limit, a high rate of garbage.
-- [ ] `GOMEMLIMIT` unset, and changed while the workload runs.
-- [ ] Memory released before it was written: reserve, allocate without writing, release, wait for a sample,
+      Same report: the host is covered; the container is a blind spot on cgroup v2 and beside a sibling.
+- [x] Page cache: fill it with heavy file reads and writes, then allocate.
+      Same report: no rejection, no kill.
+- [x] Two processes with their own guards in one cgroup, bursting at the same time.
+      Same report: 12 of 20 killed on 5.4 once the guard returned free memory by default; raised with the owner.
+- [x] A limit lowered while the process runs, and the process moved to another cgroup.
+      Same report: followed within about one interval.
+- [x] Parameter sweep: `GOMEMLIMIT` at 75%, 80% and 85% of `TotalMemory`, set through `memlimit`,
+      against a safety margin of 10%, 15% and 20%
+      ([report](../research/2026-11-28-sweep-steady-and-spare-memory.md)):
+      no kill, but 60% to 90% false rejections under the current rule; six pairs pass under the prototype of open question 6.
+- [x] Steady load with no real pressure: live heap about half the limit, a high rate of garbage.
+      Same report: fails both gates under the current rule, passes them under the prototype.
+- [x] `GOMEMLIMIT` unset, and changed while the workload runs.
+      Same report: no guarded run killed.
+- [x] Memory released before it was written: reserve, allocate without writing, release, wait for a sample,
       reserve again, then write both; with `GOMEMLIMIT` unset, set and the tighter term, and set while a sibling's usage makes the cgroup the tighter term.
       As a control, the same with the memory written before the release.
-- [ ] Anonymous memory growing towards an ancestor's limit that the container cannot read, on cgroup v2:
+      Same report: 120 MiB over-admitted where the cgroup is the tighter term, none where `GOMEMLIMIT` is.
+- [x] Anonymous memory growing towards an ancestor's limit that the container cannot read, on cgroup v2:
       how far `memory.pressure` rises before the kill, and whether that is early enough to reject on.
-- [ ] Settle the open questions on double counting, reclaimable garbage, path re-resolution, the margin's base
+      Same report: it stays at 0 until the kill.
+- [x] Settle the open questions on double counting, reclaimable garbage, path re-resolution, the margin's base
       and the threshold for a large allocation.
-- [ ] Write the research reports;
+      Settled in `docs/design.md`; the spare memory counts as room, by the owner's decision,
+      and plan 003's runs on the target kernels hold with it ([report](../research/2026-11-28-guard-with-spare-memory.md)).
+- [x] Write the research reports;
       put the chosen defaults and the measured blind spots in `docs/design.md` and `README.md`.
 
 ## Verification
@@ -92,4 +105,28 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 
 ## Outcome
 
-Filled in when the plan is done.
+Measured on 5.4 and 6.8, and decided by the owner:
+
+- The guard counts the Go runtime's spare memory as room:
+  its free heap, and with `GOMEMLIMIT` set the objects made since the last collection.
+  Without it a fitting burst was rejected without need 60% to 90% of the time;
+  with it, at most 21%, and a steady load paced under its limit kept all of its throughput.
+- It returns free memory to the system by default when the room runs short,
+  which raised a burst's admissions about five times.
+- Defaults: a margin of 20% of the total, kept; `GOMEMLIMIT` at 85% as the README's example;
+  no threshold for a large reservation; `memory.pressure` is not used.
+- Gates: every unguarded burst was killed and no guarded one on 6.8, 2 in 100 on 5.4;
+  a tighter parent on the host is used; a lowered limit and a move are followed within one interval.
+- Blind spots, measured: a parent's limit in a cgroup v2 container, a sibling's usage,
+  memory released before it was written, and several processes in one cgroup.
+  Two processes failed the gate, up to 12 of 20 killed;
+  by the owner's decision each process takes its own share of `GOMEMLIMIT` with a small margin,
+  which was never killed in 80 runs, and there is no coordination across processes.
+- Not looked at: why counting the spare memory admits a burst that does not fit about 18% more slowly,
+  and why two processes differ between the kernels.
+
+Research files:
+
+- [kill rates with and without the guard](../research/2026-11-28-oom-kill-rates.md)
+- [margin sweep, steady load and the spare memory](../research/2026-11-28-sweep-steady-and-spare-memory.md)
+- [the guard with the spare memory counted](../research/2026-11-28-guard-with-spare-memory.md)

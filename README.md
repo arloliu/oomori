@@ -40,11 +40,14 @@ Both return an error when a file cannot be read or understood; a failed read is 
 // Set is the entry point of automemlimit v1; v0.7 calls it SetGoMemLimitWithOpts.
 memlimit.Set(
     memlimit.WithProvider(oomori.TotalMemory),
-    memlimit.WithRatio(0.8),
+    memlimit.WithRatio(0.85),
 )
 ```
 
 oomori does not set `GOMEMLIMIT` itself.
+With a ratio of 85% and the guard's default margin, no measured burst was killed on either target kernel,
+but up to 30% of a burst that fits was rejected without need;
+the pair is being measured again, see the design's open question 8.
 
 ## The guard
 
@@ -73,23 +76,38 @@ A background goroutine samples the cgroup levels, the machine and the Go runtime
 The budget is the least room over them minus a safety margin, 20% of the total by default.
 The total is the least limit of the cgroup levels, the machine and the bound; `GOMEMLIMIT` is not in it,
 so the margin comes on top of whatever room `GOMEMLIMIT` leaves.
-With `GOMEMLIMIT` at 90% of the cgroup limit and the default margin,
-admission stops once the Go runtime uses about 70% of that limit;
+With `GOMEMLIMIT` at 85% of the cgroup limit and the default margin,
+admission stops once the Go runtime uses about 65% of that limit;
 a program whose `GOMEMLIMIT` already keeps room may lower the margin with `WithSafetyMargin`.
 `Available`, `CanAllocate` and `TryReserve` load atomic values and nothing else:
 no file read, no system call, no lock, no allocation.
 A released amount comes back on the next sample that began after the release,
 so the kernel has seen the memory charged by then.
 `Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
-Buffers a program dropped count as used until the Go runtime returns them to the system,
-so a line can wait for the runtime's next forced collection, about two minutes away;
-with `WithFreeOSMemory` the guard calls `debug.FreeOSMemory` once the first in line has waited two samples,
-and spaces the calls further apart while they do not let that one in.
+Where `GOMEMLIMIT` leaves less room than the cgroup, the free heap the Go runtime holds counts as room,
+since the runtime reuses it or returns it before it passes the limit.
+Dropped buffers still count as used until the runtime collects them,
+and the guard can stop admitting before the heap grows enough for the runtime to do so.
+So the guard calls `debug.FreeOSMemory` itself, on a goroutine of its own:
+when the room left is less than the Go heap could give back, and when the first `Reserve` in line has waited two samples.
+It spaces the calls further apart while they do not help.
+The call is a full collection, which over a large live heap rich in pointers takes a second or more;
+`WithoutFreeOSMemory` turns it off.
 Each guard keeps its own account:
 two guards in one process do not see each other's reservations and can admit against the same room,
 so create one guard and share it.
 Separate processes in one cgroup, such as a server and its plugins, each keep their own account:
 only the cgroup's readings tie them together, so what one admits reaches the others once it is written and sampled.
+The safety margin is what covers the gap:
+size it to the sum, over the other processes, of what each can admit within one interval,
+or within the stale age when a sampler falls behind, plus what each holds in reservations or released before writing.
+A path that calls only `CanAllocate` holds nothing, so its peak within an interval counts in full.
+Giving each process its own share of the limit as `GOMEMLIMIT`, through `memlimit` with a ratio per process,
+bounds each one by itself, since the guard's Go runtime term counts only its own process.
+Leave part of the limit out of the shares for memory the Go runtime does not count, such as cgo,
+and lower the margin with `WithSafetyMargin`: it is a fraction of the limit, not of the share.
+Two processes with 40% each and a margin of 5% were never killed in the measurements;
+a busy process cannot borrow the share of an idle one.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
 

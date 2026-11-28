@@ -1,6 +1,10 @@
 package oomori
 
-import "time"
+import (
+	"time"
+
+	"github.com/arloliu/oomori/internal/cgroup"
+)
 
 // waiter is one call to Reserve that waits in line for room.
 // Its fields other than bytes and done are guarded by mu, and are final once done is closed.
@@ -78,6 +82,39 @@ func (g *guard) watchHead() {
 		return
 	}
 	g.freeing, g.freeFor = true, g.head
+	// freeing keeps the channel empty until the call ends, so this never blocks.
+	g.freeReq <- struct{}{}
+}
+
+// watchRoom asks for free memory to be returned to the system
+// when the available amount is less than the most the Go runtime could give back,
+// and that is at least a hundredth of the total.
+// When the heap is live, a call gives nothing back, and the doubling gap keeps such calls rare.
+// It shares the spacing of watchHead: no call while one runs, none sooner than the gap after the last ended.
+// The first sample begun after a call it asked for judges it:
+// the gap doubles, up to maxFreeGap, when no more room is available than when it asked,
+// and returns to the stale age when more is.
+// The caller holds mu, with lastSuccess set to the start of the sample being published.
+func (g *guard) watchRoom(s sampled) {
+	if !g.cfg.freeOS {
+		return
+	}
+	room := g.available.Load()
+	if g.forRoom && !g.freeing && !g.lastSuccess.Before(g.lastFree) {
+		if room > g.roomAtCall {
+			g.freeGap = 0
+		} else {
+			g.freeGap = min(2*g.gap(), max(maxFreeGap, g.cfg.staleAge))
+		}
+		g.forRoom = false
+	}
+	if g.freeing || s.reclaimable < s.total/100 || room >= int64(min(s.reclaimable, cgroup.MaxBytes)) { //nolint:gosec // at most 2^60
+		return
+	}
+	if !g.lastFree.IsZero() && g.seams.clock.now().Sub(g.lastFree) < g.gap() {
+		return
+	}
+	g.freeing, g.forRoom, g.roomAtCall = true, true, room
 	// freeing keeps the channel empty until the call ends, so this never blocks.
 	g.freeReq <- struct{}{}
 }

@@ -1,0 +1,349 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/arloliu/oomori"
+)
+
+// maxRejectLines is how many of the first rejections are printed with the guard's readings.
+const maxRejectLines = 3
+
+// rejectEvery is how many rejections pass between two that are printed after the first few.
+const rejectEvery = 500
+
+type workload struct {
+	o options
+	g oomori.Guard
+
+	requests, admitted, rejected, stale, falseRejections, hitErrors, allocated atomic.Int64
+	printed, frees, lastFree                                                   atomic.Int64
+	// asked is the bytes of every request, admitted or not, which -rate paces.
+	asked atomic.Int64
+
+	// kept holds the buffers -keep keeps for the whole run, and keptBytes their size.
+	keptMu    sync.Mutex
+	kept      [][]byte
+	keptBytes atomic.Int64
+}
+
+// ownHits returns the file that counts the hits of the limit of the process's own cgroup:
+// memory.events of cgroup v2, whose max line it is, or memory.failcnt of cgroup v1.
+func ownHits() (string, error) {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		f := strings.SplitN(line, ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		if f[1] == "memory" {
+			return "/sys/fs/cgroup/memory" + f[2] + "/memory.failcnt", nil
+		}
+		if f[0] == "0" && f[1] == "" {
+			if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err == nil {
+				return "/sys/fs/cgroup" + f[2] + "/memory.events", nil
+			}
+		}
+	}
+
+	return "", errors.New("no memory cgroup in /proc/self/cgroup")
+}
+
+func newWorkload(o options, g oomori.Guard) (*workload, error) {
+	switch o.workload {
+	case "burst", "steady", "unwritten", "grow", "frag":
+	default:
+		return nil, fmt.Errorf("unknown workload %q", o.workload)
+	}
+	if o.guard != "none" && o.guard != "enforce" && o.guard != "shadow" {
+		return nil, fmt.Errorf("unknown guard %q", o.guard)
+	}
+	if o.keep < 0 || o.keep > 1 {
+		return nil, errors.New("-keep must be from 0 to 1")
+	}
+	if o.size < 2 || o.workers < 1 {
+		return nil, errors.New("-size must be at least 2 and -workers at least 1")
+	}
+
+	for i, h := range o.hits {
+		if h == "own" {
+			path, err := ownHits()
+			if err != nil {
+				return nil, err
+			}
+			o.hits[i] = path
+		}
+	}
+
+	return &workload{o: o, g: g}, nil
+}
+
+func (w *workload) run() error {
+	switch w.o.workload {
+	case "unwritten":
+		return w.unwritten()
+	case "grow":
+		return w.grow()
+	case "frag":
+		return w.frag()
+	}
+	if w.o.laterRatio > 0 {
+		time.AfterFunc(w.o.laterAt, func() { setGoLimit(w.o.laterRatio) })
+	}
+	if w.o.cache > 0 {
+		if err := fillCache(w.o.cache); err != nil {
+			return err
+		}
+	}
+	var live []byte
+	if w.o.workload == "steady" && w.o.live > 0 {
+		live = make([]byte, w.o.live)
+		touch(live)
+	}
+	start := time.Now()
+	stop := start.Add(w.o.duration)
+	done := make(chan struct{})
+	// A killed run leaves its last progress line.
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				w.report("PROGRESS", time.Since(start))
+			}
+		}
+	}()
+
+	if w.o.watch && w.g != nil {
+		go w.watchTotal(done)
+	}
+	var wg sync.WaitGroup
+	for range w.o.workers {
+		wg.Go(func() {
+			for time.Now().Before(stop) {
+				w.one(w.o.size/2 + rand.Int64N(w.o.size/2+1)) //nolint:gosec // a workload, not a secret
+				w.pace(start)
+			}
+		})
+	}
+	wg.Wait()
+	close(done)
+	runtime.KeepAlive(live)
+	w.report("SUMMARY", time.Since(start))
+
+	return nil
+}
+
+// pace waits while the workers together have asked for more than -rate allows since start.
+func (w *workload) pace(start time.Time) {
+	if w.o.rate <= 0 {
+		return
+	}
+	asked := float64(w.asked.Load()) / (1 << 20)
+	if ahead := time.Duration((asked/w.o.rate - time.Since(start).Seconds()) * float64(time.Second)); ahead > 0 {
+		time.Sleep(ahead)
+	}
+}
+
+// one makes one request of size bytes and, unless the guard refused it under enforce, allocates it.
+func (w *workload) one(size int64) {
+	w.requests.Add(1)
+	w.asked.Add(size)
+	var r oomori.Reservation
+	admitted := true
+	if w.g != nil {
+		var err error
+		if r, err = w.g.TryReserve(size); err != nil {
+			admitted = false
+			w.rejected.Add(1)
+			if errors.Is(err, oomori.ErrStale) {
+				w.stale.Add(1)
+			}
+			w.printReject(size, err)
+			w.freeOnReject()
+			if w.o.guard == "enforce" {
+				time.Sleep(w.o.backoff)
+
+				return
+			}
+		}
+	}
+	if admitted {
+		w.admitted.Add(1)
+	}
+	judge := w.o.guard == "shadow" && !admitted
+	var before int64
+	if judge {
+		before = w.hitCount()
+	}
+
+	buf := make([]byte, size)
+	touch(buf)
+	w.allocated.Add(size)
+	r.Release() // once the memory has been written
+	if w.o.workload == "burst" {
+		time.Sleep(w.o.hold)
+	}
+	if w.o.keep > 0 && rand.Float64() < w.o.keep { //nolint:gosec // a workload, not a secret
+		w.keptMu.Lock()
+		w.kept = append(w.kept, buf)
+		w.keptMu.Unlock()
+		w.keptBytes.Add(size)
+	}
+	runtime.KeepAlive(buf)
+
+	// The buffer is still reachable here, so its life covers both reads.
+	if judge {
+		after := w.hitCount()
+		switch {
+		case before < 0 || after < 0:
+			w.hitErrors.Add(1)
+		case after == before:
+			w.falseRejections.Add(1)
+		default: // a limit was hit while the buffer lived, so the rejection was right
+		}
+	}
+}
+
+// freeOnReject is the caller's remedy for garbage the guard counts as used:
+// debug.FreeOSMemory after a rejection, at most once in -free-on-reject, on a goroutine of its own.
+func (w *workload) freeOnReject() {
+	if w.o.freeEvery <= 0 {
+		return
+	}
+	nowNano := time.Now().UnixNano()
+	last := w.lastFree.Load()
+	if nowNano-last < int64(w.o.freeEvery) || !w.lastFree.CompareAndSwap(last, nowNano) {
+		return
+	}
+	w.frees.Add(1)
+	go debug.FreeOSMemory()
+}
+
+// hitCount returns the hits of a limit counted by every file of -hits, or -1 when one cannot be read.
+func (w *workload) hitCount() int64 {
+	var sum int64
+	for _, path := range w.o.hits {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return -1
+		}
+		text := string(data)
+		if strings.HasSuffix(path, "memory.events") {
+			text = ""
+			for line := range strings.SplitSeq(string(data), "\n") {
+				if v, ok := strings.CutPrefix(line, "max "); ok {
+					text = v
+				}
+			}
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+		if err != nil {
+			return -1
+		}
+		sum += n
+	}
+
+	return sum
+}
+
+func (w *workload) printReject(size int64, err error) {
+	// The first few, then one in every rejectEvery, so a long stall shows what keeps it.
+	if n := w.printed.Add(1); n > maxRejectLines && n%rejectEvery != 0 {
+		return
+	}
+	s := w.g.Stats()
+	var levels []string
+	for _, lv := range s.Levels {
+		levels = append(levels, fmt.Sprintf("%s:limit=%d,usage=%d,ws=%d", lv.Path, lv.Limit, lv.Usage, lv.WorkingSet))
+	}
+	rt := []metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/memory/classes/heap/free:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"}, {Name: "/gc/heap/live:bytes"}, {Name: "/gc/cycles/total:gc-cycles"},
+	}
+	metrics.Read(rt)
+	fmt.Printf("REJECT size=%d err=%q available=%d held=%d budget=%d tightest=%q total=%d levels=%s"+
+		" go_objects=%d go_free=%d go_released=%d go_live=%d gcs=%d\n",
+		size, err, s.Available, s.Held, s.Budget, s.Tightest, s.Total, strings.Join(levels, ";"),
+		rt[0].Value.Uint64(), rt[1].Value.Uint64(), rt[2].Value.Uint64(), rt[3].Value.Uint64(), rt[4].Value.Uint64())
+}
+
+func (w *workload) report(what string, elapsed time.Duration) {
+	mib := float64(w.allocated.Load()) / (1 << 20)
+	line := fmt.Sprintf("%s elapsed=%v requests=%d admitted=%d rejected=%d stale=%d false_rejections=%d hit_errors=%d frees=%d allocated_mib=%.0f kept_mib=%.0f mib_per_s=%.1f",
+		what, elapsed.Round(time.Millisecond), w.requests.Load(), w.admitted.Load(), w.rejected.Load(), w.stale.Load(),
+		w.falseRejections.Load(), w.hitErrors.Load(), w.frees.Load(), mib, float64(w.keptBytes.Load())/(1<<20), mib/elapsed.Seconds())
+	if w.g != nil {
+		s := w.g.Stats()
+		line += fmt.Sprintf(" state=%v tightest=%q total=%d", s.State, s.Tightest, s.Total)
+	}
+	fmt.Println(line)
+}
+
+// watchTotal prints the guard's total whenever it changes, polled every 5 ms, until done.
+func (w *workload) watchTotal(done <-chan struct{}) {
+	var last uint64
+	for {
+		select {
+		case <-done:
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+		if t := w.g.Stats().Total; t != last {
+			fmt.Printf("TOTAL unix_ms=%d total=%d\n", time.Now().UnixMilli(), t)
+			last = t
+		}
+	}
+}
+
+// fillCache writes a file of size bytes beside the binary's working directory and reads it back,
+// so the page cache of the cgroup holds about that much; the file is removed after.
+func fillCache(size int64) error {
+	f, err := os.CreateTemp("", "oom-cache-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	defer func() { _ = f.Close() }()
+	chunk := make([]byte, 1<<20)
+	for written := int64(0); written < size; written += int64(len(chunk)) {
+		if _, err := f.Write(chunk); err != nil {
+			return err
+		}
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		return err
+	}
+	for {
+		if _, err := f.Read(chunk); err != nil {
+			break
+		}
+	}
+	fmt.Printf("CACHE bytes=%d\n", size)
+
+	return nil
+}
+
+// touch writes one byte in every page, so the kernel charges the whole buffer.
+func touch(b []byte) {
+	for i := 0; i < len(b); i += 4096 {
+		b[i] = 1
+	}
+}

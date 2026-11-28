@@ -118,22 +118,47 @@ though a `memory.stat` that is read can hold such keys.
 The Go runtime layer:
 
 ```
-used_go     = total − released                   (runtime/metrics; 0 when released ≥ total)
+spare       = heapFree
+used_go     = total − released − spare           (runtime/metrics; 0 when that is below 0)
 headroom_go = GOMEMLIMIT − used_go               (0 when used_go ≥ GOMEMLIMIT; no term when GOMEMLIMIT is unset)
 ```
 
+`heapFree` is `/memory/classes/heap/free`, the free heap the runtime holds and has not returned.
+The spare memory is what the runtime reuses before it asks the system for more: its free heap.
+Plan 004 also counted, under `GOMEMLIMIT`, the objects made since the last collection, `/memory/classes/heap/objects` minus `/gc/heap/live`;
+but `/gc/heap/live` is what the last collection marked, so the difference holds what was made and kept since,
+and with `GOGC=off` and nothing collected yet, a guarded heap that kept growing was killed in 9 to 14 of 20 runs
+([measured](research/2026-11-28-spare-memory-under-retained-growth.md) on 5.4 and 6.8).
+The kernel counts the spare memory as used in every term,
+so the budget below adds it back to the raw available amount, capped at the total,
+but only where the Go runtime layer without it leaves no more room than the kernel: `headroom_go − spare ≤ rawAvailable`.
+A free heap in pieces does not hold one large allocation, and the runtime maps more for it.
+Where the Go runtime layer binds first, the runtime returns the pieces before it grows past `GOMEMLIMIT`,
+so it cannot map past the kernel's room;
+elsewhere, with `GOMEMLIMIT` unset or beside a sibling where the cgroup binds first,
+a request that only the free heap made fit was killed in every run under the free heap counted everywhere
+([measured](research/2026-11-28-spare-memory-under-retained-growth.md) on 5.4 and 6.8).
+The budget rises by the whole free heap when `headroom_go − spare` falls to `rawAvailable`.
+
 `/gc/gomemlimit:bytes` is read on every sample, so a limit changed at run time takes effect on the next one.
 It reads `math.MaxInt64` when no limit is set (read), and that value means the layer has no term.
-This counts garbage not yet collected as used; whether that is too strict is an [open question](#open-questions).
+With nothing counted as spare a fitting burst was rejected without need 60% to 90% of the time,
+and a steady load paced well under its limit got a quarter of its throughput;
+counting the objects since the last collection as well, at most 21% and all of it
+([measured](research/2026-11-28-sweep-steady-and-spare-memory.md));
+with the free heap counted only where the Go runtime layer binds first, 25% to 30% at `GOMEMLIMIT` 85% and the default margin,
+and a quarter again ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
 
 ```
 safetyMargin = total × parts / 1000000           (rounded down; parts is the fraction in parts per million, 200000 by default)
-budget       = min(rawAvailable, headroom_go) − safetyMargin
+credit       = spare when GOMEMLIMIT is set and headroom_go − spare ≤ rawAvailable, else 0
+budget       = min(min(rawAvailable + credit, total), headroom_go) − safetyMargin
 ```
 
 The margin's base is `total` in every topology: with no cgroup limit it is the memory of the machine,
 and with a caller's bound below every limit it is the bound.
-Plan 004 may find a better base.
+`GOMEMLIMIT` is not in `total`, so where each of several processes sets its own share as `GOMEMLIMIT`,
+the margin of the whole limit comes out of each share, and has to be small.
 
 "Tightest", in this document and in the statistics, means the term with the least headroom, not the lowest limit.
 
@@ -289,11 +314,17 @@ These follow from the visibility table and go into the user documentation.
   On Kubernetes that ancestor is `kubepods.slice`, or the pod.
   The process's own usage is only a lower bound of the ancestor's usage, so the headroom is optimistic.
   Only the safety margin covers this.
+  A burst in a container beside a sibling holding 96 MiB, under a slice of 256 MiB, was killed in every one of 40 guarded runs
+  ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 - The usage of other pods on the node shows up only in the host-wide `MemAvailable`.
 - On cgroup v2 an ancestor's limit is not visible to a process whose mount shows only its own level
   ([measured](research/2026-11-25-k8s-1.31-pod-visibility.md) on 6.8).
   `memory.stat` has no counterpart of `hierarchical_memory_limit`,
   and no other file in the cgroup directory reports an ancestor's limit.
+  A burst in a container under a slice of 256 MiB was killed in every one of 40 guarded runs on 6.8,
+  and in none on 5.4, where the container's `hierarchical_memory_limit` carries the slice's limit;
+  with `OOMORI_MEMORY_LIMIT=256Mi` none was killed on either
+  ([measured](research/2026-11-28-oom-kill-rates.md)).
 - In Kubernetes the invisible ancestors are the pod, the quality-of-service slice and `kubepods.slice`.
   The pod has a limit only when every container has one, and it is their sum, so it is never the lower limit.
   Its room can still run out first, by what is charged to the pod outside its containers;
@@ -315,6 +346,9 @@ These follow from the visibility table and go into the user documentation.
   With `GOMEMLIMIT` set the Go runtime layer counts such memory, which helps only when that layer is the tighter term;
   when a cgroup level or the host is tighter, and always without `GOMEMLIMIT`, nothing counts it.
   This is why a reservation is released after the memory was written, not after it was allocated.
+  A second reservation of 120 MiB, after a first was released unwritten,
+  was admitted in every run where the cgroup was tighter,
+  and in none where `GOMEMLIMIT` was ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md) on 5.4 and 6.8).
 - A bound on a process outside any cgroup is compared with the used memory of the whole machine,
   so other programs' usage counts against it.
 - A level hidden by another mount cannot be read unless a second mount shows it.
@@ -326,8 +360,37 @@ These follow from the visibility table and go into the user documentation.
 - Several processes in one cgroup, each with its own guard.
   Reservations do not cross processes, so only the cgroup's readings tie the guards together:
   what one process admits reaches the others once it is written and sampled, and until then they can admit against the same room.
-  Only the safety margin covers that, and a shorter interval narrows it.
+  The safety margin covers that, and a shorter interval narrows it.
+  The margin must then cover the sum, over the other processes,
+  of what each can admit before a guard's next published sample shows it:
+  what it holds in reservations, what it released before writing,
+  and what it writes within one interval of the reading guard,
+  or within its stale age when that guard's sampler falls behind.
+  The rule that a release returns only on a sample begun after it keeps a process's own account,
+  and adds nothing for the others,
+  who never see its reservations.
+  `TryReserve` bounds what one process admits within one of its own intervals by its budget;
+  `CanAllocate` holds nothing, so a path that only asks admits any amount within an interval, and its peak counts in full.
   Each process runs its own sampler, so the cost of sampling grows with the number of processes.
+  Two guarded processes bursting in one scope of 256 MiB were killed in 12 of 20 runs on 5.4, twice,
+  and in 0 and 1 of 20 on 6.8, once the guard returned free memory by default;
+  with the spare memory counted as well, in 6 and 7 of 20 on 5.4 and in 0 and 2 of 20 on 6.8:
+  a call lowers the usage both guards read, and both admit into it
+  ([measured](research/2026-11-28-oom-kill-rates.md), [again](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+  With the free heap alone counted, in 50 runs, 24 and 18 on 5.4 under cgroup v1 and v2, and 3 and 1 on 6.8 under v2 and v1:
+  the kernel decides it, not the version of cgroup
+  ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
+  A share of the limit for each process, set as its `GOMEMLIMIT`, bounds each one without coordination,
+  because the Go runtime layer counts only the process's own memory:
+  what the runtime has mapped, written or not, less what it released.
+  It does not count memory outside the Go runtime, so the shares must leave room for that.
+  The margin is of the total, not of the share, so with shares it has to be small:
+  a share of 40% with the default margin of 20% leaves a process at most 20% of the limit.
+  With shares of 40% and a margin of 5%, the same pair was never killed in 80 runs
+  ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)),
+  nor in 200 more with the free heap alone ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
+  A busy process cannot use the share of an idle one.
+  By the owner's decision there is no coordination across processes: the shares are the remedy.
 - A mount placed after the levels were resolved.
   The mounts are checked when the levels are resolved and not again while the path stays the same.
   A mount over one file of a level is then read by a guard that reopens its files,
@@ -405,7 +468,7 @@ Each guard keeps its own account.
 Two guards in one process do not see each other's reservations:
 what one holds is subtracted only by that one, and the other sees the memory only once it is written and sampled,
 so both can admit against the same room.
-Each also runs its own sampler and, under `WithFreeOSMemory`, its own calls, which act on the whole process.
+Each also runs its own sampler and its own calls to return free memory, which act on the whole process.
 A process creates one guard and shares it among its callers.
 oomori keeps no guard of its own for the process, by the owner's decision:
 the application creates the guard, passes it to the libraries that use it, and closes it.
@@ -473,7 +536,7 @@ How a finished sample is published is under [Sampling and states](#sampling-and-
 It returns an error when any of these fails, so no query ever runs before a first sample.
 
 `New` without options uses a sampling interval of 100 ms and a stale age of 10 intervals, both by the owner's choice;
-until plan 004 chooses otherwise, it uses a safety margin of 20% and no threshold for large reservations.
+it uses a safety margin of 20%, kept by the owner after plan 004, and no threshold for large reservations.
 
 A sample is complete only when every read it needs succeeded.
 An incomplete sample publishes nothing and does not move the time of the last success.
@@ -595,8 +658,9 @@ the watchdog bounds the wait at the stale age.
 A failed sample leaves the request to be judged on the number as it stands.
 A `Reserve` that still does not fit after its fresh sample waits for the regular ones; it asks for a sample once.
 
-A threshold of 0 means off, and that is the default until plan 004 chooses one: the path runs only for a size at or above a threshold greater than 0.
-Plan 003 implements it and plan 004 chooses the default.
+A threshold of 0 means off, and that is the default:
+the path runs only for a size at or above a threshold greater than 0.
+Plan 004 measured nothing that calls for one, so it stays off.
 
 ## Total and available memory
 
@@ -744,20 +808,42 @@ or a synchronous `metrics.Read` for a large allocation.
 With every allocation reserved first, the runtime grew little beyond what was reserved between two samples
 ([measured](research/2026-11-27-go-runtime-under-bursts.md)).
 
-Memory a program dropped counts as used until the runtime collects it and returns it to the system:
-its pages stay mapped and resident, so the runtime's term, the cgroup levels and the bound all count it.
+Memory a program dropped stays mapped and resident until the runtime collects it and returns it to the system,
+so the kernel terms count it as used.
+The guard adds back what of it is spare, where the Go runtime layer binds first: the free heap once a collection made it free.
+A dropped object counts as used until a collection.
+The rest of this section was measured before the spare memory was counted, unless it says otherwise.
 A `Reserve` that waits allocates nothing, so nothing triggers a collection,
 and a line can wait until the runtime's forced collection, about two minutes away
 ([measured](research/2026-11-27-go-runtime-under-bursts.md)).
-`runtime.GC()` alone does not help: the memory it collects stays mapped as heap free.
-With `WithFreeOSMemory`, off by default, the guard calls `debug.FreeOSMemory()`
-once the first waiter in line has waited through two published samples,
-on a goroutine of its own so that a long collection never holds a sample back,
-and then asks for a fresh sample.
-That brought the widest gap between two admissions from about two minutes to about one second
+`TryReserve` starves the same way: the guard stops admitting at its budget,
+below the heap size at which the runtime would collect, with `GOMEMLIMIT` unset or set to 75% or 90% of the limit,
+so dropped buffers stay in the heap; a burst in a scope of 256 MiB was admitted about 8 times in 5 s
+([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
+`runtime.GC()` alone did not help then: the memory it collected stayed mapped as heap free, which counted as used.
+While the objects since the last collection counted as spare,
+a waiting `Reserve` with `GOMEMLIMIT` set did not stall without the calls below,
+and with a cgroup limit only it still did
+([measured](research/2026-11-28-guard-with-spare-memory.md) on 5.4 and 6.8);
+that rule was dropped by [plan 006](plans/006-spare-memory-under-retained-growth.md),
+and with `GOMEMLIMIT` set and the calls off a waiting `Reserve` stalls again for about two minutes
+([measured](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).
+So the guard calls `debug.FreeOSMemory()` in two cases, by the owner's decision on by default,
+on a goroutine of its own so that a long collection never holds a sample back, and then asks for a fresh sample:
+
+- when a published sample leaves less available than the most the Go runtime could give back,
+  every heap object and the free heap it still holds, and that is at least a hundredth of the total;
+  the sampler sees this with no help from the query path, so `CanAllocate` and `TryReserve` are covered alike;
+- when the first waiter in line has waited through two published samples.
+
+`WithoutFreeOSMemory` turns both off.
+The available amount already holds the spare memory, so the first case comes later than before the spare was counted;
+since it was, a burst that does not fit has been admitted about 18% more slowly, and the cause was not looked at
+([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+For `Reserve` the calls brought the widest gap between two admissions from about two minutes to about one second
 ([measured](research/2026-11-27-free-os-memory.md);
 on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
-It is off by default because the call is a full collection that returns every free page of the process,
+The call is a full collection that returns every free page of the process,
 and later allocations fault those pages in again.
 A call over a live heap rich in pointers takes the processors the marking needs:
 at two processors about 0.5 s for 4.5 GiB and 1 s for 9 GiB, against about 20 ms over buffers of up to 16 GiB
@@ -772,6 +858,8 @@ So the calls are spaced by what the last one did:
 - The first sample that began after a call judges it.
   If the waiter the call ran for is still first in line, the call did not let it in,
   and the gap doubles, up to two minutes, the period of the runtime's forced collection.
+  A call made because the room ran short is judged by the room:
+  the gap doubles when no more is available than when the call was asked for, and returns to the stale age when more is.
 - The gap returns to the stale age when any waiter in line is admitted,
   also one behind a first waiter larger than the whole budget, which the line passes over.
   A waiter that gives up changes nothing,
@@ -866,14 +954,14 @@ var (
 | `Available` | Returns the available amount, in every state; it can be negative. |
 | `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving: false where it would return an error. It changes nothing and is not counted as a rejection. |
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
-| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Under `WithFreeOSMemory` a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
+| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Unless `WithoutFreeOSMemory` is given, a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
 | `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
 | `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; and the number of rejections. Its values are read one after another and can be an instant apart. |
 | `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them; it takes no context, so a sample whose read never returns holds it. A second call does nothing; concurrent calls are safe. |
 
 `New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
 the threshold for a large reservation, the caller's bound,
-and whether a waiting `Reserve` makes the guard return free memory to the system.
+and `WithoutFreeOSMemory`, which stops the guard from returning free memory to the system.
 Tests reach the files, the mount IDs, the clock and the host through unexported seams, not through options.
 
 On a platform without support `New` validates its options and the environment as everywhere, then succeeds and starts no sampler.
@@ -894,14 +982,20 @@ and plan 003 implements that.
    Its totals rise when a parent's limit causes the reclaim and stay at zero otherwise
    ([measured](research/2026-11-25-memory-pressure-under-parent-limit.md) on 6.8).
    The signal was small, 30 ms of stall, the averages did not move, and the memory reclaimed was page cache.
-   Whether it rises early enough to act on when anonymous memory grows towards the limit is not measured.
-   Until then it is a candidate, not a substitute for a limit supplied by the caller.
-   Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
+   Settled: not used.
+   When anonymous memory without swap grew towards a parent's limit, it read 0 until the kill
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md) on 6.8);
+   a limit supplied by the caller is the remedy.
 2. **What double counting costs.**
    Between the first write and the sample after the release the amount is in usage and in `held`.
    The rule is fixed: the whole of `held` is subtracted, and nothing leaves it before a sample that began after the release.
-   Plan 004 measures the false rejections this causes.
-   If they are too many, the remedy is a shorter interval, not a rule that forgets a reservation by its age.
+   Settled: the rule stays.
+   With the objects since the last collection counted as spare, a steady load paced well under its limit was admitted in full with no false rejection,
+   so the false rejections plan 004 measured came from the garbage, not from `held`
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+   That rule was dropped by [plan 006](plans/006-spare-memory-under-retained-growth.md),
+   and with the free heap counted, where it is, the load gets a quarter of its throughput again.
+   A load flat out is held to about its budget in each interval.
 3. **The stale age.**
    Settled: 10 intervals, by the owner's choice;
    a stale guard rejects by default, by the owner's decision, and the other policy admits.
@@ -916,8 +1010,9 @@ and plan 003 implements that.
    it found the renamed cgroup on cgroup v1 read through the kept descriptors
    ([measured](research/2026-11-28-cgroup-replaced-under-path.md)), which a check of membership now closes.
    The options of the cgroup2 superblock are left out of the second read of `mountinfo`.
-   Plan 004 moves the process and lowers its limit while it runs.
-   Either may send the rule back to checking on every sample.
+   Settled: the rule stays.
+   A limit lowered while the process ran, and a move to another cgroup, were each followed within about one interval
+   ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 5. **The cost of reading `memory.stat`.**
    On a large hierarchy the read can make the kernel aggregate statistics.
    Whether the file can stay open and be re-read with `pread` is measured in
@@ -925,25 +1020,28 @@ and plan 003 implements that.
    On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
    ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)); what a read costs on a large hierarchy is still open.
 6. **Reclaimable garbage counted as used.**
-   The headroom formulas count garbage not yet collected, and free spans the runtime keeps, as used.
-   The expectation, not yet measured, is that with a large live heap `headroom_go` approaches zero before every collection,
-   so the guard would reject periodically with no real pressure.
-   The same applies to the working set of the cgroup.
-   Candidates, settled by plan 004:
-   - judge the Go layer in three steps as go-rtml does, and treat it as full only when a collection cannot bring it down;
-   - subtract the runtime's free heap, or an estimate of what is reclaimable, from the cgroup usage;
-   - judge the two layers separately: the Go layer answers whether collection still works,
-     the cgroup layer answers how far the cgroup is from a kill.
+   Reopened by [plan 006](plans/006-spare-memory-under-retained-growth.md).
+   The owner chose to count the free heap and, under `GOMEMLIMIT`, the objects since the last collection as room:
+   counted as used, they made the guard reject 60% to 90% of a fitting burst without need;
+   counted as room, at most 21%, at the cost of a burst that does not fit admitted about 18% more slowly
+   and 2 kills in 100 bursts on 5.4
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+   The objects since the last collection can still be reachable, and a growing heap was killed under that rule,
+   so the guard counts the free heap alone, and only where the Go runtime layer binds first,
+   since a free heap in pieces does not hold a large allocation; until the owner decides again.
 7. **Fairness among callers blocked in `Reserve`.**
    Settled: they wait in one line, by the owner's choice; see [Reservations](#reservations).
 8. **The safety margin's base.**
-   Provisional: a fraction of `total`.
-   The experiments in plan 004 may show a better base.
+   Settled: a fraction of `total`, 20% by default, kept by the owner.
    `total` does not hold `GOMEMLIMIT`, so the margin comes on top of the room a `GOMEMLIMIT` ratio already keeps:
    with `GOMEMLIMIT` at 90% of the cgroup limit, the default margin stops admission near 70% of that limit.
-   The first user named this; plan 004 weighs it when it chooses the default.
+   The README's example of `GOMEMLIMIT` is 85%: with the objects since the last collection counted as spare,
+   85% with the default margin passed both gates of plan 004's sweep on both kernels
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md));
+   with the free heap counted only, it fails the gate on false rejections, and the pair is open again with
+   [plan 006](plans/006-spare-memory-under-retained-growth.md).
 9. **The threshold for a large reservation.**
-   Implemented in plan 003 with no default, chosen in plan 004.
+   Settled: off by default; plan 004 measured nothing that calls for it.
 10. **Resolution rules not measured on a real kernel.**
     The resolver was run against real mounts on 5.4 and 6.8, and each rule it was run against held
     ([report](research/2026-11-26-resolver-under-real-mounts.md)).
@@ -953,13 +1051,12 @@ and plan 003 implements that.
     Settled: with the resolver held between its steps, each held on 5.4 and 6.8
     ([report](research/2026-11-28-resolver-held-between-steps.md)).
 11. **Memory released before it was written.**
-    How large the blind spot is with `GOMEMLIMIT` unset, and whether the Go runtime layer closes it when set.
-    Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
+    Settled: the whole unwritten amount is over-admitted where the cgroup is the tighter term,
+    and nothing where `GOMEMLIMIT` is, since the runtime counts what it mapped
+    ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
 
-Plan 004 may change the rule for the Go runtime layer, the margin's base, the stale age,
-the threshold and the re-resolution rule.
-After any such change the verification of plan 003 is run again.
-It may not shorten how long an amount stays in `held`.
+Plans 004 and 006 changed the rule for the Go runtime layer, and the verification of plan 003 was run again after each
+([measured](research/2026-11-28-guard-with-spare-memory.md), [again](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).
 
 ## Decisions made in review
 
