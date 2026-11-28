@@ -3,12 +3,14 @@
 # Each run is a transient systemd scope with a memory limit, so the guard reads a cgroup with a limit,
 # on cgroup v1 and v2 alike.
 #
-# Usage: guard.sh [cost] [burst] [stall] [degraded] [rename]; with no argument, the first four in that order.
+# Usage: guard.sh [cost] [burst] [stall] [degraded] [unhelpful] [deep] [rename]; with no argument, the first four.
 #
 # cost      the processor time of a guard alone, at 100 ms and 250 ms, beside a control without a guard
 # burst     reservations of 1, 16 and 64 MiB in 4 and 16 goroutines, at both intervals, 15 s each
 # stall     16 goroutines of 64 MiB for 150 s, with WithFreeOSMemory off and on, with GOMEMLIMIT and with the cgroup limit only
 # degraded  one hour of load, both intervals side by side
+# unhelpful 16 goroutines of 128 MiB held 20 s, so that returning memory cannot help, with WithFreeOSMemory off and on
+# deep      five cgroup levels, the tightest in the middle: the cost and an hour's load cut to 5 minutes
 # rename    the guard's own cgroup replaced under the same path while it runs:
 #           renamed away on cgroup v1, removed and made again on cgroup v2, and the process moved into the new one
 set -euo pipefail
@@ -77,6 +79,25 @@ degraded() {
 	grep -v '^progress' "$dir/degraded-100ms.txt" "$dir/degraded-250ms.txt"
 }
 
+# The buffers are live while they are held, so a call to return memory finds nothing to return,
+# and the guard spaces its calls further each time; the collections show how many it made.
+unhelpful() {
+	for free in false true; do
+		inscope -mode burst -size 134217728 -workers 16 -hold 20s -duration 150s -limit $limit -free=$free
+	done
+}
+
+# deep: /, oomori.slice, oomori-a.slice, oomori-a-b.slice and the scope; the limit is on oomori-a.slice.
+deep() {
+	local unit=(--slice oomori-a-b.slice -p "MemoryMax=$scope_limit" -p "MemoryLimit=$scope_limit")
+	sudo systemctl start oomori-a-b.slice
+	sudo systemctl set-property --runtime oomori-a.slice MemoryMax=1536M MemoryLimit=1536M
+	sudo systemd-run --scope --quiet "${unit[@]}" "$probe" -mode idle -interval 100ms -duration 30s
+	sudo systemd-run --scope --quiet "${unit[@]}" "$probe" -mode degraded -interval 100ms -duration 5m -workers 8 -spinners 1 |
+		grep -v '^progress'
+	sudo systemctl stop oomori-a-b.slice oomori-a.slice oomori.slice
+}
+
 # rename: the scope has 384 MiB; the cgroup that replaces it has 320 MiB, so what the guard reads tells the two apart.
 rename() {
 	local out=$dir/rename-watch.txt pid cg base
@@ -123,7 +144,7 @@ parts=("$@")
 [ ${#parts[@]} -gt 0 ] || parts=(cost burst stall degraded)
 for p in "${parts[@]}"; do
 	case $p in
-	cost | burst | stall | degraded | rename) ;;
+	cost | burst | stall | degraded | unhelpful | deep | rename) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
