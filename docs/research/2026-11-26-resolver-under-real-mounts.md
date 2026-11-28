@@ -7,6 +7,8 @@
 - Engine: Docker 26.1.3 on 5.4 and Docker 29.1.3 on 6.8, systemd cgroup driver, image `busybox:1.36`
 - Go: 1.26.8, the probe built without cgo and copied in
 
+Superseded in part: the three rules left to unit tests under Limits are measured in [2026-11-28-resolver-held-between-steps.md](2026-11-28-resolver-held-between-steps.md).
+
 ## Questions
 
 The resolver in the design finds the cgroup levels a process can see and identifies each directory by the mount it is on.

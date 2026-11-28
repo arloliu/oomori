@@ -96,8 +96,11 @@ plan 004 may change it, and this plan's verification is then run again.
       ([report](../research/2026-11-28-mount-observer.md)).
       cgroup v1 lets a cgroup be renamed and a guard then reads the old one through what it keeps;
       cgroup v2 refuses the rename ([report](../research/2026-11-28-cgroup-replaced-under-path.md)).
-      Put to the owner, answers pending: the renamed cgroup on cgroup v1,
-      and the super options of the cgroup2 superblock changed by a mount of cgroup2 elsewhere on the machine.
+      Put to the owner: the renamed cgroup on cgroup v1, which the owner had closed:
+      each sample on cgroup v1 requires `tasks` of the process's own level to list the main thread
+      ([report](../research/2026-11-28-guard-follows-a-renamed-cgroup.md));
+      and the super options of the cgroup2 superblock changed by a mount of cgroup2 elsewhere on the machine,
+      whose answer is pending.
 - [x] On both target kernels, with oomori's own resolver, the three rules of the resolution that only unit tests cover
       ([report](../research/2026-11-26-resolver-under-real-mounts.md), under Limits):
       a candidate moved or unmounted while the resolver walks,
