@@ -139,12 +139,20 @@ func Resolve(src Source) (*Resolution, error) {
 
 	// The entry of every candidate must still be there, unchanged.
 	// Otherwise the mounts moved during the walk, and what an ID named in the first read is not known.
+	// The options of cgroup v2 are left out: they belong to the one superblock of the machine,
+	// and a mount of cgroup2 anywhere from the initial user namespace sets them, moving nothing.
 	second, err := readMountinfo(src)
 	if err != nil {
 		return nil, err
 	}
 	for _, w := range walks {
-		if !slices.Contains(second, w.mount) {
+		if !slices.ContainsFunc(second, func(m Mount) bool {
+			if pc.Version == 2 {
+				m.Options = w.mount.Options
+			}
+
+			return m == w.mount
+		}) {
 			return nil, fmt.Errorf("mount %d at %s changed in mountinfo during the walk", w.mount.ID, w.mount.Point)
 		}
 	}
