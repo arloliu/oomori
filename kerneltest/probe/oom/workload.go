@@ -65,7 +65,7 @@ func ownHits() (string, error) {
 
 func newWorkload(o options, g oomori.Guard) (*workload, error) {
 	switch o.workload {
-	case "burst", "steady", "unwritten", "grow", "frag":
+	case "burst", "steady", "unwritten", "grow", "frag", "drop":
 	default:
 		return nil, fmt.Errorf("unknown workload %q", o.workload)
 	}
@@ -100,6 +100,8 @@ func (w *workload) run() error {
 		return w.grow()
 	case "frag":
 		return w.frag()
+	case "drop":
+		return w.drop()
 	}
 	if w.o.laterRatio > 0 {
 		time.AfterFunc(w.o.laterAt, func() { setGoLimit(w.o.laterRatio) })
@@ -293,13 +295,17 @@ func (w *workload) printReject(size int64, err error) {
 
 func (w *workload) report(what string, elapsed time.Duration) {
 	mib := float64(w.allocated.Load()) / (1 << 20)
-	gc := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/gc/cycles/forced:gc-cycles"}, {Name: "/gc/cycles/total:gc-cycles"}}
+	gc := []metrics.Sample{
+		{Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/gc/cycles/forced:gc-cycles"}, {Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/sched/pauses/total/gc:seconds"},
+	}
 	metrics.Read(gc)
+	p99, most := pauses(gc[3].Value.Float64Histogram())
 	line := fmt.Sprintf("%s elapsed=%v requests=%d admitted=%d rejected=%d stale=%d false_rejections=%d hit_errors=%d frees=%d allocated_mib=%.0f kept_mib=%.0f mib_per_s=%.1f"+
-		" gc_cpu_s=%.3f forced_gcs=%d gcs=%d",
+		" gc_cpu_s=%.3f forced_gcs=%d gcs=%d pause_p99_ms=%.3f pause_max_ms=%.3f",
 		what, elapsed.Round(time.Millisecond), w.requests.Load(), w.admitted.Load(), w.rejected.Load(), w.stale.Load(),
 		w.falseRejections.Load(), w.hitErrors.Load(), w.frees.Load(), mib, float64(w.keptBytes.Load())/(1<<20), mib/elapsed.Seconds(),
-		gc[0].Value.Float64(), gc[1].Value.Uint64(), gc[2].Value.Uint64())
+		gc[0].Value.Float64(), gc[1].Value.Uint64(), gc[2].Value.Uint64(), p99*1000, most*1000)
 	if w.g != nil {
 		s := w.g.Stats()
 		line += fmt.Sprintf(" state=%v tightest=%q total=%d", s.State, s.Tightest, s.Total)
@@ -372,4 +378,25 @@ func newChain(size int64) *node {
 	}
 
 	return head
+}
+
+// pauses returns the 99th percentile and the most of the pauses a histogram holds, each the upper bound of its bucket, in seconds.
+func pauses(h *metrics.Float64Histogram) (p99, most float64) {
+	var total uint64
+	for _, c := range h.Counts {
+		total += c
+	}
+	var seen uint64
+	for i, c := range h.Counts {
+		if c == 0 {
+			continue
+		}
+		seen += c
+		if p99 == 0 && seen*100 >= total*99 {
+			p99 = h.Buckets[i+1]
+		}
+		most = h.Buckets[i+1]
+	}
+
+	return p99, most
 }

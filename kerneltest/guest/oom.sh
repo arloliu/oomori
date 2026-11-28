@@ -30,6 +30,10 @@
 #            then 128 MiB beside 128 MiB in 512 MiB, where the guard makes no call before a request of 270 MiB
 # fragcredit the free heap in pieces counted as room: where GOMEMLIMIT binds first, and beside a sibling where the cgroup does
 # gap        the steady load with a live heap of bytes and of pointers, paced and flat out: throughput and the collector's time
+# alllive    a live heap of pointers that leaves no room for any request, under 30% of a processor:
+#            every call to return memory is futile; the calls, the collector's time and pauses, and the throttling
+# drop       a cache live at the last collection is dropped, then a request that fits only once it is returned:
+#            how long until it is admitted, by TryReserve and by Reserve, under GOGC 100 and off
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -80,6 +84,19 @@ one() {
 		out=$(systemd-run --scope --quiet -p MemoryMax=256M -p MemoryLimit=256M -p MemorySwapMax=0 \
 			sh -c '"$0" "$@" & a=$!; "$0" "$@" & b=$!; wait $a; ea=$?; wait $b; eb=$?
 				echo "EXITS $ea $eb"; [ $ea = 137 ] || [ $eb = 137 ] && exit 137; exit $((ea + eb))' "$probe" "$@" 2>&1)
+	elif [ "$limit" = quota ]; then
+		# 256 MiB and 30% of a processor, the CFS quota of a CPU limit of 300m; the scope's cpu.stat after the probe.
+		# shellcheck disable=SC2016 # the script is for the shell in the scope
+		out=$(systemd-run --scope --quiet -p CPUQuota=30% -p MemoryMax=256M -p MemoryLimit=256M -p MemorySwapMax=0 \
+			sh -c '"$0" "$@"; e=$?
+				v1=$(sed -n "s/^[0-9]*:cpu,cpuacct:\(.*\)/\1/p" /proc/self/cgroup)
+				if [ -n "$v1" ]; then
+					d=/sys/fs/cgroup/cpu,cpuacct$v1
+					echo "CPUSTAT usage_usec=$(($(cat "$d/cpuacct.usage") / 1000)) $(tr "\n" " " <"$d/cpu.stat")"
+				else
+					echo "CPUSTAT $(tr "\n" " " <"/sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup)/cpu.stat")"
+				fi
+				exit $e' "$probe" "$@" 2>&1)
 	else
 		out=$(systemd-run --scope --quiet -p MemoryMax="$limit" -p MemoryLimit="$limit" -p MemorySwapMax=0 \
 			"$probe" "$@" 2>&1)
@@ -88,7 +105,7 @@ one() {
 	set -e
 	after=$(oom_kills)
 	last=$(grep -E '^(SUMMARY|PROGRESS) ' <<<"$out" | tail -n 1 || true)
-	grep -E '^(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG) ' <<<"$out" | sed 's/^/  /' || true
+	grep -E '^(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT) ' <<<"$out" | sed 's/^/  /' || true
 	echo "RUN $label exit=$code oom_kills=$((after - before)) killed=$([ "$after" -gt "$before" ] && echo 1 || echo 0) $last"
 	grep -E '^REJECT ' <<<"$out" | head -n 2 | sed 's/^/  /' || true
 }
@@ -362,6 +379,28 @@ frag() {
 }
 
 # The container has a cgroup namespace of its own, the default on cgroup v2, so the slice's limit is not visible in it.
+# alllive: 192 MiB live as a list of nodes in 256 MiB under 300m, and requests of 64 to 128 MiB the room never holds,
+# so no request allocates and nothing is garbage; the calls to return memory over 3 minutes are all futile.
+alllive() {
+	local gogc
+	for gogc in 100 off; do
+		many "alllive gogc=$gogc" quota -workload steady -live 201326592 -live-pointers -workers 1 -size 134217728 \
+			-duration 180s -guard enforce -margin 0.05 -gogc "$gogc"
+	done
+}
+
+# drop: 160 MiB in pieces of 1 MiB, live at a collection, dropped in 256 MiB; then a request of 128 MiB,
+# which fits only once the cache is returned; at most 150 s.
+drop() {
+	local wait gogc
+	for gogc in 100 off; do
+		for wait in try reserve; do
+			many "drop gogc=$gogc wait=$wait" 256M -workload drop -live 167772160 -size 1048576 -request 134217728 \
+				-duration 150s -guard enforce -margin 0.05 -gogc "$gogc" -wait "$wait"
+		done
+	done
+}
+
 pressure() {
 	local i before code
 	if [ "$v2" = 0 ]; then
@@ -391,13 +430,13 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,33s/^# \?//p' "$0" >&2
+	sed -n '7,37s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
-	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap) ;;
+	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
