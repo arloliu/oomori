@@ -397,6 +397,19 @@ func TestStatsReportsTheSample(t *testing.T) {
 	assert.Equal(t, LevelStats{Path: "/a/b", Limited: true, Limit: 3000, Usage: 1500, WorkingSet: 1000}, st.Levels[0])
 }
 
+func TestTightestCountsTheSpareMemory(t *testing.T) {
+	t.Parallel()
+	h := newHarness(8000)
+	h.reads.levels = []cgroup.Reading{{Path: "/a", Limited: true, Limit: 1000, Usage: 900}}
+	// The level has 100 of room and 180 with the spare 80; the Go runtime has 150, so it binds.
+	h.reads.rt = goRuntime{limit: 2000, total: 1930, heapFree: 80}
+	g := h.guard(t)
+
+	st := g.Stats()
+	assert.Equal(t, int64(150), st.Budget)
+	assert.Equal(t, termRuntime, st.Tightest)
+}
+
 func fmtPolicy(p StalePolicy) string {
 	if p == StaleAdmit {
 		return "admit"

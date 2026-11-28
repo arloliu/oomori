@@ -113,10 +113,11 @@ func (s sampled) tightest() string {
 	}
 	if s.terms.bound != 0 {
 		if room := cgroup.Sub(s.terms.bound, s.terms.ownWorkingSet()); room < least {
-			name, least = termBound, room
+			name = termBound
 		}
 	}
-	if s.goLimited && s.goRoom < least {
+	// Every kernel term gains the spare memory alike, so the Go runtime is weighed against the raw amount that holds it.
+	if s.goLimited && s.goRoom < s.raw {
 		name = termRuntime
 	}
 
