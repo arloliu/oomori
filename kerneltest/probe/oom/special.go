@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -187,4 +188,65 @@ func fragReadings() [4]uint64 {
 	}
 
 	return [4]uint64{rt[0].Value.Uint64(), rt[1].Value.Uint64(), rt[2].Value.Uint64(), usage}
+}
+
+// drop holds -live as a cache, in pieces of -size or as a list of nodes, live through a collection;
+// then drops it and asks for -request, by TryReserve every interval or by one Reserve, for at most -duration.
+// It prints how long after the drop the request was admitted, and the collections since.
+func (w *workload) drop() error {
+	if w.g == nil {
+		return errors.New("the drop workload needs a guard")
+	}
+	var cache [][]byte
+	var chain *node
+	if w.o.livePointers {
+		chain = newChain(w.o.live)
+	} else {
+		for range w.o.live / w.o.size {
+			b := make([]byte, w.o.size)
+			touch(b)
+			cache = append(cache, b)
+		}
+	}
+	// The cache is live at this collection, so it is in the live heap until the next.
+	runtime.GC() //nolint:revive // the live heap the guard's estimate starts from is made by a collection
+	time.Sleep(3 * w.o.interval)
+	runtime.KeepAlive(cache)
+	runtime.KeepAlive(chain)
+	forced, cycles := collections()
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), w.o.duration)
+	defer cancel()
+	var r oomori.Reservation
+	var err error
+	if w.o.wait == "reserve" {
+		r, err = w.g.Reserve(ctx, w.o.request)
+	} else {
+		for {
+			if r, err = w.g.TryReserve(w.o.request); err == nil || ctx.Err() != nil {
+				break
+			}
+			time.Sleep(w.o.interval)
+		}
+	}
+	after := time.Since(start)
+	if err == nil {
+		big := make([]byte, w.o.request)
+		touch(big)
+		runtime.KeepAlive(big)
+	}
+	r.Release()
+	forcedAfter, cyclesAfter := collections()
+	fmt.Printf("DROP wait=%s pointers=%t live=%d request=%d admitted=%t after_ms=%d forced_gcs=%d gcs=%d\n",
+		w.o.wait, w.o.livePointers, w.o.live, w.o.request, err == nil, after.Milliseconds(), forcedAfter-forced, cyclesAfter-cycles)
+
+	return nil
+}
+
+// collections returns the forced collections and all the collections the runtime has completed.
+func collections() (forced, all uint64) {
+	s := []metrics.Sample{{Name: "/gc/cycles/forced:gc-cycles"}, {Name: "/gc/cycles/total:gc-cycles"}}
+	metrics.Read(s)
+
+	return s[0].Value.Uint64(), s[1].Value.Uint64()
 }
