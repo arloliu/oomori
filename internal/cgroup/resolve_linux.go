@@ -150,7 +150,8 @@ func Resolve(src Source) (*Resolution, error) {
 	}
 
 	for k := len(want); k >= 0; k-- {
-		lv, visible, err := supply(src, pc.Version, walks, k)
+		// The process's own level below the root, which is the one Read asks for its tasks.
+		lv, visible, err := supply(src, pc.Version, walks, k, k > 0 && k == len(want))
 		if err != nil {
 			res.Levels = nil
 
@@ -269,7 +270,8 @@ func walk(src Source, w walked, want []string, opened *[]*os.File) ([]*os.File, 
 
 // supply finds the first candidate that shows level k with every file of the level on the candidate's mount.
 // The level is visible when some candidate shows it, and then one of them has to supply it.
-func supply(src Source, version int, walks []walked, k int) (lv Level, visible bool, err error) {
+// own is true for the process's own level below the root.
+func supply(src Source, version int, walks []walked, k int, own bool) (lv Level, visible bool, err error) {
 	for _, w := range walks {
 		j := k - w.top
 		if j < 0 || j >= len(w.dirs) {
@@ -277,7 +279,7 @@ func supply(src Source, version int, walks []walked, k int) (lv Level, visible b
 		}
 		visible = true
 		// Only the mount point of a mount that shows the whole hierarchy can be the real root.
-		memory, ok, err := checkFiles(src, version, w.dirs[j], w.mount.ID, k == 0)
+		memory, ok, err := checkFiles(src, version, w.dirs[j], w.mount.ID, k == 0, own)
 		if err != nil {
 			return Level{}, true, fmt.Errorf("through mount %d: %w", w.mount.ID, err)
 		}
@@ -293,14 +295,18 @@ func supply(src Source, version int, walks []walked, k int) (lv Level, visible b
 }
 
 // checkFiles checks every file a level is read through: each has to be there and on the mount of dir.
+// On cgroup v1 the process's own level below the root, own, is also read through tasks.
 //
 // Returns:
 //   - memory: whether the level has memory files
 //   - ok: false when a file is on another mount, which a bind mount over that one file causes
 //   - error: a file that is missing without being an expected absence, or that cannot be opened or checked
-func checkFiles(src Source, version int, dir *os.File, id int, root bool) (memory, ok bool, err error) {
+func checkFiles(src Source, version int, dir *os.File, id int, root, own bool) (memory, ok bool, err error) {
 	if version == 1 {
 		names := []string{"memory.limit_in_bytes", "memory.usage_in_bytes", "memory.stat", "memory.use_hierarchy"}
+		if own {
+			names = append(names, "tasks")
+		}
 		states, err := checkAll(src, dir, id, names)
 		if err != nil || slices.Contains(states, fileOffMount) {
 			return false, false, err

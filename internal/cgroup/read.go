@@ -23,6 +23,8 @@ const (
 	// cgroup v2 on Linux 6.8 writes 56 lines, about 1.2 KiB.
 	maxStat        = 64 << 10
 	maxControllers = 4 << 10
+	// Eight bytes a thread at most, for about 130000 threads.
+	maxTasks = 1 << 20
 	// A file that holds one number: 20 digits and a newline at most.
 	maxValue = 128
 )

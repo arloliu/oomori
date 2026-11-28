@@ -1,9 +1,16 @@
 package cgroup
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
+
+// ErrNotMember is returned on cgroup v1 when tasks of the process's own level does not list the process's main thread,
+// whose cgroup is the one /proc/self/cgroup names.
+// A cgroup renamed away, a new one made under its name and the process moved into it leave the path the same,
+// and what was kept then names the old cgroup.
+var ErrNotMember = errors.New("the process is not in the cgroup its level was resolved to")
 
 // Read reads the limit, the usage and the inactive file pages of every visible level that has memory files.
 //
@@ -14,7 +21,8 @@ import (
 //   - []Reading: one for each level that has memory files, the process's own first when it is among them
 //   - error: a file that is missing, unreadable or not understood, a key that memory.stat lacks,
 //     an amount above 2^60 bytes that is not a "no limit" value,
-//     or ErrNoHierarchy for cgroup v1 with memory.use_hierarchy of 0 at a visible level;
+//     ErrNoHierarchy for cgroup v1 with memory.use_hierarchy of 0 at a visible level,
+//     or ErrNotMember for cgroup v1 when the process's own level no longer holds the process;
 //     a failed read is never taken as "no limit"
 func (r *Resolution) Read() ([]Reading, error) {
 	var readings []Reading
@@ -28,8 +36,36 @@ func (r *Resolution) Read() ([]Reading, error) {
 		}
 		readings = append(readings, rd)
 	}
+	// After the reads: a process still in its cgroup then was in it while they were made.
+	// The root is not asked: the real root cannot be renamed, and its tasks lists every thread in it;
+	// a process moved out of the root of its cgroup namespace sees a path with .., which no resolution accepts.
+	if r.Version == 1 && r.Path != "/" && len(r.Levels) > 0 && r.Levels[0].Path == r.Path {
+		if err := r.Levels[0].member(); err != nil {
+			return nil, fmt.Errorf("level %s: %w", r.Path, err)
+		}
+	}
 
 	return readings, nil
+}
+
+// member returns ErrNotMember when tasks of the level does not list the main thread, whose ID is the process ID.
+// cgroup.procs would not do: it lists a process while any of its threads is in the cgroup.
+func (lv *Level) member() error {
+	f, err := lv.open("tasks")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	in, err := ParseTasks(f, os.Getpid())
+	if err != nil {
+		return fmt.Errorf("tasks: %w", err)
+	}
+	if !in {
+		return ErrNotMember
+	}
+
+	return nil
 }
 
 // read reads one level that has memory files.

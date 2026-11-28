@@ -133,13 +133,15 @@ func (tr *Tree) MountinfoReads() int {
 }
 
 // V1Level creates the files a cgroup v1 level is read through, in the directory dir.
+// Its tasks lists the test process, as the process's own level would.
 func (tr *Tree) V1Level(dir, limit, usage, stat string) *Tree {
 	tr.t.Helper()
 
 	return tr.File(dir+"/memory.limit_in_bytes", limit+"\n").
 		File(dir+"/memory.usage_in_bytes", usage+"\n").
 		File(dir+"/memory.stat", stat).
-		File(dir+"/memory.use_hierarchy", "1\n")
+		File(dir+"/memory.use_hierarchy", "1\n").
+		File(dir+"/tasks", fmt.Sprintf("%d\n", os.Getpid()))
 }
 
 // V2Level creates the files a cgroup v2 level with the memory controller is read through, in the directory dir.

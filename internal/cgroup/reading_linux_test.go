@@ -205,3 +205,40 @@ func TestReadSkipsCoveredUseHierarchy(t *testing.T) {
 
 	require.Len(t, mustRead(t, tr), 3)
 }
+
+// On cgroup v1 the process's own level must still hold the process: a cgroup renamed away keeps what was kept.
+func TestReadNotMember(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"1\n", ""} {
+		tr := v1Tree(cgrouptest.New(t, v1Path, v1Mount), "/cg").On("/cg", 49)
+		res := mustResolve(t, tr)
+		tr.File("/cg/a/b/tasks", text)
+
+		_, err := res.Read()
+		require.ErrorIs(t, err, ErrNotMember, "%q", text)
+	}
+
+	tr := v1Tree(cgrouptest.New(t, v1Path, v1Mount), "/cg").On("/cg", 49)
+	res := mustResolve(t, tr)
+	tr.File("/cg/a/b/tasks", "x\n")
+	_, err := res.Read()
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrNotMember)
+
+	rm(t, tr, "/cg/a/b/tasks")
+	_, err = res.Read()
+	require.Error(t, err)
+
+	// The levels above the process's own are not asked, and neither is the root nor a level of cgroup v2.
+	tr = v1Tree(cgrouptest.New(t, v1Path, v1Mount), "/cg").On("/cg", 49)
+	res = mustResolve(t, tr)
+	tr.File("/cg/a/tasks", "1\n")
+	_, err = res.Read()
+	require.NoError(t, err)
+
+	tr = cgrouptest.New(t, "4:memory:/\n", v1Mount).On("/cg", 49)
+	tr.V1Level("/cg", "536870912", "104857600", "total_inactive_file 0\nhierarchical_memory_limit 536870912\n")
+	rm(t, tr, "/cg/tasks")
+	require.Len(t, mustRead(t, tr), 1)
+}

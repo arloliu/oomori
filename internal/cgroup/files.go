@@ -127,3 +127,28 @@ func ParseControllers(r io.Reader) ([]string, error) {
 
 	return strings.Fields(text), nil
 }
+
+// ParseTasks parses the text of tasks of cgroup v1, one thread ID a line, and reports whether tid is among them.
+//
+// Returns:
+//   - bool: whether the file lists tid
+//   - error: a line that is not a thread ID, or a file larger than the bound
+func ParseTasks(r io.Reader, tid int) (bool, error) {
+	text, err := readBounded(r, maxTasks)
+	if err != nil {
+		return false, err
+	}
+	if text == "" {
+		return false, nil
+	}
+	found := false
+	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
+		n, err := strconv.Atoi(line)
+		if err != nil || n <= 0 {
+			return false, fmt.Errorf("line %q is not a thread ID", line)
+		}
+		found = found || n == tid
+	}
+
+	return found, nil
+}
