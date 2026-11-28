@@ -126,7 +126,7 @@ func WithLargeThreshold(bytes int64) Option {
 //
 // By default the guard calls it in two cases, on a goroutine of its own, never the sampler's:
 // when the room left is less than what the Go runtime could give back,
-// that is the objects made since the last collection and the free heap it still holds;
+// that is every heap object and the free heap it still holds;
 // and when the first Reserve in line has waited through two published samples.
 // Memory a program dropped but the runtime has not collected counts as used,
 // and the guard stops admitting before the heap grows enough for the runtime to collect it,
@@ -136,6 +136,8 @@ func WithLargeThreshold(bytes int64) Option {
 // and returns to the stale age once one does.
 // The call is a full collection that returns every free page;
 // over a large live heap rich in pointers it keeps the processors busy for a second or more.
+// Without the calls, a free heap in pieces still counts as room,
+// and one allocation larger than any piece makes the runtime map more than the guard counted.
 func WithoutFreeOSMemory() Option {
 	return func(c *config) error {
 		c.freeOS = false

@@ -128,9 +128,13 @@ The spare memory is what the runtime reuses before it asks the system for more: 
 Plan 004 also counted, under `GOMEMLIMIT`, the objects made since the last collection, `/memory/classes/heap/objects` minus `/gc/heap/live`;
 but `/gc/heap/live` is what the last collection marked, so the difference holds what was made and kept since,
 and with `GOGC=off` and nothing collected yet, a guarded heap that kept growing was killed in 9 to 14 of 20 runs
-([plan 006](plans/006-spare-memory-under-retained-growth.md) on 5.4 and 6.8).
+([plan 006](research/2026-11-28-spare-memory-under-retained-growth.md) on 5.4 and 6.8).
 The kernel counts the spare memory as used in every term,
 so the budget below adds it back to the raw available amount, capped at the total.
+A free heap in pieces does not hold one large allocation, and the runtime maps more for it.
+With the calls to return memory on, the guard had returned the free heap before such a request in every run;
+with `WithoutFreeOSMemory` and `GOMEMLIMIT` unset, a request the size of the free heap was over-admitted in full
+([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
 
 `/gc/gomemlimit:bytes` is read on every sample, so a limit changed at run time takes effect on the next one.
 It reads `math.MaxInt64` when no limit is set (read), and that value means the layer has no term.
@@ -139,7 +143,7 @@ and a steady load paced well under its limit got a quarter of its throughput;
 counting the objects since the last collection as well, at most 21% and all of it
 ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md));
 with the free heap alone, 24% to 30% at `GOMEMLIMIT` 85% and the default margin, and a quarter again
-([plan 006](plans/006-spare-memory-under-retained-growth.md)).
+([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
 
 ```
 safetyMargin = total × parts / 1000000           (rounded down; parts is the fraction in parts per million, 200000 by default)
@@ -368,6 +372,9 @@ These follow from the visibility table and go into the user documentation.
   with the spare memory counted as well, in 6 and 7 of 20 on 5.4 and in 0 and 2 of 20 on 6.8:
   a call lowers the usage both guards read, and both admit into it
   ([measured](research/2026-11-28-oom-kill-rates.md), [again](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+  With the free heap alone counted, in 50 runs, 24 and 18 on 5.4 under cgroup v1 and v2, and 3 and 1 on 6.8 under v2 and v1:
+  the kernel decides it, not the version of cgroup
+  ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
   A share of the limit for each process, set as its `GOMEMLIMIT`, bounds each one without coordination,
   because the Go runtime layer counts only the process's own memory:
   what the runtime has mapped, written or not, less what it released.
@@ -375,7 +382,8 @@ These follow from the visibility table and go into the user documentation.
   The margin is of the total, not of the share, so with shares it has to be small:
   a share of 40% with the default margin of 20% leaves a process at most 20% of the limit.
   With shares of 40% and a margin of 5%, the same pair was never killed in 80 runs
-  ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+  ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)),
+  nor in 200 more with the free heap alone ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
   A busy process cannot use the share of an idle one.
   By the owner's decision there is no coordination across processes: the shares are the remedy.
 - A mount placed after the levels were resolved.

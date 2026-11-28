@@ -31,13 +31,15 @@ Depends on [004-oom-experiments-and-defaults.md](004-oom-experiments-and-default
 
 ## Steps
 
-- [ ] A share of kept buffers in the burst workload, and `GOGC` set by a flag.
-- [ ] Retained growth, killing without the guard: under each of the three rules, 20 runs each, on 5.4 and 6.8.
-- [ ] Retained growth that fits, with garbage beside it, in shadow: the false rejections of each rule.
-- [ ] The cost of the rule chosen on the fitting burst and the paced steady load of plan 004.
-- [ ] One large allocation against a free heap of enough bytes, fragmented and not.
-- [ ] Two processes under cgroup v1 and v2 on one kernel.
+- [x] A share of kept buffers in the burst workload, and `GOGC` set by a flag.
+- [x] Retained growth, killing without the guard: under each of the three rules, 20 runs each, on 5.4 and 6.8.
+- [x] Retained growth that fits, with garbage beside it, in shadow: the false rejections of each rule.
+- [x] The cost of the rule chosen on the fitting burst and the paced steady load of plan 004.
+- [x] One large allocation against a free heap of enough bytes, fragmented and not.
+- [x] Two processes under cgroup v1 and v2 on one kernel.
 - [ ] The rule chosen, its tests, the design and the README; plan 003's runs again if the rule changes.
+  The free heap alone is in place, with its tests, the design and the README;
+  it fails the gate on false rejections, so the rule, the default pair and plan 003's runs wait for the owner.
 
 ## Verification
 
