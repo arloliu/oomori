@@ -6,6 +6,23 @@ Apply these rules when crafting commits, branches, or pull-request titles and de
 - Prefixes: `feat/`, `fix/`, `docs/`, `chore/`, `test/`, `refactor/`, `perf/`.
 - Optional scope after the prefix: `feat/cgroup/v1-hierarchy`, `fix/sampler/stale-snapshot`.
 
+## Flow
+- One plan, one branch, one pull request.
+  Branch from `main`, and name the branch by the plan's main change, not by its first commit.
+  Stack a branch on another that is not merged only when the plan depends on it, and stack at most one deep.
+- When a plan's status becomes done, stop and tell the owner the branch is ready,
+  with a draft of the pull request's title and body.
+  Do not start an unrelated plan on top of it before the owner has pushed it.
+- Merge with a merge commit, not a squash or a rebase:
+  research reports cite commit hashes, and both of those rewrite them away from `main`.
+- A variant built only to be measured is not a branch to merge.
+  Tag each one a tracked report cites as `exp/<date>-<name>`, with an annotated message saying what it changes,
+  and cite the hash and the tag; delete the branch and its worktree once the measurement is done.
+  The tags go to the remote with the pull request of the report that cites them.
+- A worktree lives in `../oomori-wt/<name>`, beside the repository:
+  not under `tmp/`, which must hold no `.go` files, and not in a scratch directory that a reboot clears.
+  Remove it when the work in it is done.
+
 ## Commit Messages
 
 ### Format
