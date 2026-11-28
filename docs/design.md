@@ -289,11 +289,17 @@ These follow from the visibility table and go into the user documentation.
   On Kubernetes that ancestor is `kubepods.slice`, or the pod.
   The process's own usage is only a lower bound of the ancestor's usage, so the headroom is optimistic.
   Only the safety margin covers this.
+  A burst in a container beside a sibling holding 96 MiB, under a slice of 256 MiB, was killed in every one of 40 guarded runs
+  ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 - The usage of other pods on the node shows up only in the host-wide `MemAvailable`.
 - On cgroup v2 an ancestor's limit is not visible to a process whose mount shows only its own level
   ([measured](research/2026-11-25-k8s-1.31-pod-visibility.md) on 6.8).
   `memory.stat` has no counterpart of `hierarchical_memory_limit`,
   and no other file in the cgroup directory reports an ancestor's limit.
+  A burst in a container under a slice of 256 MiB was killed in every one of 40 guarded runs on 6.8,
+  and in none on 5.4, where the container's `hierarchical_memory_limit` carries the slice's limit;
+  with `OOMORI_MEMORY_LIMIT=256Mi` none was killed on either
+  ([measured](research/2026-11-28-oom-kill-rates.md)).
 - In Kubernetes the invisible ancestors are the pod, the quality-of-service slice and `kubepods.slice`.
   The pod has a limit only when every container has one, and it is their sum, so it is never the lower limit.
   Its room can still run out first, by what is charged to the pod outside its containers;
@@ -328,6 +334,10 @@ These follow from the visibility table and go into the user documentation.
   what one process admits reaches the others once it is written and sampled, and until then they can admit against the same room.
   Only the safety margin covers that, and a shorter interval narrows it.
   Each process runs its own sampler, so the cost of sampling grows with the number of processes.
+  Two guarded processes bursting in one scope of 256 MiB were killed in 12 of 20 runs on 5.4 and in none on 6.8,
+  once the guard returned free memory by default: a call lowers the usage both guards read, and both admit into it
+  ([measured](research/2026-11-28-oom-kill-rates.md)).
+  Coordination across processes is with the owner.
 - A mount placed after the levels were resolved.
   The mounts are checked when the levels are resolved and not again while the path stays the same.
   A mount over one file of a level is then read by a guard that reopens its files,
@@ -405,7 +415,7 @@ Each guard keeps its own account.
 Two guards in one process do not see each other's reservations:
 what one holds is subtracted only by that one, and the other sees the memory only once it is written and sampled,
 so both can admit against the same room.
-Each also runs its own sampler and, under `WithFreeOSMemory`, its own calls, which act on the whole process.
+Each also runs its own sampler and its own calls to return free memory, which act on the whole process.
 A process creates one guard and shares it among its callers.
 oomori keeps no guard of its own for the process, by the owner's decision:
 the application creates the guard, passes it to the libraries that use it, and closes it.
@@ -749,15 +759,24 @@ its pages stay mapped and resident, so the runtime's term, the cgroup levels and
 A `Reserve` that waits allocates nothing, so nothing triggers a collection,
 and a line can wait until the runtime's forced collection, about two minutes away
 ([measured](research/2026-11-27-go-runtime-under-bursts.md)).
+`TryReserve` starves the same way: the guard stops admitting at its budget,
+below the heap size at which the runtime would collect, with `GOMEMLIMIT` unset or set to 75% or 90% of the limit,
+so dropped buffers stay in the heap; a burst in a scope of 256 MiB was admitted about 8 times in 5 s
+([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 `runtime.GC()` alone does not help: the memory it collects stays mapped as heap free.
-With `WithFreeOSMemory`, off by default, the guard calls `debug.FreeOSMemory()`
-once the first waiter in line has waited through two published samples,
-on a goroutine of its own so that a long collection never holds a sample back,
-and then asks for a fresh sample.
-That brought the widest gap between two admissions from about two minutes to about one second
+So the guard calls `debug.FreeOSMemory()` in two cases, by the owner's decision on by default,
+on a goroutine of its own so that a long collection never holds a sample back, and then asks for a fresh sample:
+
+- when a published sample leaves less available than the most the Go runtime could give back,
+  every heap object and the free heap it still holds, and that is at least a hundredth of the total;
+  the sampler sees this with no help from the query path, so `CanAllocate` and `TryReserve` are covered alike;
+- when the first waiter in line has waited through two published samples.
+
+`WithoutFreeOSMemory` turns both off.
+For `Reserve` the calls brought the widest gap between two admissions from about two minutes to about one second
 ([measured](research/2026-11-27-free-os-memory.md);
 on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
-It is off by default because the call is a full collection that returns every free page of the process,
+The call is a full collection that returns every free page of the process,
 and later allocations fault those pages in again.
 A call over a live heap rich in pointers takes the processors the marking needs:
 at two processors about 0.5 s for 4.5 GiB and 1 s for 9 GiB, against about 20 ms over buffers of up to 16 GiB
@@ -772,6 +791,8 @@ So the calls are spaced by what the last one did:
 - The first sample that began after a call judges it.
   If the waiter the call ran for is still first in line, the call did not let it in,
   and the gap doubles, up to two minutes, the period of the runtime's forced collection.
+  A call made because the room ran short is judged by the room:
+  the gap doubles when no more is available than when the call was asked for, and returns to the stale age when more is.
 - The gap returns to the stale age when any waiter in line is admitted,
   also one behind a first waiter larger than the whole budget, which the line passes over.
   A waiter that gives up changes nothing,
@@ -866,14 +887,14 @@ var (
 | `Available` | Returns the available amount, in every state; it can be negative. |
 | `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving: false where it would return an error. It changes nothing and is not counted as a rejection. |
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
-| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Under `WithFreeOSMemory` a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
+| `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Unless `WithoutFreeOSMemory` is given, a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
 | `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
 | `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; and the number of rejections. Its values are read one after another and can be an instant apart. |
 | `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them; it takes no context, so a sample whose read never returns holds it. A second call does nothing; concurrent calls are safe. |
 
 `New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
 the threshold for a large reservation, the caller's bound,
-and whether a waiting `Reserve` makes the guard return free memory to the system.
+and `WithoutFreeOSMemory`, which stops the guard from returning free memory to the system.
 Tests reach the files, the mount IDs, the clock and the host through unexported seams, not through options.
 
 On a platform without support `New` validates its options and the environment as everywhere, then succeeds and starts no sampler.

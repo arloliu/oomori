@@ -46,13 +46,18 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 
 ## Steps
 
-- [ ] Burst allocation in a cgroup limited to 256 MiB and to 512 MiB, 50 runs with the guard and 50 without.
-- [ ] A parent tighter than the leaf: parent 256 MiB, leaf unlimited or 1 GiB.
+- [x] Burst allocation in a cgroup limited to 256 MiB and to 512 MiB, 50 runs with the guard and 50 without
+      ([report](../research/2026-11-28-oom-kill-rates.md)): every unguarded run killed, no guarded one.
+- [x] A parent tighter than the leaf: parent 256 MiB, leaf unlimited or 1 GiB.
       On the host, where every level is visible, and inside a container, where only the own level is.
       Inside the container, add a sibling that uses memory.
-- [ ] Page cache: fill it with heavy file reads and writes, then allocate.
-- [ ] Two processes with their own guards in one cgroup, bursting at the same time.
-- [ ] A limit lowered while the process runs, and the process moved to another cgroup.
+      Same report: the host is covered; the container is a blind spot on cgroup v2 and beside a sibling.
+- [x] Page cache: fill it with heavy file reads and writes, then allocate.
+      Same report: no rejection, no kill.
+- [x] Two processes with their own guards in one cgroup, bursting at the same time.
+      Same report: 12 of 20 killed on 5.4 once the guard returned free memory by default; raised with the owner.
+- [x] A limit lowered while the process runs, and the process moved to another cgroup.
+      Same report: followed within about one interval.
 - [ ] Parameter sweep: `GOMEMLIMIT` at 75%, 80% and 85% of `TotalMemory`, set through `memlimit`,
       against a safety margin of 10%, 15% and 20%.
 - [ ] Steady load with no real pressure: live heap about half the limit, a high rate of garbage.

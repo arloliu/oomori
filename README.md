@@ -82,9 +82,12 @@ A released amount comes back on the next sample that began after the release,
 so the kernel has seen the memory charged by then.
 `Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
 Buffers a program dropped count as used until the Go runtime returns them to the system,
-so a line can wait for the runtime's next forced collection, about two minutes away;
-with `WithFreeOSMemory` the guard calls `debug.FreeOSMemory` once the first in line has waited two samples,
-and spaces the calls further apart while they do not let that one in.
+and the guard stops admitting before the heap grows enough for the runtime to collect them.
+So the guard calls `debug.FreeOSMemory` itself, on a goroutine of its own:
+when the room left is less than the Go heap could give back, and when the first `Reserve` in line has waited two samples.
+It spaces the calls further apart while they do not help.
+The call is a full collection, which over a large live heap rich in pointers takes a second or more;
+`WithoutFreeOSMemory` turns it off.
 Each guard keeps its own account:
 two guards in one process do not see each other's reservations and can admit against the same room,
 so create one guard and share it.
