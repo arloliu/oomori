@@ -14,6 +14,15 @@
 # twoproc    two processes in one scope of 256 MiB, each with its own guard, bursting at once
 # change     the limit lowered while the guard runs, and the process moved to another cgroup:
 #            how long until the guard's total follows, at an interval of 100 ms
+# sweep      GOMEMLIMIT at 75, 80 and 85% against a margin of 10, 15 and 20%: the kill rate of the burst,
+#            and the false rejections, in shadow, of a burst that fits
+# steady     128 MiB live in a scope of 256 MiB and garbage at a high rate: throughput and false rejections,
+#            at the default margin and at 50%
+# gomemlimit the burst with GOMEMLIMIT unset, then set to half the limit 2 s into the run
+# unwritten  a reservation released before its memory was written, then a second one: how often it is over-admitted,
+#            with GOMEMLIMIT unset, set, and set while a sibling's usage makes the cgroup the tighter term
+# pressure   cgroup v2 only: a container under a slice of 256 MiB it cannot see grows until it is killed,
+#            printing its memory.pressure
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -53,6 +62,11 @@ one() {
 		out=$(docker run --rm "${docker_args[@]}" -v "$probe:/oom:ro" "$image" /oom "$@" 2>&1)
 	elif [ "$limit" = slice ]; then
 		out=$(systemd-run --scope --quiet --slice "$slice" "${scope_args[@]}" "$probe" "$@" 2>&1)
+	elif [ "$limit" = sibling ]; then
+		# shellcheck disable=SC2016 # the script is for the shell in the scope
+		out=$(systemd-run --scope --quiet -p MemoryMax=512M -p MemoryLimit=512M -p MemorySwapMax=0 \
+			sh -c '"$0" -workload steady -live 268435456 -workers 1 -size 2 -duration 60s >/dev/null & s=$!
+				sleep 1; "$0" "$@"; e=$?; kill $s; exit $e' "$probe" "$@" 2>&1)
 	elif [ "$limit" = twoproc ]; then
 		# shellcheck disable=SC2016 # the script is for the shell in the scope
 		out=$(systemd-run --scope --quiet -p MemoryMax=256M -p MemoryLimit=256M -p MemorySwapMax=0 \
@@ -66,20 +80,35 @@ one() {
 	set -e
 	after=$(oom_kills)
 	last=$(grep -E '^(SUMMARY|PROGRESS) ' <<<"$out" | tail -n 1 || true)
-	grep -E '^(CACHE|EXITS) ' <<<"$out" | sed 's/^/  /' || true
+	grep -E '^(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT) ' <<<"$out" | sed 's/^/  /' || true
 	echo "RUN $label exit=$code oom_kills=$((after - before)) killed=$([ "$after" -gt "$before" ] && echo 1 || echo 0) $last"
 	grep -E '^REJECT ' <<<"$out" | head -n 2 | sed 's/^/  /' || true
 }
 
-# many LABEL LIMIT ARGS...: $runs runs of one configuration, then a TALLY line.
+# field NAME LINE: the value of NAME= on LINE, or 0.
+field() {
+	local v
+	v=$(grep -oE "(^| )$1=[^ ]*" <<<"$2" | head -n 1 | cut -d= -f2)
+	echo "${v:-0}"
+}
+
+# many LABEL LIMIT ARGS...: $runs runs of one configuration, then a TALLY line
+# with the kills and the sums of the requests, rejections and false rejections, and the mean throughput.
 many() {
-	local label=$1 i killed=0 line
+	local label=$1 i killed=0 line run requests=0 rejected=0 false=0 mibs=0 over=0
 	for i in $(seq "$runs"); do
 		line=$(one "$label i=$i" "${@:2}")
 		echo "$line"
-		grep -q '^RUN .* killed=1 ' <<<"$line" && killed=$((killed + 1))
+		run=$(grep '^RUN ' <<<"$line")
+		grep -q ' killed=1 ' <<<"$run" && killed=$((killed + 1))
+		requests=$((requests + $(field requests "$run")))
+		rejected=$((rejected + $(field rejected "$run")))
+		false=$((false + $(field false_rejections "$run")))
+		mibs=$(awk -v a="$mibs" -v b="$(field mib_per_s "$run")" 'BEGIN { print a + b }')
+		grep -q 'second_admitted=true' <<<"$line" && over=$((over + 1))
 	done
-	echo "TALLY $label runs=$runs killed=$killed"
+	echo "TALLY $label runs=$runs killed=$killed requests=$requests rejected=$rejected false_rejections=$false" \
+		"mean_mib_per_s=$(awk -v a="$mibs" -v n="$runs" 'BEGIN { printf "%.1f", a / n }') over_admitted=$over"
 }
 
 # burst: the workload asks for about three quarters of the limit at once, in buffers of up to an eighth of it,
@@ -190,6 +219,66 @@ change() {
 	done
 }
 
+sweep() {
+	local gl m
+	for gl in 0.75 0.8 0.85; do
+		many "sweep fit gomemlimit=$gl guard=none" 256M \
+			-workload burst -guard none -gomemlimit "$gl" -workers 4 -size 25165824 -hold 100ms -duration 5s
+		for m in 0.1 0.15 0.2; do
+			many "sweep kill gomemlimit=$gl margin=$m" 256M \
+				-workload burst -guard enforce -gomemlimit "$gl" -margin "$m" -workers 8 -size 33554432 -hold 100ms -duration 5s
+			many "sweep fit gomemlimit=$gl margin=$m" 256M \
+				-workload burst -guard shadow -hits own -gomemlimit "$gl" -margin "$m" -workers 4 -size 25165824 -hold 100ms -duration 5s
+		done
+	done
+}
+
+steady() {
+	local guard m
+	local load=(-workload steady -live 134217728 -gomemlimit 0.9 -workers 2 -size 1048576 -duration 5s)
+	many "steady guard=none" 256M "${load[@]}" -guard none
+	for m in 0.2 0.5; do
+		for guard in enforce shadow; do
+			many "steady margin=$m guard=$guard" 256M "${load[@]}" -guard "$guard" -hits own -margin "$m"
+		done
+	done
+}
+
+gomemlimit() {
+	local guard
+	for guard in none enforce; do
+		many "gomemlimit unset then 0.5 guard=$guard" 256M \
+			-workload burst -guard "$guard" -gomemlimit-later 0.5 -later-at 2s -workers 8 -size 33554432 -hold 100ms -duration 5s
+	done
+}
+
+unwritten() {
+	local first
+	for first in false true; do
+		many "unwritten gomemlimit=unset write_first=$first" 256M -workload unwritten -guard enforce -size 125829120 -write-first="$first"
+		many "unwritten gomemlimit=0.9 write_first=$first" 256M -workload unwritten -guard enforce -gomemlimit 0.9 -size 125829120 -write-first="$first"
+		many "unwritten sibling=256M limit=512M gomemlimit=0.9 write_first=$first" sibling \
+			-workload unwritten -guard enforce -gomemlimit 0.9 -size 125829120 -write-first="$first"
+	done
+}
+
+# The container has a cgroup namespace of its own, the default on cgroup v2, so the slice's limit is not visible in it.
+pressure() {
+	local i
+	if [ "$v2" = 0 ]; then
+		echo "cgroup v1: memory.pressure does not exist"
+		return 0
+	fi
+	parent_slice 256M
+	for i in $(seq "$runs"); do
+		echo "PRESSURE_RUN i=$i"
+		docker run --rm --cgroup-parent "$slice" -v "$probe:/oom:ro" "$image" /oom -workload grow -size 1048576 -duration 60s 2>&1 |
+			grep '^PRESSURE ' || true
+		echo "PRESSURE_END i=$i exit=${PIPESTATUS[0]}"
+	done
+	systemctl stop "$slice"
+}
+
 describe() {
 	echo "kernel $(uname -r), $(nproc) processors, $(awk '/MemTotal/ { print $2 " kB" }' /proc/meminfo)"
 	if [ -f /sys/fs/cgroup/cgroup.controllers ]; then echo "cgroup v2"; else echo "cgroup v1"; fi
@@ -201,13 +290,13 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,15s/^# \?//p' "$0" >&2
+	sed -n '7,26s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
-	burst | parent | pagecache | twoproc | change) ;;
+	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"

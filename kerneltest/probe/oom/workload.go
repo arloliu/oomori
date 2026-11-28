@@ -57,7 +57,9 @@ func ownHits() (string, error) {
 }
 
 func newWorkload(o options, g oomori.Guard) (*workload, error) {
-	if o.workload != "burst" && o.workload != "steady" {
+	switch o.workload {
+	case "burst", "steady", "unwritten", "grow":
+	default:
 		return nil, fmt.Errorf("unknown workload %q", o.workload)
 	}
 	if o.guard != "none" && o.guard != "enforce" && o.guard != "shadow" {
@@ -81,6 +83,15 @@ func newWorkload(o options, g oomori.Guard) (*workload, error) {
 }
 
 func (w *workload) run() error {
+	switch w.o.workload {
+	case "unwritten":
+		return w.unwritten()
+	case "grow":
+		return w.grow()
+	}
+	if w.o.laterRatio > 0 {
+		time.AfterFunc(w.o.laterAt, func() { setGoLimit(w.o.laterRatio) })
+	}
 	if w.o.cache > 0 {
 		if err := fillCache(w.o.cache); err != nil {
 			return err

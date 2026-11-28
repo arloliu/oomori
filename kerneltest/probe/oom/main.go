@@ -5,8 +5,11 @@
 //
 // Workloads:
 //
-//	burst   -workers goroutines each allocate a buffer of -size bytes or less, write every page, hold it -hold, and drop it
-//	steady  -live bytes kept live for the whole run, and -workers goroutines that allocate buffers and drop them at once
+//	burst      -workers goroutines each allocate a buffer of -size bytes or less, write every page, hold it -hold, and drop it
+//	steady     -live bytes kept live for the whole run, and -workers goroutines that allocate buffers and drop them at once
+//	unwritten  one reservation of -size bytes allocated, left unwritten and released; a sample later a second one;
+//	           then both buffers written. With -write-first the first is written before its release, as a control
+//	grow       no guard: -size bytes more every 20 ms, never dropped, printing the cgroup's memory.pressure every 100 ms
 //
 // Guards:
 //
@@ -41,6 +44,9 @@ type options struct {
 	guardFree          bool
 	cache              int64
 	watch              bool
+	writeFirst         bool
+	laterRatio         float64
+	laterAt            time.Duration
 }
 
 func main() {
@@ -61,6 +67,9 @@ func main() {
 	flag.DurationVar(&o.freeEvery, "free-on-reject", 0, "after a rejection, call debug.FreeOSMemory at most once in this long; 0 never does")
 	flag.Int64Var(&o.cache, "cache", 0, "before the workload, write a file of this many bytes and read it back, to fill the page cache")
 	flag.BoolVar(&o.watch, "watch", false, "print the guard's total, with the time in milliseconds since the epoch, whenever it changes")
+	flag.BoolVar(&o.writeFirst, "write-first", false, "in the unwritten workload, write the first buffer before releasing its reservation")
+	flag.Float64Var(&o.laterRatio, "gomemlimit-later", 0, "set GOMEMLIMIT to this share of oomori.TotalMemory at -later-at into the run; 0 never does")
+	flag.DurationVar(&o.laterAt, "later-at", 2*time.Second, "when -gomemlimit-later takes effect")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()
 	if hits != "" {
@@ -75,11 +84,7 @@ func main() {
 
 func run(o options) error {
 	if o.goRatio > 0 {
-		total, err := oomori.TotalMemory()
-		if err != nil {
-			return err
-		}
-		debug.SetMemoryLimit(int64(o.goRatio * float64(total)))
+		setGoLimit(o.goRatio)
 	}
 	var g oomori.Guard
 	if o.guard != "none" {
