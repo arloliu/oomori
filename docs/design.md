@@ -333,6 +333,13 @@ These follow from the visibility table and go into the user documentation.
   Reservations do not cross processes, so only the cgroup's readings tie the guards together:
   what one process admits reaches the others once it is written and sampled, and until then they can admit against the same room.
   Only the safety margin covers that, and a shorter interval narrows it.
+  The margin must then cover the sum, over the other processes, of what each can admit before a guard's next published sample shows it:
+  what it holds in reservations, what it released before writing,
+  and what it writes within one interval of the reading guard, or within its stale age when that guard's sampler falls behind.
+  The rule that a release returns only on a sample begun after it keeps a process's own account and adds nothing for the others,
+  who never see its reservations.
+  `TryReserve` bounds what one process admits within one of its own intervals by its budget;
+  `CanAllocate` holds nothing, so a path that only asks admits any amount within an interval, and its peak counts in full.
   Each process runs its own sampler, so the cost of sampling grows with the number of processes.
   Two guarded processes bursting in one scope of 256 MiB were killed in 12 of 20 runs on 5.4 and in none on 6.8,
   once the guard returned free memory by default: a call lowers the usage both guards read, and both admit into it

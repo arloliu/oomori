@@ -93,6 +93,10 @@ two guards in one process do not see each other's reservations and can admit aga
 so create one guard and share it.
 Separate processes in one cgroup, such as a server and its plugins, each keep their own account:
 only the cgroup's readings tie them together, so what one admits reaches the others once it is written and sampled.
+The safety margin is what covers the gap:
+size it to the sum, over the other processes, of what each can admit within one interval,
+or within the stale age when a sampler falls behind, plus what each holds in reservations or released before writing.
+A path that calls only `CanAllocate` holds nothing, so its peak within an interval counts in full.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
 
