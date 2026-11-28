@@ -37,6 +37,9 @@ type options struct {
 	duration, interval time.Duration
 	margin, goRatio    float64
 	hits               []string
+	freeEvery          time.Duration
+	cache              int64
+	watch              bool
 }
 
 func main() {
@@ -53,6 +56,9 @@ func main() {
 	flag.DurationVar(&o.interval, "interval", 100*time.Millisecond, "the sampling interval of the guard")
 	flag.Float64Var(&o.margin, "margin", -1, "the safety margin of the guard; below 0 leaves the default")
 	flag.Float64Var(&o.goRatio, "gomemlimit", 0, "set GOMEMLIMIT to this share of oomori.TotalMemory, as memlimit does; 0 leaves it")
+	flag.DurationVar(&o.freeEvery, "free-on-reject", 0, "after a rejection, call debug.FreeOSMemory at most once in this long; 0 never does")
+	flag.Int64Var(&o.cache, "cache", 0, "before the workload, write a file of this many bytes and read it back, to fill the page cache")
+	flag.BoolVar(&o.watch, "watch", false, "print the guard's total, with the time in milliseconds since the epoch, whenever it changes")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()
 	if hits != "" {
