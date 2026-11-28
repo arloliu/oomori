@@ -118,22 +118,36 @@ though a `memory.stat` that is read can hold such keys.
 The Go runtime layer:
 
 ```
-used_go     = total − released                   (runtime/metrics; 0 when released ≥ total)
+spare       = heapFree + (objects − live, only when GOMEMLIMIT is set and objects > live)
+used_go     = total − released − spare           (runtime/metrics; 0 when that is below 0)
 headroom_go = GOMEMLIMIT − used_go               (0 when used_go ≥ GOMEMLIMIT; no term when GOMEMLIMIT is unset)
 ```
 
+`heapFree` is `/memory/classes/heap/free`, the free heap the runtime holds and has not returned;
+`objects` is `/memory/classes/heap/objects`; `live` is `/gc/heap/live`, the heap live at the end of the last collection.
+The spare memory is what the runtime reuses before it asks the system for more:
+its free heap, and, under `GOMEMLIMIT`, what it allocated since the last collection,
+because it collects before the heap grows past the limit.
+Without `GOMEMLIMIT` the heap may grow to twice the live heap first, so the objects are not spare then.
+The kernel counts the spare memory as used in every term,
+so the budget below adds it back to the raw available amount, capped at the total.
+
 `/gc/gomemlimit:bytes` is read on every sample, so a limit changed at run time takes effect on the next one.
 It reads `math.MaxInt64` when no limit is set (read), and that value means the layer has no term.
-This counts garbage not yet collected as used; whether that is too strict is an [open question](#open-questions).
+Without the spare memory a fitting burst was rejected without need 60% to 90% of the time,
+and a steady load paced well under its limit got a quarter of its throughput;
+with it, at most 21% and all of it
+([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
 
 ```
 safetyMargin = total × parts / 1000000           (rounded down; parts is the fraction in parts per million, 200000 by default)
-budget       = min(rawAvailable, headroom_go) − safetyMargin
+budget       = min(min(rawAvailable + spare, total), headroom_go) − safetyMargin
 ```
 
 The margin's base is `total` in every topology: with no cgroup limit it is the memory of the machine,
 and with a caller's bound below every limit it is the bound.
-Plan 004 may find a better base.
+`GOMEMLIMIT` is not in `total`, so where each of several processes sets its own share as `GOMEMLIMIT`,
+the margin of the whole limit comes out of each share, and has to be small.
 
 "Tightest", in this document and in the statistics, means the term with the least headroom, not the lowest limit.
 
@@ -357,7 +371,7 @@ These follow from the visibility table and go into the user documentation.
   With shares of 40% and a margin of 5%, the same pair was never killed in 80 runs
   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
   A busy process cannot use the share of an idle one.
-  Coordination across processes is with the owner.
+  By the owner's decision there is no coordination across processes: the shares are the remedy.
 - A mount placed after the levels were resolved.
   The mounts are checked when the levels are resolved and not again while the path stays the same.
   A mount over one file of a level is then read by a guard that reopens its files,
@@ -503,7 +517,7 @@ How a finished sample is published is under [Sampling and states](#sampling-and-
 It returns an error when any of these fails, so no query ever runs before a first sample.
 
 `New` without options uses a sampling interval of 100 ms and a stale age of 10 intervals, both by the owner's choice;
-until plan 004 chooses otherwise, it uses a safety margin of 20% and no threshold for large reservations.
+it uses a safety margin of 20%, kept by the owner after plan 004, and no threshold for large reservations.
 
 A sample is complete only when every read it needs succeeded.
 An incomplete sample publishes nothing and does not move the time of the last success.
@@ -625,8 +639,9 @@ the watchdog bounds the wait at the stale age.
 A failed sample leaves the request to be judged on the number as it stands.
 A `Reserve` that still does not fit after its fresh sample waits for the regular ones; it asks for a sample once.
 
-A threshold of 0 means off, and that is the default until plan 004 chooses one: the path runs only for a size at or above a threshold greater than 0.
-Plan 003 implements it and plan 004 chooses the default.
+A threshold of 0 means off, and that is the default:
+the path runs only for a size at or above a threshold greater than 0.
+Plan 004 measured nothing that calls for one, so it stays off.
 
 ## Total and available memory
 
@@ -793,6 +808,9 @@ on a goroutine of its own so that a long collection never holds a sample back, a
 - when the first waiter in line has waited through two published samples.
 
 `WithoutFreeOSMemory` turns both off.
+The available amount already holds the spare memory, so the first case comes later than before the spare was counted;
+since it was, a burst that does not fit has been admitted about 18% more slowly, and the cause was not looked at
+([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
 For `Reserve` the calls brought the widest gap between two admissions from about two minutes to about one second
 ([measured](research/2026-11-27-free-os-memory.md);
 on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
@@ -935,14 +953,18 @@ and plan 003 implements that.
    Its totals rise when a parent's limit causes the reclaim and stay at zero otherwise
    ([measured](research/2026-11-25-memory-pressure-under-parent-limit.md) on 6.8).
    The signal was small, 30 ms of stall, the averages did not move, and the memory reclaimed was page cache.
-   Whether it rises early enough to act on when anonymous memory grows towards the limit is not measured.
-   Until then it is a candidate, not a substitute for a limit supplied by the caller.
-   Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
+   Settled: not used.
+   When anonymous memory without swap grew towards a parent's limit, it read 0 until the kill
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md) on 6.8);
+   a limit supplied by the caller is the remedy.
 2. **What double counting costs.**
    Between the first write and the sample after the release the amount is in usage and in `held`.
    The rule is fixed: the whole of `held` is subtracted, and nothing leaves it before a sample that began after the release.
-   Plan 004 measures the false rejections this causes.
-   If they are too many, the remedy is a shorter interval, not a rule that forgets a reservation by its age.
+   Settled: the rule stays.
+   With the spare memory counted, a steady load paced well under its limit was admitted in full with no false rejection,
+   so the false rejections plan 004 measured came from the garbage, not from `held`
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+   A load flat out is held to about its budget in each interval.
 3. **The stale age.**
    Settled: 10 intervals, by the owner's choice;
    a stale guard rejects by default, by the owner's decision, and the other policy admits.
@@ -957,8 +979,9 @@ and plan 003 implements that.
    it found the renamed cgroup on cgroup v1 read through the kept descriptors
    ([measured](research/2026-11-28-cgroup-replaced-under-path.md)), which a check of membership now closes.
    The options of the cgroup2 superblock are left out of the second read of `mountinfo`.
-   Plan 004 moves the process and lowers its limit while it runs.
-   Either may send the rule back to checking on every sample.
+   Settled: the rule stays.
+   A limit lowered while the process ran, and a move to another cgroup, were each followed within about one interval
+   ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 5. **The cost of reading `memory.stat`.**
    On a large hierarchy the read can make the kernel aggregate statistics.
    Whether the file can stay open and be re-read with `pread` is measured in
@@ -966,25 +989,23 @@ and plan 003 implements that.
    On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
    ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)); what a read costs on a large hierarchy is still open.
 6. **Reclaimable garbage counted as used.**
-   The headroom formulas count garbage not yet collected, and free spans the runtime keeps, as used.
-   The expectation, not yet measured, is that with a large live heap `headroom_go` approaches zero before every collection,
-   so the guard would reject periodically with no real pressure.
-   The same applies to the working set of the cgroup.
-   Candidates, settled by plan 004:
-   - judge the Go layer in three steps as go-rtml does, and treat it as full only when a collection cannot bring it down;
-   - subtract the runtime's free heap, or an estimate of what is reclaimable, from the cgroup usage;
-   - judge the two layers separately: the Go layer answers whether collection still works,
-     the cgroup layer answers how far the cgroup is from a kill.
+   Settled by the owner: the spare memory counts as room, as the [Go runtime layer](#go-runtime-layer) says.
+   Counted as used, it made the guard reject 60% to 90% of a fitting burst without need;
+   counted as room, at most 21%, at the cost of a burst that does not fit admitted about 18% more slowly
+   and 2 kills in 100 bursts on 5.4
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+   Counting only the objects since the last collection, without the free heap, was not tried.
 7. **Fairness among callers blocked in `Reserve`.**
    Settled: they wait in one line, by the owner's choice; see [Reservations](#reservations).
 8. **The safety margin's base.**
-   Provisional: a fraction of `total`.
-   The experiments in plan 004 may show a better base.
+   Settled: a fraction of `total`, 20% by default, kept by the owner.
    `total` does not hold `GOMEMLIMIT`, so the margin comes on top of the room a `GOMEMLIMIT` ratio already keeps:
    with `GOMEMLIMIT` at 90% of the cgroup limit, the default margin stops admission near 70% of that limit.
-   The first user named this; plan 004 weighs it when it chooses the default.
+   The README's example of `GOMEMLIMIT` is 85%: with the spare memory counted,
+   85% with the default margin passed both gates of plan 004 on both kernels
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
 9. **The threshold for a large reservation.**
-   Implemented in plan 003 with no default, chosen in plan 004.
+   Settled: off by default; plan 004 measured nothing that calls for it.
 10. **Resolution rules not measured on a real kernel.**
     The resolver was run against real mounts on 5.4 and 6.8, and each rule it was run against held
     ([report](research/2026-11-26-resolver-under-real-mounts.md)).
@@ -994,8 +1015,9 @@ and plan 003 implements that.
     Settled: with the resolver held between its steps, each held on 5.4 and 6.8
     ([report](research/2026-11-28-resolver-held-between-steps.md)).
 11. **Memory released before it was written.**
-    How large the blind spot is with `GOMEMLIMIT` unset, and whether the Go runtime layer closes it when set.
-    Settled by [plans/004-oom-experiments-and-defaults.md](plans/004-oom-experiments-and-defaults.md).
+    Settled: the whole unwritten amount is over-admitted where the cgroup is the tighter term,
+    and nothing where `GOMEMLIMIT` is, since the runtime counts what it mapped
+    ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
 
 Plan 004 may change the rule for the Go runtime layer, the margin's base, the stale age,
 the threshold and the re-resolution rule.
