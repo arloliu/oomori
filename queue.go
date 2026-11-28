@@ -123,7 +123,7 @@ func (g *guard) watchRoom(s sampled) {
 // The caller holds mu.
 func (g *guard) gap() time.Duration {
 	if g.freeGap == 0 {
-		return g.cfg.staleAge
+		return g.cfg.interval
 	}
 
 	return g.freeGap
