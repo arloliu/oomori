@@ -1,6 +1,6 @@
 # 004 — Out-of-memory experiments and default parameters
 
-- Status: todo
+- Status: wip
 
 ## Goal
 

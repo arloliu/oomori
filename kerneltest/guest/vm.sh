@@ -2,7 +2,7 @@
 # Boots an Ubuntu cloud image under QEMU with KVM, installs a single-node Kubernetes cluster in it,
 # and records what a container can see of its memory cgroup: in a pod, and under Docker and Podman.
 #
-# Usage: vm.sh fetch|up|start|provision|probe|reserved|containers|pressure|automemlimit|mountid|samplecost|descriptors|resolve|guard [part...]|observe start [duration]|observe status|collect|clean|ssh|down
+# Usage: vm.sh fetch|up|start|provision|probe|reserved|containers|pressure|automemlimit|mountid|samplecost|descriptors|resolve|guard [part...]|observe start [duration]|observe status|collect|clean|oom [-n runs] part...|ssh|down
 #
 # up makes a new guest from the published image; start boots the guest that up made, as it was left.
 #
@@ -212,6 +212,16 @@ observe() {
 	fi
 }
 
+# oom [-n RUNS] PART...: the out-of-memory experiments of plan 004; oom.sh names the parts.
+# The probe is built here as samplecost is, and what it prints is kept with the errors in their place.
+oom() {
+	mkdir -p "$work/bin" "$work/out"
+	(cd "$here/../probe/oom" && CGO_ENABLED=0 go build -o "$work/bin/oom" .)
+	push "$work/bin/oom" "$here/oom.sh"
+	local name=${*// /-}
+	guest sudo bash oom.sh "$@" '2>&1' | tee "$work/out/oom-${name:-all}.txt"
+}
+
 down() {
 	[ -f "$work/qemu.pid" ] || return 0
 	kill "$(cat "$work/qemu.pid")" 2>/dev/null || true
@@ -222,6 +232,7 @@ case ${1:-} in
 fetch | up | start | provision | probe | reserved | containers | pressure | automemlimit | mountid | samplecost | descriptors | resolve | down) "$1" ;;
 guard) shift; guard "$@" ;;
 observe) shift; observe "$@" ;;
+oom) shift; oom "$@" ;;
 ssh) shift; guest "$@" ;;
 *)
 	sed -n '2,11s/^# \?//p' "$0" >&2

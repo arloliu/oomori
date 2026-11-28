@@ -1,0 +1,96 @@
+// Command oom runs a workload that allocates memory, with or without oomori's guard,
+// for the out-of-memory experiments of plan 004.
+// A script outside it puts it in a cgroup with a limit and reads the kill counter;
+// a run that is killed prints what it did up to its last progress line.
+//
+// Workloads:
+//
+//	burst   -workers goroutines each allocate a buffer of -size bytes or less, write every page, hold it -hold, and drop it
+//	steady  -live bytes kept live for the whole run, and -workers goroutines that allocate buffers and drop them at once
+//
+// Guards:
+//
+//	none     no guard: every request is allocated
+//	enforce  TryReserve decides: a rejected request is not allocated, and the worker waits -backoff before its next one
+//	shadow   TryReserve decides and is recorded, and the request is allocated either way;
+//	         a rejection is false when no file of -hits counted a hit of its limit while its buffer was alive
+//
+// It writes only to standard output.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/arloliu/oomori"
+)
+
+type options struct {
+	workload, guard    string
+	workers            int
+	size, live         int64
+	hold, backoff      time.Duration
+	duration, interval time.Duration
+	margin, goRatio    float64
+	hits               []string
+}
+
+func main() {
+	var o options
+	var hits string
+	flag.StringVar(&o.workload, "workload", "burst", "burst or steady")
+	flag.StringVar(&o.guard, "guard", "none", "none, enforce or shadow")
+	flag.IntVar(&o.workers, "workers", 8, "goroutines that allocate")
+	flag.Int64Var(&o.size, "size", 32<<20, "the largest buffer, in bytes; each is between half of it and all of it")
+	flag.Int64Var(&o.live, "live", 0, "bytes kept live for the whole run in the steady workload")
+	flag.DurationVar(&o.hold, "hold", 100*time.Millisecond, "how long a buffer of the burst workload is kept")
+	flag.DurationVar(&o.backoff, "backoff", 10*time.Millisecond, "the wait after a rejection under enforce")
+	flag.DurationVar(&o.duration, "duration", 5*time.Second, "how long to run")
+	flag.DurationVar(&o.interval, "interval", 100*time.Millisecond, "the sampling interval of the guard")
+	flag.Float64Var(&o.margin, "margin", -1, "the safety margin of the guard; below 0 leaves the default")
+	flag.Float64Var(&o.goRatio, "gomemlimit", 0, "set GOMEMLIMIT to this share of oomori.TotalMemory, as memlimit does; 0 leaves it")
+	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
+	flag.Parse()
+	if hits != "" {
+		o.hits = strings.Split(hits, ",")
+	}
+
+	if err := run(o); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(o options) error {
+	if o.goRatio > 0 {
+		total, err := oomori.TotalMemory()
+		if err != nil {
+			return err
+		}
+		debug.SetMemoryLimit(int64(o.goRatio * float64(total)))
+	}
+	var g oomori.Guard
+	if o.guard != "none" {
+		opts := []oomori.Option{oomori.WithInterval(o.interval)}
+		if o.margin >= 0 {
+			opts = append(opts, oomori.WithSafetyMargin(o.margin))
+		}
+		var err error
+		if g, err = oomori.New(opts...); err != nil {
+			return err
+		}
+		defer g.Close()
+	}
+	w, err := newWorkload(o, g)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("START workload=%s guard=%s workers=%d size=%d live=%d hold=%v duration=%v margin=%v gomemlimit=%d\n",
+		o.workload, o.guard, o.workers, o.size, o.live, o.hold, o.duration, o.margin, debug.SetMemoryLimit(-1))
+
+	return w.run()
+}
