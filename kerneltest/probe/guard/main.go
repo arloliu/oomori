@@ -33,7 +33,7 @@ func main() {
 	spinners := flag.Int("spinners", 0, "goroutines that only keep a processor busy, in the degraded mode")
 	size := flag.Int64("size", 16<<20, "bytes of one reservation in the burst mode")
 	hold := flag.Duration("hold", 10*time.Millisecond, "how long a filled buffer is kept in the burst mode")
-	free := flag.Bool("free", false, "turn on WithFreeOSMemory in the burst mode")
+	free := flag.Bool("free", true, "let the guard return free memory to the system in the burst mode; false sets WithoutFreeOSMemory")
 	limit := flag.Uint64("limit", 2<<30, "the bound and GOMEMLIMIT of the burst mode, in bytes; 0 sets neither")
 	shape := flag.String("shape", "bytes", "the live heap of the free mode: bytes, buffers of 1 MiB, or pointers, nodes of 64 bytes")
 	live := flag.Int64("live", 1<<30, "bytes of live heap in the free mode")

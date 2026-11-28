@@ -41,8 +41,8 @@ func runtimeSamples() []metrics.Sample {
 // The ticker is not the guard's own sampler: the two run at the same interval and are not aligned.
 func burst(interval, duration time.Duration, workers int, size int64, hold time.Duration, limit uint64, free bool) error {
 	opts := []oomori.Option{oomori.WithInterval(interval)}
-	if free {
-		opts = append(opts, oomori.WithFreeOSMemory())
+	if !free {
+		opts = append(opts, oomori.WithoutFreeOSMemory())
 	}
 	// A limit of 0 leaves GOMEMLIMIT unset and gives no bound, so the cgroup levels decide.
 	if limit > 0 {

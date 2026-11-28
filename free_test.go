@@ -58,9 +58,9 @@ func gapAfterCall(t *testing.T, h *harness, g *guard, want time.Duration) {
 	require.NoError(t, g.sample())
 }
 
-func TestFreeOSMemoryOffByDefault(t *testing.T) {
+func TestWithoutFreeOSMemory(t *testing.T) {
 	t.Parallel()
-	s := stuckGuard(t)
+	s := stuckGuard(t, WithoutFreeOSMemory())
 	g, w := s.g, s.w
 	for range 3 {
 		require.NoError(t, g.sample())
@@ -71,7 +71,7 @@ func TestFreeOSMemoryOffByDefault(t *testing.T) {
 
 func TestFreeOSMemoryOnceTheHeadWaitedTwoSamples(t *testing.T) {
 	t.Parallel()
-	s := stuckGuard(t, WithFreeOSMemory())
+	s := stuckGuard(t)
 	h, g := s.h, s.g
 
 	require.NoError(t, g.sample())
@@ -89,7 +89,7 @@ func TestFreeOSMemoryOnceTheHeadWaitedTwoSamples(t *testing.T) {
 
 func TestFreeOSMemorySpacedFromTheEndOfACallAndDoubled(t *testing.T) {
 	t.Parallel()
-	s := stuckGuard(t, WithFreeOSMemory())
+	s := stuckGuard(t)
 	h, g := s.h, s.g
 	require.NoError(t, g.sample())
 	require.NoError(t, g.sample())
@@ -104,7 +104,7 @@ func TestFreeOSMemorySpacedFromTheEndOfACallAndDoubled(t *testing.T) {
 
 func TestFreeOSMemoryGapStopsAtTwoMinutes(t *testing.T) {
 	t.Parallel()
-	s := stuckGuard(t, WithFreeOSMemory())
+	s := stuckGuard(t)
 	h, g := s.h, s.g
 	require.NoError(t, g.sample())
 	require.NoError(t, g.sample())
@@ -119,7 +119,7 @@ func TestFreeOSMemoryGapStopsAtTwoMinutes(t *testing.T) {
 
 func TestFreeOSMemoryGapResetsWhenTheHeadIsAdmitted(t *testing.T) {
 	t.Parallel()
-	s := stuckGuard(t, WithFreeOSMemory())
+	s := stuckGuard(t)
 	h, g, r, head := s.h, s.g, s.r, s.w
 	next := lineUp(t, t.Context(), g, 60)
 	require.NoError(t, g.sample())
@@ -148,7 +148,7 @@ func TestFreeOSMemoryGapResetsWhenTheHeadIsAdmitted(t *testing.T) {
 func TestFreeOSMemoryGapKeptWhenTheHeadGivesUp(t *testing.T) {
 	t.Parallel()
 	h := newHarness(100)
-	g := h.guard(t, WithInterval(100*time.Millisecond), WithFreeOSMemory())
+	g := h.guard(t, WithInterval(100*time.Millisecond))
 	g.seams.freeOS = func() {}
 	reserve(t, g, 100)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -173,7 +173,7 @@ func TestFreeOSMemoryGapKeptWhenTheHeadGivesUp(t *testing.T) {
 
 func TestFreeOSMemoryJudgedOnlyBySampleBegunAfterTheCall(t *testing.T) {
 	t.Parallel()
-	s := stuckGuard(t, WithFreeOSMemory())
+	s := stuckGuard(t)
 	h, g := s.h, s.g
 	require.NoError(t, g.sample())
 	require.NoError(t, g.sample())
@@ -198,7 +198,7 @@ func TestFreeOSMemoryJudgedOnlyBySampleBegunAfterTheCall(t *testing.T) {
 
 func TestFreeOSMemoryRunsApartFromTheSampler(t *testing.T) {
 	t.Parallel()
-	s := stuckGuard(t, WithFreeOSMemory())
+	s := stuckGuard(t)
 	h, g, w := s.h, s.g, s.w
 	entered, release := make(chan struct{}, 4), make(chan struct{})
 	g.seams.freeOS = func() {
@@ -227,7 +227,7 @@ func TestFreeOSMemoryRunsApartFromTheSampler(t *testing.T) {
 func TestFreeOSMemoryGapResetsWhenAWaiterBehindALargeOneIsAdmitted(t *testing.T) {
 	t.Parallel()
 	h := newHarness(100)
-	g := h.guard(t, WithInterval(100*time.Millisecond), WithFreeOSMemory())
+	g := h.guard(t, WithInterval(100*time.Millisecond))
 	g.seams.freeOS = func() {}
 	r := reserve(t, g, 100)
 	large := lineUp(t, t.Context(), g, 200)
@@ -248,4 +248,66 @@ func TestFreeOSMemoryGapResetsWhenAWaiterBehindALargeOneIsAdmitted(t *testing.T)
 	g.mu.Lock()
 	assert.Zero(t, g.freeGap)
 	g.mu.Unlock()
+}
+
+// roomGuard returns a guard on a host of 1000 with 50 available, interval 100 ms and stale age 1 s,
+// whose Go runtime holds heap objects of 100: less room than it could give back.
+func roomGuard(t *testing.T, opts ...Option) (*harness, *guard) {
+	t.Helper()
+	h := newHarness(1000)
+	h.reads.set(func(f *fakeReads) {
+		f.available = 50
+		f.rt.objects = 100
+	})
+	g := h.guard(t, append([]Option{WithInterval(100 * time.Millisecond)}, opts...)...)
+	g.seams.freeOS = func() {}
+
+	return h, g
+}
+
+func TestFreeOSMemoryWhenTheRoomIsLessThanWhatTheRuntimeCouldGiveBack(t *testing.T) {
+	t.Parallel()
+	h, g := roomGuard(t)
+	require.True(t, requested(g), "the first sample, in New, found 50 of room and 100 to give back")
+
+	// While the call runs no other is asked for.
+	require.NoError(t, g.sample())
+	assert.False(t, requested(g))
+
+	// The room grew: the gap stays the stale age.
+	h.clock.advance(10 * time.Millisecond)
+	g.freeOnce()
+	h.reads.set(func(f *fakeReads) { f.available = 60 })
+	gapAfterCall(t, h, g, time.Second)
+	assert.True(t, requested(g), "the room is still short, one stale age after the call ended")
+
+	// The room did not grow: the gap doubles.
+	g.freeOnce()
+	gapAfterCall(t, h, g, 2*time.Second)
+	assert.True(t, requested(g))
+}
+
+func TestFreeOSMemoryNotForTheRoomWhenEnoughOrLittleToGiveBack(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(f *fakeReads){
+		"room at least what could be given back": func(f *fakeReads) { f.available = 100 },
+		"less than a hundredth of the total":     func(f *fakeReads) { f.rt.objects, f.rt.heapFree = 5, 4 },
+	} {
+		h := newHarness(1000)
+		h.reads.set(func(f *fakeReads) {
+			f.available = 50
+			f.rt.objects = 100
+			set(f)
+		})
+		g := h.guard(t)
+		assert.False(t, requested(g), name)
+	}
+
+	_, g := roomGuard(t, WithoutFreeOSMemory())
+	assert.False(t, requested(g), "turned off")
+}
+
+func TestReclaimable(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, uint64(330), goRuntime{objects: 300, heapFree: 30}.reclaimable())
 }

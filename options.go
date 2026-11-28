@@ -46,7 +46,8 @@ type config struct {
 	threshold int64
 	// bound is the least bound of the options and the environment, and 0 when there is none.
 	bound uint64
-	// freeOS is true when the guard returns free memory to the system for a Reserve that waits.
+	// freeOS is true, unless WithoutFreeOSMemory turned it off,
+	// when the guard returns free memory to the system for a Reserve that waits or when the room runs short.
 	freeOS bool
 }
 
@@ -121,19 +122,23 @@ func WithLargeThreshold(bytes int64) Option {
 	}
 }
 
-// WithFreeOSMemory makes the guard call debug.FreeOSMemory once the first Reserve in line has waited through two published samples,
-// and then take a fresh sample.
-// A call starts no sooner than the stale age after the last one ended.
-// That gap doubles, up to two minutes, each time the Reserve a call ran for is still first in line after it,
-// and returns to the stale age once any Reserve in line is admitted.
+// WithoutFreeOSMemory stops the guard from calling debug.FreeOSMemory.
+//
+// By default the guard calls it in two cases, on a goroutine of its own, never the sampler's:
+// when the room left is less than what the Go runtime could give back,
+// that is the objects made since the last collection and the free heap it still holds;
+// and when the first Reserve in line has waited through two published samples.
 // Memory a program dropped but the runtime has not collected counts as used,
-// so without it a Reserve can wait until the runtime's next collection.
-// The call is a full collection that returns every free page; it runs on its own goroutine, never the sampler's.
-// Over a large live heap rich in pointers it keeps the processors busy for a second or more.
-// It is off by default.
-func WithFreeOSMemory() Option {
+// and the guard stops admitting before the heap grows enough for the runtime to collect it,
+// so without the calls the room stays used until the runtime's forced collection, about two minutes away.
+// A call starts no sooner than the stale age after the last one ended.
+// That gap doubles, up to two minutes, each time a call did not let in what it ran for,
+// and returns to the stale age once one does.
+// The call is a full collection that returns every free page;
+// over a large live heap rich in pointers it keeps the processors busy for a second or more.
+func WithoutFreeOSMemory() Option {
 	return func(c *config) error {
-		c.freeOS = true
+		c.freeOS = false
 
 		return nil
 	}
@@ -168,7 +173,7 @@ func WithMemoryLimitString(size string) Option {
 
 // configure applies the options over the defaults and the bound in the environment variable.
 func configure(env string, opts []Option) (config, error) {
-	c := config{interval: defaultInterval, parts: uint64(defaultMargin * partsPerUnit)}
+	c := config{interval: defaultInterval, parts: uint64(defaultMargin * partsPerUnit), freeOS: true}
 	var err error
 	if c.bound, err = envBound(env); err != nil {
 		return config{}, err

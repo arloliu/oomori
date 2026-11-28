@@ -218,7 +218,9 @@ oom() {
 	mkdir -p "$work/bin" "$work/out"
 	(cd "$here/../probe/oom" && CGO_ENABLED=0 go build -o "$work/bin/oom" .)
 	push "$work/bin/oom" "$here/oom.sh"
-	local name=${*// /-}
+	local IFS=-
+	local name="$*"
+	unset IFS
 	guest sudo bash oom.sh "$@" '2>&1' | tee "$work/out/oom-${name:-all}.txt"
 }
 

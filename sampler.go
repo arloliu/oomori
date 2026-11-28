@@ -29,7 +29,7 @@ func (g *guard) start() {
 			g.watch()
 		}
 	})
-	if g.cfg.freeOS {
+	if g.cfg.freeOS && g.seams.freeOS != nil {
 		g.done.Go(g.freeLoop)
 	}
 }
@@ -101,6 +101,7 @@ func (g *guard) sample() error {
 		// lastSuccess first, so publish knows when this sample began.
 		g.lastSuccess = began
 		g.publish(s.budget, took)
+		g.watchRoom(s)
 		g.last, g.lastErr, g.failures = s, nil, 0
 		g.state.Store(int32(StateHealthy))
 	}

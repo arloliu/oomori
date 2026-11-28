@@ -38,6 +38,7 @@ type options struct {
 	margin, goRatio    float64
 	hits               []string
 	freeEvery          time.Duration
+	guardFree          bool
 	cache              int64
 	watch              bool
 }
@@ -56,6 +57,7 @@ func main() {
 	flag.DurationVar(&o.interval, "interval", 100*time.Millisecond, "the sampling interval of the guard")
 	flag.Float64Var(&o.margin, "margin", -1, "the safety margin of the guard; below 0 leaves the default")
 	flag.Float64Var(&o.goRatio, "gomemlimit", 0, "set GOMEMLIMIT to this share of oomori.TotalMemory, as memlimit does; 0 leaves it")
+	flag.BoolVar(&o.guardFree, "guard-free", true, "let the guard return free memory to the system; false sets WithoutFreeOSMemory")
 	flag.DurationVar(&o.freeEvery, "free-on-reject", 0, "after a rejection, call debug.FreeOSMemory at most once in this long; 0 never does")
 	flag.Int64Var(&o.cache, "cache", 0, "before the workload, write a file of this many bytes and read it back, to fill the page cache")
 	flag.BoolVar(&o.watch, "watch", false, "print the guard's total, with the time in milliseconds since the epoch, whenever it changes")
@@ -82,6 +84,9 @@ func run(o options) error {
 	var g oomori.Guard
 	if o.guard != "none" {
 		opts := []oomori.Option{oomori.WithInterval(o.interval)}
+		if !o.guardFree {
+			opts = append(opts, oomori.WithoutFreeOSMemory())
+		}
 		if o.margin >= 0 {
 			opts = append(opts, oomori.WithSafetyMargin(o.margin))
 		}

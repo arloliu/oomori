@@ -126,6 +126,10 @@ type guard struct {
 	// until a sample begun after the call shows whether it still waits.
 	freeing bool
 	freeFor *waiter
+	// forRoom is true when the last call ran because the room ran short, with roomAtCall the available amount then,
+	// until a sample begun after the call shows whether the room grew.
+	forRoom    bool
+	roomAtCall int64
 	// lastFree is when the last call to return memory ended; the next waits freeGap after it, or the stale age when 0.
 	lastFree time.Time
 	freeGap  time.Duration

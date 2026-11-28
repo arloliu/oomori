@@ -21,6 +21,19 @@ type goRuntime struct {
 	total uint64
 	// released is the heap memory the runtime has given back to the system.
 	released uint64
+	// objects is the heap memory held by objects, live or not yet collected.
+	objects uint64
+	// heapFree is heap memory the runtime holds free and has not given back to the system.
+	heapFree uint64
+}
+
+// reclaimable is the most a collection and a return of free memory could give back to the system:
+// every heap object and the free heap the runtime still holds.
+// Which objects are garbage is known only after a collection;
+// one live at the last collection and dropped since reads as live until the next,
+// so the live heap of the last collection cannot be subtracted.
+func (r goRuntime) reclaimable() uint64 {
+	return r.objects + r.heapFree
 }
 
 // sampled is everything one sample computed, kept for the statistics.
@@ -33,6 +46,8 @@ type sampled struct {
 	goRoom    uint64
 	goLimited bool
 	budget    int64
+	// reclaimable is what the Go runtime could give back, as goRuntime.reclaimable says.
+	reclaimable uint64
 }
 
 // margin returns total × parts / 1000000, rounded down, without an intermediate value that could overflow.
@@ -56,7 +71,7 @@ func (r goRuntime) headroom() (uint64, bool) {
 
 // compute returns what a sample yields from its readings and the margin in parts per million.
 func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
-	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable()}
+	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable(), reclaimable: rt.reclaimable()}
 	s.goRoom, s.goLimited = rt.headroom()
 	room := s.raw
 	if s.goLimited {
