@@ -26,7 +26,8 @@
 #            printing its memory.pressure
 # retain     buffers kept under GOMEMLIMIT, alone and beside a sibling, GOGC 100 and off; then a kept share that fits
 # fixcost    the fitting burst, the paced steady load and the burst that does not fit, for one rule of the guard
-# frag       96 MiB kept beside 96 MiB of free heap, in pieces of 256 KiB or in one run, then one request of 80 MiB
+# frag       96 MiB kept beside 96 MiB of free heap, in pieces of 256 KiB or in one run, then one request of 80 MiB;
+#            then 128 MiB beside 128 MiB in 512 MiB, where the guard makes no call before a request of 270 MiB
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -321,6 +322,12 @@ frag() {
 		many "frag gomemlimit=0 interleave=$il guard=enforce guard_free=false" 256M -workload frag -guard enforce -guard-free=false \
 			-live 100663296 -size 262144 -request 83886080 -interleave="$il"
 	done
+	# In 512 MiB, 128 MiB kept beside 128 MiB free: the room exceeds what the heap could give back, so the guard makes no call,
+	# and a request of 270 MiB fits the room only if the free heap holds it.
+	for il in true false; do
+		many "frag limit=512M gomemlimit=0 interleave=$il guard=enforce" 512M -workload frag -guard enforce \
+			-live 134217728 -size 262144 -request 283115520 -interleave="$il"
+	done
 }
 
 # The container has a cgroup namespace of its own, the default on cgroup v2, so the slice's limit is not visible in it.
@@ -353,7 +360,7 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,30s/^# \?//p' "$0" >&2
+	sed -n '7,31s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
