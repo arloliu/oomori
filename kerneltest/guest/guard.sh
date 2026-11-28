@@ -3,12 +3,14 @@
 # Each run is a transient systemd scope with a memory limit, so the guard reads a cgroup with a limit,
 # on cgroup v1 and v2 alike.
 #
-# Usage: guard.sh [cost] [burst] [stall] [degraded]; with no argument, all four in that order.
+# Usage: guard.sh [cost] [burst] [stall] [degraded] [rename]; with no argument, the first four in that order.
 #
 # cost      the processor time of a guard alone, at 100 ms and 250 ms, beside a control without a guard
 # burst     reservations of 1, 16 and 64 MiB in 4 and 16 goroutines, at both intervals, 15 s each
 # stall     16 goroutines of 64 MiB for 150 s, with WithFreeOSMemory off and on, with GOMEMLIMIT and with the cgroup limit only
 # degraded  one hour of load, both intervals side by side
+# rename    the guard's own cgroup replaced under the same path while it runs:
+#           renamed away on cgroup v1, removed and made again on cgroup v2, and the process moved into the new one
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -75,12 +77,53 @@ degraded() {
 	grep -v '^progress' "$dir/degraded-100ms.txt" "$dir/degraded-250ms.txt"
 }
 
+# rename: the scope has 384 MiB; the cgroup that replaces it has 320 MiB, so what the guard reads tells the two apart.
+rename() {
+	local out=$dir/rename-watch.txt pid cg base
+	# shellcheck disable=SC2024 # the file is the user's, beside the script
+	sudo systemd-run --scope --quiet --unit oomori-rename -p MemoryMax=384M -p MemoryLimit=384M \
+		"$probe" -mode watch -duration 12s >"$out" 2>&1 &
+	until grep -q READY "$out" 2>/dev/null; do sleep 0.1; done
+	pid=$(pgrep -f "^$probe -mode watch")
+	if grep -q '^0::' "/proc/$pid/cgroup" && [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+		cg=/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/$pid/cgroup")
+		base=memory.max
+	else
+		cg=/sys/fs/cgroup/memory$(sed -n 's/^[0-9]*:memory://p' "/proc/$pid/cgroup")
+		base=memory.limit_in_bytes
+	fi
+	echo "cgroup $cg, $(cat "$cg/$base")"
+	sleep 3
+	if sudo mv "$cg" "$cg.old" 2>&1; then
+		echo "renamed to $cg.old; a new cgroup made under the name, and the process moved into it"
+		sudo mkdir "$cg"
+		echo 335544320 | sudo tee "$cg/$base" >/dev/null
+		echo "$pid" | sudo tee "$cg/cgroup.procs" >/dev/null
+		sleep 3
+		echo "the old cgroup removed"
+		sudo rmdir "$cg.old"
+	else
+		echo "the rename was refused; the cgroup is removed and made again, and the process moved back into it"
+		# The root, since cgroup v2 keeps processes out of a cgroup whose children have controllers.
+		echo "$pid" | sudo tee "${cg%%/system.slice/*}/cgroup.procs" >/dev/null
+		# systemd removes the scope once it is empty, and may already have.
+		sudo rmdir "$cg" 2>/dev/null || echo "systemd had removed it"
+		sudo mkdir "$cg"
+		echo 335544320 | sudo tee "$cg/$base" >/dev/null
+		echo "$pid" | sudo tee "$cg/cgroup.procs" >/dev/null
+	fi
+	grep '' "/proc/$pid/cgroup" | grep -E '^0::|memory'
+	wait
+	cat "$out"
+	sudo rmdir "$cg" 2>/dev/null || true
+}
+
 describe
 parts=("$@")
 [ ${#parts[@]} -gt 0 ] || parts=(cost burst stall degraded)
 for p in "${parts[@]}"; do
 	case $p in
-	cost | burst | stall | degraded) ;;
+	cost | burst | stall | degraded | rename) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
