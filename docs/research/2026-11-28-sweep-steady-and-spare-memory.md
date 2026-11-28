@@ -7,7 +7,9 @@
 - cgroup: v1 in the hybrid layout on 5.4, v2 on 6.8; Docker 26.1.3 on 5.4 and 29.1.3 on 6.8
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revisions: the current rule at `59a3a4a`, which returns free memory by default since `f39e429`;
-  the prototype at `7ab819a` on the branch `exp/q6-reclaim`, the current rule with one change, below
+  the prototype at `7ab819a` on the branch `exp/q6-reclaim`, the current rule with one change, below;
+  the second two-process run at `a4c76e7` and `64ef216`, the same rules with the shares added to the part;
+  the pressure part again at `10cdd13`, which counts its kills
 
 ## Questions
 
@@ -125,6 +127,8 @@ beside the sibling the cgroup is the tighter term, and it does not see the unwri
 In all 3 runs on 6.8, `memory.pressure` read `some` and `full` at 0 with a stall total of 0
 from the start to the last reading, 5 s in at 251 MiB held and `memory.current` at 254 MiB;
 the container was killed then.
+Run again with the kills counted, each of 3 more runs ended with `docker run` exiting 137 and `oom_kill` up by 1,
+and again no reading above 0.
 With no swap and nothing but anonymous memory, the kernel has nothing to reclaim, does not stall, and kills.
 
 ### The prototype on the parts of the kill-rate report
@@ -150,6 +154,10 @@ The burst was admitted at 158 and 319 to 326 MiB/s under the prototype, against 
 | 5.4 | 0 of 20, 78 | 0 of 20, 145 |
 
 With the default margin and no `GOMEMLIMIT`, the same pair was killed in 1 to 12 of 20 runs.
+Fewer admissions do not explain it:
+on 5.4 the prototype let the pair through at 142 MiB/s without shares, killing 7 of 20,
+and at 145 MiB/s with them, killing none.
+In every run with shares, each probe's guard named the Go runtime as its tightest term.
 Each guard's Go runtime layer counts only its own process, so neither can admit past its share whatever the other does;
 the two shares, 80% of the limit, leave the rest for memory the Go runtime does not count.
 The margin of 5% is of the limit, not of the share:
@@ -159,7 +167,7 @@ with the default of 20%, each process could admit at most 20% of the limit.
 
 1. Under the current rule no pair of the sweep passes the gate on false rejections:
    60% to 90% of the fitting burst is rejected without need.
-   Under the prototype, `GOMEMLIMIT` at 80% or 85% with a margin of 10% or 15%, and 85% with 20%,
+   Under the prototype, `GOMEMLIMIT` at 80% or 85% with a margin of 10% or 15%, 85% with 20% and 75% with 10%,
    pass both gates on both kernels.
 2. Under the current rule the steady load fails both gates; under the prototype it passes both with a margin of 20%.
    A margin of 50% fails the gate under either rule, so the metric can fail.

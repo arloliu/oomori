@@ -344,9 +344,10 @@ These follow from the visibility table and go into the user documentation.
   `TryReserve` bounds what one process admits within one of its own intervals by its budget;
   `CanAllocate` holds nothing, so a path that only asks admits any amount within an interval, and its peak counts in full.
   Each process runs its own sampler, so the cost of sampling grows with the number of processes.
-  Two guarded processes bursting in one scope of 256 MiB were killed in 12 of 20 runs on 5.4 and in none on 6.8,
-  once the guard returned free memory by default: a call lowers the usage both guards read, and both admit into it
-  ([measured](research/2026-11-28-oom-kill-rates.md)).
+  Two guarded processes bursting in one scope of 256 MiB were killed in 12 of 20 runs on 5.4, twice,
+  and in 0 and 1 of 20 on 6.8, once the guard returned free memory by default:
+  a call lowers the usage both guards read, and both admit into it
+  ([measured](research/2026-11-28-oom-kill-rates.md), [again](research/2026-11-28-sweep-steady-and-spare-memory.md)).
   A share of the limit for each process, set as its `GOMEMLIMIT`, bounds each one without coordination,
   because the Go runtime layer counts only the process's own memory:
   what the runtime has mapped, written or not, less what it released.
