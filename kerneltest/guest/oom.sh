@@ -316,6 +316,11 @@ frag() {
 			done
 		done
 	done
+	# The guard returns the free heap before the request when it may; without the calls the free heap stays.
+	for il in true false; do
+		many "frag gomemlimit=0 interleave=$il guard=enforce guard_free=false" 256M -workload frag -guard enforce -guard-free=false \
+			-live 100663296 -size 262144 -request 83886080 -interleave="$il"
+	done
 }
 
 # The container has a cgroup namespace of its own, the default on cgroup v2, so the slice's limit is not visible in it.
