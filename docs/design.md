@@ -799,6 +799,10 @@ below the heap size at which the runtime would collect, with `GOMEMLIMIT` unset 
 so dropped buffers stay in the heap; a burst in a scope of 256 MiB was admitted about 8 times in 5 s
 ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 `runtime.GC()` alone does not help: the memory it collects stays mapped as heap free.
+Since the spare memory counts as room,
+a waiting `Reserve` with `GOMEMLIMIT` set no longer stalls without the calls below;
+with a cgroup limit only it still does
+([measured](research/2026-11-28-guard-with-spare-memory.md) on 5.4 and 6.8).
 So the guard calls `debug.FreeOSMemory()` in two cases, by the owner's decision on by default,
 on a goroutine of its own so that a long collection never holds a sample back, and then asks for a fresh sample:
 
@@ -1019,10 +1023,8 @@ and plan 003 implements that.
     and nothing where `GOMEMLIMIT` is, since the runtime counts what it mapped
     ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
 
-Plan 004 may change the rule for the Go runtime layer, the margin's base, the stale age,
-the threshold and the re-resolution rule.
-After any such change the verification of plan 003 is run again.
-It may not shorten how long an amount stays in `held`.
+Plan 004 changed the rule for the Go runtime layer, and the verification of plan 003 was run again
+([measured](research/2026-11-28-guard-with-spare-memory.md) on 5.4 and 6.8).
 
 ## Decisions made in review
 

@@ -1,6 +1,6 @@
 # 004 — Out-of-memory experiments and default parameters
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -73,9 +73,11 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 - [x] Anonymous memory growing towards an ancestor's limit that the container cannot read, on cgroup v2:
       how far `memory.pressure` rises before the kill, and whether that is early enough to reject on.
       Same report: it stays at 0 until the kill.
-- [ ] Settle the open questions on double counting, reclaimable garbage, path re-resolution, the margin's base
+- [x] Settle the open questions on double counting, reclaimable garbage, path re-resolution, the margin's base
       and the threshold for a large allocation.
-- [ ] Write the research reports;
+      Settled in `docs/design.md`; the spare memory counts as room, by the owner's decision,
+      and plan 003's runs on the target kernels hold with it ([report](../research/2026-11-28-guard-with-spare-memory.md)).
+- [x] Write the research reports;
       put the chosen defaults and the measured blind spots in `docs/design.md` and `README.md`.
 
 ## Verification
@@ -103,4 +105,28 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
 
 ## Outcome
 
-Filled in when the plan is done.
+Measured on 5.4 and 6.8, and decided by the owner:
+
+- The guard counts the Go runtime's spare memory as room:
+  its free heap, and with `GOMEMLIMIT` set the objects made since the last collection.
+  Without it a fitting burst was rejected without need 60% to 90% of the time;
+  with it, at most 21%, and a steady load paced under its limit kept all of its throughput.
+- It returns free memory to the system by default when the room runs short,
+  which raised a burst's admissions about five times.
+- Defaults: a margin of 20% of the total, kept; `GOMEMLIMIT` at 85% as the README's example;
+  no threshold for a large reservation; `memory.pressure` is not used.
+- Gates: every unguarded burst was killed and no guarded one on 6.8, 2 in 100 on 5.4;
+  a tighter parent on the host is used; a lowered limit and a move are followed within one interval.
+- Blind spots, measured: a parent's limit in a cgroup v2 container, a sibling's usage,
+  memory released before it was written, and several processes in one cgroup.
+  Two processes failed the gate, up to 12 of 20 killed;
+  by the owner's decision each process takes its own share of `GOMEMLIMIT` with a small margin,
+  which was never killed in 80 runs, and there is no coordination across processes.
+- Not looked at: why counting the spare memory admits a burst that does not fit about 18% more slowly,
+  and why two processes differ between the kernels.
+
+Research files:
+
+- [kill rates with and without the guard](../research/2026-11-28-oom-kill-rates.md)
+- [margin sweep, steady load and the spare memory](../research/2026-11-28-sweep-steady-and-spare-memory.md)
+- [the guard with the spare memory counted](../research/2026-11-28-guard-with-spare-memory.md)
