@@ -206,6 +206,31 @@ func TestLevelsCgroupV1(t *testing.T) {
 	})
 }
 
+// A cgroup v1 directory renamed away, a new one made under its name and the process moved into it:
+// the path is the same, the kept directory names the old cgroup, and its tasks no longer lists the process.
+func TestLevelsCgroupV1RenamedUnderTheSamePath(t *testing.T) {
+	t.Parallel()
+	stat := "total_inactive_file 0\nhierarchical_memory_limit 536870912\n"
+	tr := cgrouptest.New(t, v1Path, v1Mount).On("/cg", 49)
+	tr.V1Level("/cg", noLimit, "3221225472", "total_inactive_file 0\nhierarchical_memory_limit "+noLimit+"\n")
+	tr.V1Level("/cg/a", "536870912", "419430400", stat).V1Level("/cg/a/b", noLimit, "104857600", stat)
+	tg := newTreeGuard(t, tr)
+	require.Equal(t, int64(112)*mib, tg.Available())
+
+	require.NoError(t, os.Rename(tr.Path("/cg/a/b"), tr.Path("/cg/a/b.old")))
+	tr.V1Level("/cg/a/b", "67108864", "0", "total_inactive_file 0\nhierarchical_memory_limit 67108864\n")
+	tr.File("/cg/a/b.old/tasks", "1\n")
+	require.NoError(t, tg.sample())
+	assert.Equal(t, 2, tg.resolutions())
+	assert.Equal(t, int64(64)*mib, tg.Available(), "the new cgroup is read")
+	assert.Equal(t, "/a/b", tg.Stats().Tightest)
+
+	// The process is in neither: the sample fails after its one resolution.
+	tr.File("/cg/a/b/tasks", "1\n")
+	require.ErrorIs(t, tg.sample(), cgroup.ErrNotMember)
+	assert.Equal(t, 3, tg.resolutions())
+}
+
 func TestLevelsFailedSampleInstallsNothing(t *testing.T) {
 	t.Parallel()
 	tr := newV2Tree(t)

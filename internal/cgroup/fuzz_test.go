@@ -142,3 +142,19 @@ func FuzzParseControllers(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParseTasks(f *testing.F) {
+	f.Add([]byte("1\n7\n"))
+	f.Add([]byte(""))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		found, err := ParseTasks(bytes.NewReader(data), 7)
+		if len(data) > maxTasks {
+			require.Error(t, err)
+		}
+		if found {
+			require.NoError(t, err)
+			require.Contains(t, "\n"+string(data), "\n7")
+		}
+	})
+}

@@ -342,6 +342,7 @@ func TestResolveCoveredFile(t *testing.T) {
 		{1, "memory.usage_in_bytes", "0\n"},
 		{1, "memory.stat", "total_inactive_file 999999999\nhierarchical_memory_limit 9223372036854771712\n"},
 		{1, "memory.use_hierarchy", "0\n"},
+		{1, "tasks", "1\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
@@ -497,6 +498,17 @@ func TestResolveLevelFilesV1(t *testing.T) {
 			require.Error(t, err, "%s/%s", dir, file)
 		}
 	}
+
+	// tasks is read for the process's own level only.
+	for _, dir := range []string{"/cg", "/cg/a"} {
+		tr := v1Tree(cgrouptest.New(t, v1Path, v1Mount), "/cg").On("/cg", 49)
+		rm(t, tr, dir+"/tasks")
+		mustResolve(t, tr)
+	}
+	tr := v1Tree(cgrouptest.New(t, v1Path, v1Mount), "/cg").On("/cg", 49)
+	rm(t, tr, "/cg/a/b/tasks")
+	_, err := Resolve(tr)
+	require.Error(t, err)
 }
 
 // A mount ID that cannot be read fails the resolution.

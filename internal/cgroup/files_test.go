@@ -193,6 +193,22 @@ func TestParseControllers(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestParseTasks(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]bool{"": false, "1\n": false, "7\n": true, "1\n7\n9\n": true, "1\n9": false} {
+		got, err := ParseTasks(strings.NewReader(text), 7)
+		require.NoError(t, err, "%q", text)
+		require.Equal(t, want, got, "%q", text)
+	}
+	for _, text := range []string{"\n", "7\n\n", "x\n", "0\n", "-7\n", " 7\n", "1\n7 \n"} {
+		_, err := ParseTasks(strings.NewReader(text), 7)
+		require.Error(t, err, "%q", text)
+	}
+	_, err := ParseTasks(strings.NewReader(strings.Repeat("1234567\n", maxTasks/8+1)), 7)
+	require.ErrorIs(t, err, errTooLarge)
+}
+
 // Each input is valid but for its size:
 // spaces and names that repeat for cgroup.controllers, lines of another key for memory.stat,
 // and for the files of one value a text that is valid once it is cut at the bound.
