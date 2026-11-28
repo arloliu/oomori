@@ -38,8 +38,8 @@ Depends on [004-oom-experiments-and-defaults.md](004-oom-experiments-and-default
 - [x] One large allocation against a free heap of enough bytes, fragmented and not.
 - [x] Two processes under cgroup v1 and v2 on one kernel.
 - [ ] The rule chosen, its tests, the design and the README; plan 003's runs again if the rule changes.
-  The free heap alone is in place, with its tests, the design and the README;
-  it fails the gate on false rejections, so the rule, the default pair and plan 003's runs wait for the owner.
+  In place: the free heap alone, and only where the Go runtime layer binds first, with its tests, the design and the README;
+  it fails the gate on false rejections, so the rule, the default pair, plan 003's runs and the larger samples wait for the owner.
 
 ## Verification
 

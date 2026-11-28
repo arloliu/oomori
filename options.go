@@ -136,8 +136,6 @@ func WithLargeThreshold(bytes int64) Option {
 // and returns to the stale age once one does.
 // The call is a full collection that returns every free page;
 // over a large live heap rich in pointers it keeps the processors busy for a second or more.
-// Without the calls, a free heap in pieces still counts as room,
-// and one allocation larger than any piece makes the runtime map more than the guard counted.
 func WithoutFreeOSMemory() Option {
 	return func(c *config) error {
 		c.freeOS = false

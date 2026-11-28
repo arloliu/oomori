@@ -10,7 +10,9 @@
 - Revisions: the rule of plan 004 at `5037cbe`;
   the free heap alone at `ff14f8a` on the branch `exp/spare-heapfree`, the same rule as `81885aa`;
   no spare at `93b6823` on the branch `exp/spare-none`;
-  the free heap in pieces at `cb7d813` and `4621d18`, and two processes at `4621d18`
+  the free heap in pieces at `cb7d813` and `4621d18`, and two processes at `4621d18`, all under the free heap alone;
+  the free heap in pieces in 512 MiB, and by which term binds, at `10ebb54` under the free heap alone
+  and with `feb8f7b` under the free heap counted only where the Go runtime layer binds first
 
 ## Questions
 
@@ -22,6 +24,7 @@ Plan 006:
 3. Does a free heap of enough bytes hold one large allocation when it is in pieces?
 4. Two guarded processes in one cgroup were killed far more often on 5.4 than on 6.8 in plan 004:
    is it the kernel or the version of cgroup?
+5. Where can a free heap in pieces count as room?
 
 ## Method
 
@@ -42,6 +45,14 @@ Plan 006:
   The dropped pieces lie between the kept ones, or all after them;
   `GOMEMLIMIT` unset and at 85%; without the guard and enforcing, under the free heap alone;
   enforcing also with `WithoutFreeOSMemory`; 20 runs each.
+  Then, in a scope of 512 MiB with `GOMEMLIMIT` unset, 128 MiB beside 128 MiB, and one request of 270 MiB:
+  the room exceeds what the heap could give back, so the guard makes no call to return memory before it.
+- By which term binds: a request larger than the cgroup's room that only the free heap makes fit, enforcing, 20 runs each.
+  In a scope of 512 MiB with `GOMEMLIMIT` at 85% and `WithoutFreeOSMemory`, 190 MiB beside 190 MiB and a request of 135 MiB,
+  where the Go runtime layer binds first;
+  beside the sibling with `GOMEMLIMIT` at 90% of 512 MiB and a margin of 5%, 64 MiB beside 64 MiB and a request of 150 MiB,
+  where the cgroup binds first.
+  Each under the free heap alone, on 6.8 only, and under the free heap counted only where the Go runtime layer binds first, on both kernels.
 - Two processes: the part of the kill-rate report under the free heap alone, 50 runs each,
   on each kernel under its own version of cgroup and under the other one.
   The other version ran on a copy-on-write overlay of the same guest's disk,
@@ -58,23 +69,26 @@ Kills, of 20 runs on 6.8 and on 5.4:
 | 100, own scope | 20, 20 | 0, 0 | 0, 0 | 0, 0 |
 | 100, beside the sibling | 20, 20 | 0, 0 | 0, 0 | 0, 0 |
 | off, own scope | 20, 20 | 11, 9 | 0, 0 | 0, 0 |
-| off, beside the sibling | 20, 20 | 14, 9 | 0, 0 | 0, 0 |
+| off, beside the sibling | 20, 20 | 14, 12 | 0, 0 | 0, 0 |
 
-Under plan 004's rule with `GOGC` off, 43 of 80 guarded runs were killed, 54%, with a one-sided 95% upper bound of 63%.
+Under plan 004's rule with `GOGC` off, 46 of 80 guarded runs were killed, 58%, with a one-sided 95% upper bound of 67%.
 Under the free heap alone none of 160 guarded runs was killed, an upper bound of 1.9%, and the same under no spare.
-On 6.8 beside the sibling the kernel killed the sibling and the probe exited with 143; on 5.4 it killed the probe.
+Beside the sibling on 6.8 the kernel killed the sibling and the probe exited with 143;
+on 5.4 it killed both in 9 runs and the sibling alone in 3.
 A rejection before the first collection showed why:
 `/gc/heap/live` read 0, the heap held 181 MB of objects, all kept,
 and the guard counted them as spare, with a budget of 183 MB in a scope of 256 MiB.
 With `GOGC` at 100 the runtime collected often enough in this load that `live` stayed close to the kept heap;
 the runs started from an empty heap, so they do not show the rule safe with a large live heap and `GOGC` at 100.
-Guarded runs that lived kept 172 to 175 MiB by the end under every rule, and were admitted at 30 to 35 MiB/s.
+Guarded runs kept 145 to 175 MiB by their last report under every rule, and were admitted at 30 to 35 MiB/s;
+under plan 004's rule on 5.4, a probe whose sibling had been killed went on to keep 501 MiB.
 
 The kept share that fits never reached the budget: no rule rejected a request, and no run was killed.
 
 ### Cost
 
-False rejections of the fitting burst, as a share of its requests, and the paced steady load, on 6.8 and 5.4:
+False rejections of the fitting burst, as a share of its requests, and the paced steady load, on 6.8 and 5.4;
+this batch and the sweep below are separate runs of 10, and their cells at 85% differ by up to 3.4 points:
 
 | Case | No spare | Free heap alone | Plan 004's rule, from its report |
 |---|---|---|---|
@@ -129,6 +143,33 @@ the free heap read 0 and 104 MB was released, so the usage grew by the 84 MB the
 Without those calls the free heap in pieces counted as room, the request was admitted, the runtime mapped more,
 and all 40 runs were killed, an over-admission of the whole request.
 
+In 512 MiB, where the guard made no call, the free heap in pieces made the request of 270 MiB fit the room:
+it was admitted and every one of the 40 runs was killed;
+in one run it was admitted too, the free heap held 128 MiB of it, and none was killed.
+
+### Where the free heap in pieces counts
+
+Kills, of 20 runs on 6.8 and on 5.4, the free heap in pieces; in one run, none was killed in any cell:
+
+| Case | Free heap alone | Counted only where the Go runtime binds first |
+|---|---|---|
+| 512 MiB, `GOMEMLIMIT` unset, no call | 20, 20 | 0, 0 |
+| 256 MiB, `GOMEMLIMIT` unset, `WithoutFreeOSMemory` | 20, 20 | 0, 0 |
+| beside the sibling, `GOMEMLIMIT` at 90%: the cgroup binds first | 20, not run | 0, 0 |
+| 512 MiB, `GOMEMLIMIT` at 85%, `WithoutFreeOSMemory`: the runtime binds first | 0, not run | 0, 0 |
+
+Where the Go runtime layer bound first, the request was admitted against the free heap in every run,
+and the usage grew by 52 MB, which is `GOMEMLIMIT` less what the runtime had mapped and not released:
+the runtime returned the rest of the pieces before it grew past its limit.
+The pieces without a guard at 85% above grew the same way, by `GOMEMLIMIT` less what was mapped.
+Where the cgroup bound first, or `GOMEMLIMIT` was unset, the second rule did not count the free heap:
+with the calls on, the room was less than the heap could give back, the guard returned the free heap,
+and then admitted the request against the room that left, in every run;
+with `WithoutFreeOSMemory`, it rejected the request.
+Under the second rule the cost runs gave 12% false rejections of the fitting burst at a margin of 10% and 28% at 20%, on both kernels,
+the paced steady load 49 MiB/s and 49% false rejections in shadow,
+and the burst that does not fit, with `GOMEMLIMIT` unset, 192 MiB/s, as under no spare.
+
 ### Two processes
 
 Kills of the two processes in one scope of 256 MiB, of 50 runs, with the one-sided 95% bounds:
@@ -150,18 +191,22 @@ With the shares none of the 200 runs was killed, an upper bound of 1.5%.
 
 1. Plan 004's rule over-admits a heap that keeps what it allocates:
    with `GOGC` off, `live` stays 0 until the first collection, every kept object counts as spare,
-   and 54% of the guarded runs were killed.
+   and 58% of the guarded runs were killed.
    It was not shown safe with `GOGC` at 100 either, only not killed from an empty heap.
 2. The free heap alone and no spare kill no run of this growth.
    The free heap alone costs much of what plan 004's rule had removed:
    no pair of the sweep passes the gate on false rejections, and the paced steady load gets a quarter of its throughput,
    bound by the least gap between two calls to return memory.
-3. A free heap in pieces does not hold one large allocation.
-   The guard was not over-admitted by it here only because it returned the free heap before the request,
-   or because `GOMEMLIMIT` left too little room to admit it;
-   with `WithoutFreeOSMemory` and `GOMEMLIMIT` unset, every run was over-admitted by the whole request and killed.
+3. A free heap in pieces does not hold one large allocation, and counted as room everywhere it kills with the guard's defaults:
+   every run was killed where the room exceeded what the heap could give back, so that no call returned it,
+   with `GOMEMLIMIT` unset, beside a sibling where the cgroup binds first, and with `WithoutFreeOSMemory`.
 4. Two guarded processes in one cgroup are killed in 36% to 48% of runs on 5.4 and 2% to 6% on 6.8, under either version of cgroup.
    Neither passes the gate of 5% with confidence; with each process's share of `GOMEMLIMIT`, none of 200 was killed.
+5. Where the Go runtime layer, without the spare, leaves no more room than the kernel,
+   the runtime returns the pieces before it passes `GOMEMLIMIT`, and the free heap can count as room:
+   none of 80 runs was killed.
+   Counting it only there closes every kill path measured here, at the cost of the free heap alone where `GOMEMLIMIT` binds,
+   and of no spare elsewhere.
 
 ## Limits
 
@@ -170,5 +215,7 @@ With the shares none of the 200 runs was killed, an upper bound of 1.5%.
 - The kept share that fits never reached the budget, so it judged no rule.
 - The gap of the calls to return memory was looked at on the development machine only, in one run.
 - Pieces of 256 KiB only, and one request of 80 MiB.
+- Two processes ran under the free heap alone; without `GOMEMLIMIT` the rule now in place counts no spare, and they were not run again.
+- `GOMEMLIMIT` is soft: a live heap above it makes the runtime grow past it, which the rule now in place assumes it does not.
 - The overlay guests differ from the clean ones only in the kernel's command line;
   the cause of the difference between the kernels was not looked at.

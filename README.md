@@ -84,7 +84,8 @@ no file read, no system call, no lock, no allocation.
 A released amount comes back on the next sample that began after the release,
 so the kernel has seen the memory charged by then.
 `Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
-The free heap the Go runtime holds counts as room, since the runtime reuses it before it asks the system for more.
+Where `GOMEMLIMIT` leaves less room than the cgroup, the free heap the Go runtime holds counts as room,
+since the runtime reuses it or returns it before it passes the limit.
 Dropped buffers still count as used until the runtime collects them,
 and the guard can stop admitting before the heap grows enough for the runtime to do so.
 So the guard calls `debug.FreeOSMemory` itself, on a goroutine of its own:
