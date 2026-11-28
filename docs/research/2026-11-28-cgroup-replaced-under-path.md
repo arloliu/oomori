@@ -6,6 +6,8 @@
 - cgroup: v1 in the hybrid layout on 5.4, v2 on 6.8
 - Go: 1.26.8, the probe built without cgo and copied in
 
+Superseded in part: the guard now checks on cgroup v1 that its own level still holds the process, and follows the new cgroup, as [2026-11-28-guard-follows-a-renamed-cgroup.md](2026-11-28-guard-follows-a-renamed-cgroup.md) measures.
+
 ## Questions
 
 A guard reads `/proc/self/cgroup` on every sample and resolves the levels again only when the path changes

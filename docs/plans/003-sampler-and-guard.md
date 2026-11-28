@@ -1,6 +1,6 @@
 # 003 — Sampler, reservations and the guard's query path
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -283,4 +283,46 @@ Starting gates, adjusted to what is measured with the reason recorded:
 
 ## Outcome
 
-Filled in when the plan is done.
+Built: the guard of `docs/design.md`, from `New` to `Close`:
+one atomic available amount behind `Available`, `CanAllocate` and `TryReserve`;
+a sampler that reads the cgroup levels, the machine and the Go runtime and publishes complete samples only;
+the states and the stale policy; `Reserve`, its line and its slow path for a large size; `Stats`;
+and `WithFreeOSMemory`, whose calls are spaced by what the last one did.
+The probes `kerneltest/probe/guard` and `kerneltest/probe/samplecost` measure it, on the development machine and on both guests.
+
+Research files:
+
+- [sample cost by the level of checking](../research/2026-11-26-sample-cost-by-check-level.md) and
+  [on the target kernels](../research/2026-11-26-sample-cost-target-kernels.md):
+  checking the mounts once costs about half the stricter rule, and cost does not decide.
+- [the mount ID and kept descriptors](../research/2026-11-26-mount-id-and-kept-descriptors.md):
+  what a kept descriptor and a reopened file read under a mount placed later.
+- [the sampler's cost and failures](../research/2026-11-27-sampler-cost-and-failures.md),
+  [the interval](../research/2026-11-27-sampling-interval-cost.md) and
+  [the guard on the target kernels](../research/2026-11-27-guard-on-target-kernels.md):
+  no sample failed in an hour of load; the owner kept 100 ms and a stale age of 10 intervals.
+- [the Go runtime under bursts](../research/2026-11-27-go-runtime-under-bursts.md),
+  [`debug.FreeOSMemory`](../research/2026-11-27-free-os-memory.md) and
+  [over a large heap](../research/2026-11-27-free-os-memory-large-heap.md):
+  dropped buffers stall a waiting `Reserve` for about two minutes, which `WithFreeOSMemory` ends.
+- [admission design alternatives](../research/2026-11-27-admission-design-alternatives.md).
+- [the resolver held between its steps](../research/2026-11-28-resolver-held-between-steps.md):
+  the three rules that rested on unit tests hold on both kernels.
+- [the mount observer](../research/2026-11-28-mount-observer.md):
+  no change of the cgroup mounts in an hour of operations in any environment, so checking once stays.
+- [a cgroup replaced under its path](../research/2026-11-28-cgroup-replaced-under-path.md),
+  [the guard following it](../research/2026-11-28-guard-follows-a-renamed-cgroup.md) and
+  [the cgroup2 options during the walk](../research/2026-11-28-cgroup2-options-during-the-walk.md).
+- [the guard on the target kernels again](../research/2026-11-28-guard-reruns-on-target-kernels.md):
+  the spacing of the calls, five levels and the cost on both guests.
+
+How it differs from the plan:
+
+- Two side effects of checking the mounts once were found and closed by the owner's decisions:
+  on cgroup v1 each sample checks that `tasks` of the process's own level still lists the main thread,
+  and on cgroup v2 the options of the file system are left out of the second read of `mountinfo`.
+- `Unlimited`, a guard that admits every request, was added on the first user's review of the API;
+  that review also put the multi-process case, the stale policy of a pipeline
+  and how the margin stacks with a `GOMEMLIMIT` ratio into the documentation.
+- The owner decided against a default guard for the process.
+- Large live heaps on the guests were deferred to plan 004 by the owner.

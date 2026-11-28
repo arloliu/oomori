@@ -57,8 +57,18 @@ copy(buf, payload)
 r.Release() // once the memory has been written
 ```
 
+A program that must start even when `New` fails, such as on cgroup v1 with `memory.use_hierarchy` of 0,
+can fall back to `oomori.Unlimited()`, a guard that admits every request and reads nothing;
+it also stands in for a guard in tests.
+Sizes are `int64`, as in `runtime/debug`; a size above the largest `int64` cannot fit in any case.
+
 A background goroutine samples the cgroup levels, the machine and the Go runtime, by default every 100 ms.
 The budget is the least room over them minus a safety margin, 20% of the total by default.
+The total is the least limit of the cgroup levels, the machine and the bound; `GOMEMLIMIT` is not in it,
+so the margin comes on top of whatever room `GOMEMLIMIT` leaves.
+With `GOMEMLIMIT` at 90% of the cgroup limit and the default margin,
+admission stops once the Go runtime uses about 70% of that limit;
+a program whose `GOMEMLIMIT` already keeps room may lower the margin with `WithSafetyMargin`.
 `Available`, `CanAllocate` and `TryReserve` load atomic values and nothing else:
 no file read, no system call, no lock, no allocation.
 A released amount comes back on the next sample that began after the release,
@@ -71,11 +81,16 @@ and spaces the calls further apart while they do not let that one in.
 Each guard keeps its own account:
 two guards in one process do not see each other's reservations and can admit against the same room,
 so create one guard and share it.
+Separate processes in one cgroup, such as a server and its plugins, each keep their own account:
+only the cgroup's readings tie them together, so what one admits reaches the others once it is written and sampled.
+Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
 
 A guard whose samples fail keeps answering from an amount that only falls.
 When no sample has succeeded for the stale age, 10 intervals by default, it rejects every request with `ErrStale`,
 or admits them without accounting under `WithStalePolicy(oomori.StaleAdmit)`.
+A pipeline that drops what the guard rejects drops everything while the guard is stale under the default,
+and may prefer `StaleAdmit`.
 `WithMemoryLimit` and `WithMemoryLimitString` give the guard an upper bound beside `OOMORI_MEMORY_LIMIT`;
 the least applies.
 
