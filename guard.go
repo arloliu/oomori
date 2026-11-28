@@ -172,6 +172,22 @@ func New(opts ...Option) (Guard, error) {
 	return g, nil
 }
 
+// Unlimited returns a guard that admits every request: for a caller that runs on when New fails, and for tests.
+//
+// It is the guard of a platform without support: nothing is read, no sampler runs,
+// Stats reports StateUnsupported, and Available is the largest int64.
+// A reservation it admits is the zero value, so releasing one does nothing.
+// After Close it rejects with ErrClosed, as any guard does.
+func Unlimited() Guard {
+	g, err := newGuard(seams{}, "", nil)
+	if err != nil {
+		// No option and no variable: the defaults are always valid.
+		panic(err)
+	}
+
+	return g
+}
+
 // newGuard creates a guard on the given seams and takes its first sample, without starting the sampler or the watchdog.
 // The caller starts it, so a test can drive the sampler and the watchdog itself.
 func newGuard(s seams, env string, opts []Option) (*guard, error) {
