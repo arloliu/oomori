@@ -335,6 +335,9 @@ These follow from the visibility table and go into the user documentation.
   With `GOMEMLIMIT` set the Go runtime layer counts such memory, which helps only when that layer is the tighter term;
   when a cgroup level or the host is tighter, and always without `GOMEMLIMIT`, nothing counts it.
   This is why a reservation is released after the memory was written, not after it was allocated.
+  A second reservation of 120 MiB, after a first was released unwritten,
+  was admitted in every run where the cgroup was tighter,
+  and in none where `GOMEMLIMIT` was ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md) on 5.4 and 6.8).
 - A bound on a process outside any cgroup is compared with the used memory of the whole machine,
   so other programs' usage counts against it.
 - A level hidden by another mount cannot be read unless a second mount shows it.
@@ -359,7 +362,8 @@ These follow from the visibility table and go into the user documentation.
   `CanAllocate` holds nothing, so a path that only asks admits any amount within an interval, and its peak counts in full.
   Each process runs its own sampler, so the cost of sampling grows with the number of processes.
   Two guarded processes bursting in one scope of 256 MiB were killed in 12 of 20 runs on 5.4, twice,
-  and in 0 and 1 of 20 on 6.8, once the guard returned free memory by default:
+  and in 0 and 1 of 20 on 6.8, once the guard returned free memory by default;
+  with the spare memory counted as well, in 6 and 7 of 20 on 5.4 and in 0 and 2 of 20 on 6.8:
   a call lowers the usage both guards read, and both admit into it
   ([measured](research/2026-11-28-oom-kill-rates.md), [again](research/2026-11-28-sweep-steady-and-spare-memory.md)).
   A share of the limit for each process, set as its `GOMEMLIMIT`, bounds each one without coordination,
@@ -789,8 +793,12 @@ or a synchronous `metrics.Read` for a large allocation.
 With every allocation reserved first, the runtime grew little beyond what was reserved between two samples
 ([measured](research/2026-11-27-go-runtime-under-bursts.md)).
 
-Memory a program dropped counts as used until the runtime collects it and returns it to the system:
-its pages stay mapped and resident, so the runtime's term, the cgroup levels and the bound all count it.
+Memory a program dropped stays mapped and resident until the runtime collects it and returns it to the system,
+so the kernel terms count it as used.
+The guard adds back what of it is spare: the free heap once a collection made it free,
+and, with `GOMEMLIMIT` set, the objects made since the last collection, before any collection.
+Without `GOMEMLIMIT` a dropped object counts as used until a collection.
+The rest of this section was measured before the spare memory was counted, unless it says otherwise.
 A `Reserve` that waits allocates nothing, so nothing triggers a collection,
 and a line can wait until the runtime's forced collection, about two minutes away
 ([measured](research/2026-11-27-go-runtime-under-bursts.md)).
@@ -798,7 +806,7 @@ and a line can wait until the runtime's forced collection, about two minutes awa
 below the heap size at which the runtime would collect, with `GOMEMLIMIT` unset or set to 75% or 90% of the limit,
 so dropped buffers stay in the heap; a burst in a scope of 256 MiB was admitted about 8 times in 5 s
 ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
-`runtime.GC()` alone does not help: the memory it collects stays mapped as heap free.
+`runtime.GC()` alone did not help then: the memory it collected stayed mapped as heap free, which counted as used.
 Since the spare memory counts as room,
 a waiting `Reserve` with `GOMEMLIMIT` set no longer stalls without the calls below;
 with a cgroup limit only it still does

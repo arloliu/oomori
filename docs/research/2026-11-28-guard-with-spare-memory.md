@@ -6,7 +6,7 @@
   both under QEMU with KVM, 4 GiB, 2 processors
 - cgroup: v1 in the hybrid layout on 5.4, v2 on 6.8
 - Go: 1.26.8, the probe built without cgo and copied in
-- Revision: `b96ba6d`, with the spare memory counted as room since `f0764f4`
+- Revision: `f0764f4`, which counts the spare memory as room
 
 ## Question
 
@@ -25,10 +25,15 @@ the change touches how a budget is computed from a sample, not how a sample is t
 
 ## Result
 
-### Bursts
+### How far the runtime outgrew what was made
 
 In every one of the 12 burst runs on each kernel, the Go runtime grew at most 0.09% of the total beyond what was made,
 as in the earlier runs, where the most was 1.04%.
+
+In the stall part, with the scope's limit only and the calls on,
+it grew up to 12.5% of the total beyond what was made in one tick on 6.8 and 15.6% on 5.4, against 6.3% and 0.02% before; at the 99th percentile 0% in both.
+The free heap counts as room now, and an allocation it cannot hold in one piece makes the runtime map more;
+that this is the cause is inferred, not measured.
 
 ### The stall of a waiting `Reserve`
 
@@ -71,7 +76,8 @@ the guard stayed healthy and read the new cgroup's limit.
 
 ## Conclusion
 
-The guard's runs of plan 003 hold on both target kernels with the spare memory counted.
+The guard's runs of plan 003 hold on both target kernels with the spare memory counted,
+except that with a cgroup limit only, the runtime outgrew what was made by more than before in single ticks.
 With `GOMEMLIMIT` set, counting the spare memory alone ends the stall that needed `debug.FreeOSMemory` before;
 with the scope's limit only, the calls are still needed.
 
