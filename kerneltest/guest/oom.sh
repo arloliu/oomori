@@ -16,8 +16,8 @@
 #            how long until the guard's total follows, at an interval of 100 ms
 # sweep      GOMEMLIMIT at 75, 80 and 85% against a margin of 10, 15 and 20%: the kill rate of the burst,
 #            and the false rejections, in shadow, of a burst that fits
-# steady     128 MiB live in a scope of 256 MiB and garbage at a high rate: throughput and false rejections,
-#            at the default margin and at 50%
+# steady     128 MiB live in a scope of 256 MiB and garbage, as fast as it goes and at 200 MiB/s:
+#            throughput and false rejections, at the default margin and at 50%
 # gomemlimit the burst with GOMEMLIMIT unset, then set to half the limit 2 s into the run
 # unwritten  a reservation released before its memory was written, then a second one: how often it is over-admitted,
 #            with GOMEMLIMIT unset, set, and set while a sibling's usage makes the cgroup the tighter term
@@ -236,10 +236,13 @@ sweep() {
 steady() {
 	local guard m
 	local load=(-workload steady -live 134217728 -gomemlimit 0.9 -workers 2 -size 1048576 -duration 5s)
-	many "steady guard=none" 256M "${load[@]}" -guard none
-	for m in 0.2 0.5; do
-		for guard in enforce shadow; do
-			many "steady margin=$m guard=$guard" 256M "${load[@]}" -guard "$guard" -hits own -margin "$m"
+	local rate
+	for rate in 0 200; do
+		many "steady rate=$rate guard=none" 256M "${load[@]}" -rate "$rate" -guard none
+		for m in 0.2 0.5; do
+			for guard in enforce shadow; do
+				many "steady rate=$rate margin=$m guard=$guard" 256M "${load[@]}" -rate "$rate" -guard "$guard" -hits own -margin "$m"
+			done
 		done
 	done
 }

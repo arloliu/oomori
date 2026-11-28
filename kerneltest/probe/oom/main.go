@@ -46,6 +46,7 @@ type options struct {
 	watch              bool
 	writeFirst         bool
 	laterRatio         float64
+	rate               float64
 	laterAt            time.Duration
 }
 
@@ -68,6 +69,7 @@ func main() {
 	flag.Int64Var(&o.cache, "cache", 0, "before the workload, write a file of this many bytes and read it back, to fill the page cache")
 	flag.BoolVar(&o.watch, "watch", false, "print the guard's total, with the time in milliseconds since the epoch, whenever it changes")
 	flag.BoolVar(&o.writeFirst, "write-first", false, "in the unwritten workload, write the first buffer before releasing its reservation")
+	flag.Float64Var(&o.rate, "rate", 0, "the most MiB a second the workers allocate together; 0 is as fast as they can")
 	flag.Float64Var(&o.laterRatio, "gomemlimit-later", 0, "set GOMEMLIMIT to this share of oomori.TotalMemory at -later-at into the run; 0 never does")
 	flag.DurationVar(&o.laterAt, "later-at", 2*time.Second, "when -gomemlimit-later takes effect")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")

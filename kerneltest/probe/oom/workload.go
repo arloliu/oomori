@@ -29,6 +29,8 @@ type workload struct {
 
 	requests, admitted, rejected, stale, falseRejections, hitErrors, allocated atomic.Int64
 	printed, frees, lastFree                                                   atomic.Int64
+	// asked is the bytes of every request, admitted or not, which -rate paces.
+	asked atomic.Int64
 }
 
 // ownHits returns the file that counts the hits of the limit of the process's own cgroup:
@@ -127,6 +129,7 @@ func (w *workload) run() error {
 		wg.Go(func() {
 			for time.Now().Before(stop) {
 				w.one(w.o.size/2 + rand.Int64N(w.o.size/2+1)) //nolint:gosec // a workload, not a secret
+				w.pace(start)
 			}
 		})
 	}
@@ -138,9 +141,21 @@ func (w *workload) run() error {
 	return nil
 }
 
+// pace waits while the workers together have asked for more than -rate allows since start.
+func (w *workload) pace(start time.Time) {
+	if w.o.rate <= 0 {
+		return
+	}
+	asked := float64(w.asked.Load()) / (1 << 20)
+	if ahead := time.Duration((asked/w.o.rate - time.Since(start).Seconds()) * float64(time.Second)); ahead > 0 {
+		time.Sleep(ahead)
+	}
+}
+
 // one makes one request of size bytes and, unless the guard refused it under enforce, allocates it.
 func (w *workload) one(size int64) {
 	w.requests.Add(1)
+	w.asked.Add(size)
 	var r oomori.Reservation
 	admitted := true
 	if w.g != nil {
