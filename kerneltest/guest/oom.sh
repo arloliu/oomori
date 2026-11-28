@@ -29,6 +29,7 @@
 # frag       96 MiB kept beside 96 MiB of free heap, in pieces of 256 KiB or in one run, then one request of 80 MiB;
 #            then 128 MiB beside 128 MiB in 512 MiB, where the guard makes no call before a request of 270 MiB
 # fragcredit the free heap in pieces counted as room: where GOMEMLIMIT binds first, and beside a sibling where the cgroup does
+# gap        the steady load with a live heap of bytes and of pointers, paced and flat out: throughput and the collector's time
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -306,6 +307,22 @@ fixcost() {
 	many "burst limit=256M guard=enforce" 256M -workload burst -guard enforce -workers 8 -size 33554432 -hold 100ms -duration 5s
 }
 
+# gap: the steady load of 128 MiB live, as bytes and as a list of pointers the collector walks, paced to 200 MiB/s and flat out.
+# Flat out is killed without the guard, and shadow allocates regardless, so flat out runs enforcing only.
+gap() {
+	local heap rate guard
+	for heap in bytes pointers; do
+		local load=(-workload steady -live 134217728 -gomemlimit 0.9 -workers 2 -size 1048576 -duration 5s -hits own -margin 0.2)
+		[ "$heap" = pointers ] && load+=(-live-pointers)
+		for rate in 200 0; do
+			for guard in none enforce shadow; do
+				[ "$rate" = 0 ] && [ "$guard" != enforce ] && continue
+				many "gap heap=$heap rate=$rate guard=$guard" 256M "${load[@]}" -rate "$rate" -guard "$guard"
+			done
+		done
+	done
+}
+
 # fragcredit: a request larger than the cgroup's room that only the free heap in pieces makes fit.
 # In 512 MiB with GOMEMLIMIT at 85%, the runtime has to return the pieces before it grows past the limit, which is below the cgroup's;
 # beside the sibling, with GOMEMLIMIT at 90% of 512 MiB, nothing makes it, so the cgroup takes what the runtime maps.
@@ -374,13 +391,13 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,32s/^# \?//p' "$0" >&2
+	sed -n '7,33s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
-	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit) ;;
+	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
