@@ -8,6 +8,8 @@
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revision: `f0764f4`, which counts the spare memory as room
 
+Superseded in part: that rule was replaced by plan 006, as [2026-11-28-spare-memory-under-retained-growth.md](2026-11-28-spare-memory-under-retained-growth.md) reports; its runs are made again.
+
 ## Question
 
 Plan 004 changed the rule of the Go runtime layer:

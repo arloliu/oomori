@@ -11,6 +11,8 @@
   the second two-process run at `a4c76e7` and `64ef216`, the same rules with the shares added to the part;
   the pressure part again at `10cdd13`, which counts its kills
 
+Superseded in part: the prototype over-admits a heap that keeps what it allocates, and a free heap in pieces, as [2026-11-28-spare-memory-under-retained-growth.md](2026-11-28-spare-memory-under-retained-growth.md) reports.
+
 ## Questions
 
 The rest of plan 004:
