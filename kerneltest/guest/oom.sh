@@ -66,9 +66,10 @@ one() {
 	elif [ "$limit" = slice ]; then
 		out=$(systemd-run --scope --quiet --slice "$slice" "${scope_args[@]}" "$probe" "$@" 2>&1)
 	elif [ "$limit" = sibling ]; then
+		# The sibling holds 256 MiB and allocates next to nothing more, so its own garbage stays small.
 		# shellcheck disable=SC2016 # the script is for the shell in the scope
 		out=$(systemd-run --scope --quiet -p MemoryMax=512M -p MemoryLimit=512M -p MemorySwapMax=0 \
-			sh -c '"$0" -workload steady -live 268435456 -workers 1 -size 2 -duration 60s >/dev/null & s=$!
+			sh -c '"$0" -workload steady -live 268435456 -workers 1 -size 2 -rate 0.01 -duration 60s >/dev/null & s=$!
 				sleep 1; "$0" "$@"; e=$?; kill $s; exit $e' "$probe" "$@" 2>&1)
 	elif [ "$limit" = twoproc ]; then
 		# shellcheck disable=SC2016 # the script is for the shell in the scope
