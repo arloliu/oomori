@@ -110,9 +110,14 @@ func (w *workload) run() error {
 		}
 	}
 	var live []byte
+	var chain *node
 	if w.o.workload == "steady" && w.o.live > 0 {
-		live = make([]byte, w.o.live)
-		touch(live)
+		if w.o.livePointers {
+			chain = newChain(w.o.live)
+		} else {
+			live = make([]byte, w.o.live)
+			touch(live)
+		}
 	}
 	start := time.Now()
 	stop := start.Add(w.o.duration)
@@ -146,6 +151,7 @@ func (w *workload) run() error {
 	wg.Wait()
 	close(done)
 	runtime.KeepAlive(live)
+	runtime.KeepAlive(chain)
 	w.report("SUMMARY", time.Since(start))
 
 	return nil
@@ -287,9 +293,13 @@ func (w *workload) printReject(size int64, err error) {
 
 func (w *workload) report(what string, elapsed time.Duration) {
 	mib := float64(w.allocated.Load()) / (1 << 20)
-	line := fmt.Sprintf("%s elapsed=%v requests=%d admitted=%d rejected=%d stale=%d false_rejections=%d hit_errors=%d frees=%d allocated_mib=%.0f kept_mib=%.0f mib_per_s=%.1f",
+	gc := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/gc/cycles/forced:gc-cycles"}, {Name: "/gc/cycles/total:gc-cycles"}}
+	metrics.Read(gc)
+	line := fmt.Sprintf("%s elapsed=%v requests=%d admitted=%d rejected=%d stale=%d false_rejections=%d hit_errors=%d frees=%d allocated_mib=%.0f kept_mib=%.0f mib_per_s=%.1f"+
+		" gc_cpu_s=%.3f forced_gcs=%d gcs=%d",
 		what, elapsed.Round(time.Millisecond), w.requests.Load(), w.admitted.Load(), w.rejected.Load(), w.stale.Load(),
-		w.falseRejections.Load(), w.hitErrors.Load(), w.frees.Load(), mib, float64(w.keptBytes.Load())/(1<<20), mib/elapsed.Seconds())
+		w.falseRejections.Load(), w.hitErrors.Load(), w.frees.Load(), mib, float64(w.keptBytes.Load())/(1<<20), mib/elapsed.Seconds(),
+		gc[0].Value.Float64(), gc[1].Value.Uint64(), gc[2].Value.Uint64())
 	if w.g != nil {
 		s := w.g.Stats()
 		line += fmt.Sprintf(" state=%v tightest=%q total=%d", s.State, s.Tightest, s.Total)
@@ -346,4 +356,20 @@ func touch(b []byte) {
 	for i := 0; i < len(b); i += 4096 {
 		b[i] = 1
 	}
+}
+
+// node is one link of a live heap rich in pointers: 64 bytes, one of them a pointer the collector follows.
+type node struct {
+	next *node
+	_    [56]byte
+}
+
+// newChain returns a list of nodes holding about size bytes, so that every collection walks all of them.
+func newChain(size int64) *node {
+	var head *node
+	for range size / 64 {
+		head = &node{next: head}
+	}
+
+	return head
 }

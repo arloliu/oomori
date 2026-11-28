@@ -56,6 +56,7 @@ type options struct {
 	gogc               string
 	request            int64
 	interleave         bool
+	livePointers       bool
 }
 
 func main() {
@@ -66,6 +67,7 @@ func main() {
 	flag.IntVar(&o.workers, "workers", 8, "goroutines that allocate")
 	flag.Int64Var(&o.size, "size", 32<<20, "the largest buffer, in bytes; each is between half of it and all of it")
 	flag.Int64Var(&o.live, "live", 0, "bytes kept live for the whole run in the steady workload")
+	flag.BoolVar(&o.livePointers, "live-pointers", false, "in the steady workload, keep -live as a list of 64-byte nodes the collector must walk")
 	flag.DurationVar(&o.hold, "hold", 100*time.Millisecond, "how long a buffer of the burst workload is kept")
 	flag.DurationVar(&o.backoff, "backoff", 10*time.Millisecond, "the wait after a rejection under enforce")
 	flag.DurationVar(&o.duration, "duration", 5*time.Second, "how long to run")

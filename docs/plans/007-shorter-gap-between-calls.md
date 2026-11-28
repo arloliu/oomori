@@ -1,6 +1,6 @@
 # 007 — A shorter least gap between the calls to return memory
 
-- Status: todo
+- Status: wip
 
 ## Goal
 
@@ -29,7 +29,9 @@ Depends on [006-spare-memory-under-retained-growth.md](006-spare-memory-under-re
 
 ## Steps
 
-- [ ] The gap of one interval on a branch, with its unit tests.
+- [x] The gap of one interval as a measured variant, tagged `exp/2026-11-28-free-gap-interval`;
+      its unit tests follow only if the owner adopts it.
+- [x] The collector's processor time on the probe's report line, and a live heap rich in pointers.
 - [ ] The steady load and the sweep under both gaps, 10 runs each, on 5.4 and 6.8.
 - [ ] The burst that does not fit, retained growth and the free heap in pieces under the shorter gap, 50 runs where a gate is judged.
 - [ ] The processor time of the calls, with a pointer-free heap and with one rich in pointers.
