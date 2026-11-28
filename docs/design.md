@@ -1002,7 +1002,7 @@ and plan 003 implements that.
    `total` does not hold `GOMEMLIMIT`, so the margin comes on top of the room a `GOMEMLIMIT` ratio already keeps:
    with `GOMEMLIMIT` at 90% of the cgroup limit, the default margin stops admission near 70% of that limit.
    The README's example of `GOMEMLIMIT` is 85%: with the spare memory counted,
-   85% with the default margin passed both gates of plan 004 on both kernels
+   85% with the default margin passed both gates of plan 004's sweep on both kernels
    ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
 9. **The threshold for a large reservation.**
    Settled: off by default; plan 004 measured nothing that calls for it.

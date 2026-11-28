@@ -8,6 +8,8 @@
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revisions: `9924f3f` and `94e9cb8` before the guard returned free memory by default; `f39e429` after
 
+Superseded in part: two processes on 6.8 were killed in 1 of 20 runs when run again, as [2026-11-28-sweep-steady-and-spare-memory.md](2026-11-28-sweep-steady-and-spare-memory.md) reports.
+
 ## Questions
 
 Plan 004 asks how much the guard lowers the rate of out-of-memory kills:

@@ -40,11 +40,13 @@ Both return an error when a file cannot be read or understood; a failed read is 
 // Set is the entry point of automemlimit v1; v0.7 calls it SetGoMemLimitWithOpts.
 memlimit.Set(
     memlimit.WithProvider(oomori.TotalMemory),
-    memlimit.WithRatio(0.8),
+    memlimit.WithRatio(0.85),
 )
 ```
 
 oomori does not set `GOMEMLIMIT` itself.
+With a ratio of 85% and the guard's default margin, the measured bursts passed every gate on both target kernels;
+a steady load was measured at 90%, and passed there.
 
 ## The guard
 
@@ -73,16 +75,18 @@ A background goroutine samples the cgroup levels, the machine and the Go runtime
 The budget is the least room over them minus a safety margin, 20% of the total by default.
 The total is the least limit of the cgroup levels, the machine and the bound; `GOMEMLIMIT` is not in it,
 so the margin comes on top of whatever room `GOMEMLIMIT` leaves.
-With `GOMEMLIMIT` at 90% of the cgroup limit and the default margin,
-admission stops once the Go runtime uses about 70% of that limit;
+With `GOMEMLIMIT` at 85% of the cgroup limit and the default margin,
+admission stops once the Go runtime uses about 65% of that limit;
 a program whose `GOMEMLIMIT` already keeps room may lower the margin with `WithSafetyMargin`.
 `Available`, `CanAllocate` and `TryReserve` load atomic values and nothing else:
 no file read, no system call, no lock, no allocation.
 A released amount comes back on the next sample that began after the release,
 so the kernel has seen the memory charged by then.
 `Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
-Buffers a program dropped count as used until the Go runtime returns them to the system,
-and the guard stops admitting before the heap grows enough for the runtime to collect them.
+The free heap the Go runtime holds counts as room, since the runtime reuses it before it asks the system for more;
+so do the objects made since the last collection when `GOMEMLIMIT` is set, since the runtime collects before passing it.
+Without `GOMEMLIMIT` dropped buffers still count as used until the runtime collects them,
+and the guard can stop admitting before the heap grows enough for the runtime to do so.
 So the guard calls `debug.FreeOSMemory` itself, on a goroutine of its own:
 when the room left is less than the Go heap could give back, and when the first `Reserve` in line has waited two samples.
 It spaces the calls further apart while they do not help.
