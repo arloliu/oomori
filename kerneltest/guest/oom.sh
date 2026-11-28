@@ -28,6 +28,7 @@
 # fixcost    the fitting burst, the paced steady load and the burst that does not fit, for one rule of the guard
 # frag       96 MiB kept beside 96 MiB of free heap, in pieces of 256 KiB or in one run, then one request of 80 MiB;
 #            then 128 MiB beside 128 MiB in 512 MiB, where the guard makes no call before a request of 270 MiB
+# fragcredit the free heap in pieces counted as room: where GOMEMLIMIT binds first, and beside a sibling where the cgroup does
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -305,6 +306,19 @@ fixcost() {
 	many "burst limit=256M guard=enforce" 256M -workload burst -guard enforce -workers 8 -size 33554432 -hold 100ms -duration 5s
 }
 
+# fragcredit: a request larger than the cgroup's room that only the free heap in pieces makes fit.
+# In 512 MiB with GOMEMLIMIT at 85%, the runtime has to return the pieces before it grows past the limit, which is below the cgroup's;
+# beside the sibling, with GOMEMLIMIT at 90% of 512 MiB, nothing makes it, so the cgroup takes what the runtime maps.
+fragcredit() {
+	local il
+	for il in true false; do
+		many "fragcredit limit=512M gomemlimit=0.85 interleave=$il guard=enforce guard_free=false" 512M -workload frag -guard enforce \
+			-guard-free=false -gomemlimit 0.85 -live 199229440 -size 262144 -request 141557760 -interleave="$il"
+		many "fragcredit where=sibling gomemlimit=0.9 margin=0.05 interleave=$il guard=enforce" sibling -workload frag -guard enforce \
+			-gomemlimit 0.9 -margin 0.05 -live 67108864 -size 262144 -request 157286400 -interleave="$il"
+	done
+}
+
 # frag: in a scope of 256 MiB, 96 MiB kept in pieces of 256 KiB and as many dropped and collected, then one request of 80 MiB.
 # The free heap holds the request only when it is in one run; in pieces the runtime maps more, unless GOMEMLIMIT makes it return them.
 frag() {
@@ -360,13 +374,13 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,31s/^# \?//p' "$0" >&2
+	sed -n '7,32s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
-	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag) ;;
+	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
