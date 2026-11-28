@@ -349,6 +349,24 @@ covered_during_walk() {
 	paused mountinfo2 cover_candidate
 }
 
+# cgroup v2 has one superblock for the machine, and a mount of cgroup2 from the initial user namespace sets its options.
+# The options are set first, so that the mount during the walk changes them.
+reset_options() {
+	mkdir "$scratch/again"
+	control "a mount of cgroup2 elsewhere clears the options of the superblock" mount -t cgroup2 none "$scratch/again"
+	control "the candidate's entry shows the cleared options" sh -c "grep ' $base ' /proc/self/mountinfo | grep -q ' cgroup2 [^ ]* rw\$'"
+}
+
+options_reset_during_walk() {
+	control "the options are set" mount -o remount,nsdelegate,memory_recursiveprot "$base"
+	paused mountinfo2 reset_options
+	expect "the leaf, through the mount of the node" "$(level "/$top/leaf" "$node")"
+	expect "its parent, through the mount of the node" "$(level "/$top" "$node")"
+	refuse "the resolution does not fail" '^resolution err='
+	# The options the node had, back for whatever runs next.
+	mount -o remount,nsdelegate,memory_recursiveprot "$base"
+}
+
 # The probe's view of its own descriptors is taken away before the resolver asks for the first mount ID.
 hide_fdinfo() {
 	control "a tmpfs is mounted over the probe's fdinfo" mount -t tmpfs hide "/proc/$held/fdinfo"
@@ -479,6 +497,9 @@ main() {
 	scenario "the candidate unmounted after the walk, then new mounts made" "$top/leaf" unmounted_during_walk
 	scenario "a tmpfs mounted over the candidate after the walk" "$top/leaf" covered_during_walk
 	scenario "the mount ID of an open directory cannot be read" "$top/leaf" mount_id_unreadable
+	if [ "$version" = 2 ]; then
+		scenario "the options of the cgroup2 superblock changed after the walk" "$top/leaf" options_reset_during_walk
+	fi
 
 	sec result
 	if [ "$failed" = 0 ]; then
