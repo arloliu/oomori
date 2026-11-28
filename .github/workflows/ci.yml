@@ -1,0 +1,24 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Go and golangci-lint at the versions pinned in mise.toml.
+      - uses: jdx/mise-action@v2
+      - run: make ci
+      # The platform files build only for their own system; the kernel tests need a guest and run outside CI.
+      - name: build for other platforms
+        run: |
+          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+            GOOS=${target%/*} GOARCH=${target#*/} go vet ./... && echo "$target ok"
+          done
