@@ -7,6 +7,7 @@
 //	degraded  the guard under a load of reservations and busy goroutines for -duration: how many samples failed, and why
 //	burst     reservations of -size in -workers goroutines: how far the Go runtime moves between two samples,
 //	          beyond what was reserved, and how far a synchronous metrics.Read is from the last sample
+//	watch     the guard alone for -duration, printing its state, total, tightest term and levels when they change
 //	free      debug.FreeOSMemory with a live heap of -live bytes in -shape, after -drop bytes of garbage, -calls times;
 //	          with -offheap the bytes are held outside the Go heap instead, with -collected collected before they are dropped
 //
@@ -24,7 +25,7 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "", "idle, control, degraded, burst or free")
+	mode := flag.String("mode", "", "idle, control, degraded, burst, free or watch")
 	interval := flag.Duration("interval", 100*time.Millisecond, "the sampling interval of the guard")
 	duration := flag.Duration("duration", 10*time.Second, "how long to run")
 	workers := flag.Int("workers", 8, "goroutines that reserve and allocate")
@@ -52,6 +53,8 @@ func main() {
 		err = degraded(*interval, *duration, *workers, *spinners)
 	case "burst":
 		err = burst(*interval, *duration, *workers, *size, *hold, *limit, *free)
+	case "watch":
+		err = watch(*interval, *duration)
 	case "free":
 		err = freeMode(*shape, *live, *drop, *calls, *offheap, *collected)
 	default:
