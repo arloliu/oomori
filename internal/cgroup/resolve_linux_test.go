@@ -423,6 +423,21 @@ func TestResolveMountinfoChanged(t *testing.T) {
 	}
 }
 
+// The options of cgroup v2 belong to its one superblock, which a mount of cgroup2 elsewhere on the machine sets:
+// a change of them alone during the walk is no move, while any other change still fails the resolution.
+func TestResolveCgroupV2OptionsChanged(t *testing.T) {
+	t.Parallel()
+
+	reset := strings.Replace(v2Mount, "cgroup2 cgroup2 rw\n", "cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot\n", 1)
+	tr := v2Tree(cgrouptest.New(t, v2Path, reset, v2Mount), "/cg").On("/cg", 36)
+	require.Len(t, mustResolve(t, tr).Levels, 3)
+
+	moved := strings.Replace(reset, " / /cg", " / /cg2", 1)
+	tr = v2Tree(cgrouptest.New(t, v2Path, v2Mount, moved), "/cg").On("/cg", 36)
+	_, err := Resolve(tr)
+	require.Error(t, err)
+}
+
 // Which files a cgroup v2 level needs, and the two absences that are expected.
 func TestResolveLevelFilesV2(t *testing.T) {
 	t.Parallel()
