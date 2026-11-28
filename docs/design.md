@@ -795,9 +795,8 @@ which the user documentation must point out.
 | macOS | `Total` from gopsutil's `mem.VirtualMemory`, which reads sysctl `hw.memsize` (read) | `Available` from the same call: free plus inactive pages from `host_statistics` (read) | cross-compilation, `go vet`, tests with a fake reader |
 | other | `errors.ErrUnsupported` | `errors.ErrUnsupported` | cross-compilation |
 
-Only the Linux row is built so far.
-Until [plans/005-windows-macos-host-memory.md](plans/005-windows-macos-host-memory.md) is done,
-`TotalMemory` and `AvailableMemory` return `errors.ErrUnsupported` on every other platform, without reading the variable.
+On platforms other than these three,
+`TotalMemory` and `AvailableMemory` return `errors.ErrUnsupported` without reading the variable.
 
 On Windows and macOS the guard has a host layer and a Go runtime layer and no cgroup layer.
 A caller's bound applies there too, with the host's used memory as its usage; see [Headroom](#headroom).
@@ -807,7 +806,9 @@ On other platforms the guard admits every request and says so in its statistics;
 gopsutil is imported only in files built for macOS.
 A Linux or Windows binary does not contain it, and a Linux build downloads no module for it;
 `go.mod` and `go.sum` list it on every platform
-([measured](research/2026-11-25-gopsutil-darwin-only.md)).
+([measured](research/2026-11-25-gopsutil-darwin-only.md)),
+and `go mod tidy` in a module that requires oomori adds gopsutil and eight of its modules as indirect requirements,
+while its Linux build needs none of them (measured on the probe modules of this repository).
 Windows does not use gopsutil because its memory package pulls in `wmi` and `go-ole` there.
 
 Each of the two platforms is split in two parts for testing:
