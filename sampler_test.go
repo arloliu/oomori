@@ -332,6 +332,33 @@ func TestSampleGoRuntimeLayer(t *testing.T) {
 	}
 }
 
+func TestSampleCountsSpareMemory(t *testing.T) {
+	t.Parallel()
+	const unset = 1<<63 - 1
+	tests := []struct {
+		name string
+		rt   goRuntime
+		want int64
+	}{
+		{"free heap is room", goRuntime{limit: unset, heapFree: 100}, 600},
+		{"objects are not spare without a limit", goRuntime{limit: unset, objects: 300, live: 100}, 500},
+		{"objects since the collection are spare under a limit", goRuntime{limit: 2000, objects: 300, live: 100}, 700},
+		{"spare is capped at the total", goRuntime{limit: unset, heapFree: 800}, 1000},
+		{"the Go layer counts what survived", goRuntime{limit: 600, total: 500, objects: 300, live: 100, heapFree: 50}, 350},
+		{"live above objects adds nothing", goRuntime{limit: 2000, objects: 100, live: 300}, 500},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(1000)
+			h.reads.available = 500
+			h.reads.rt = tt.rt
+			g := h.guard(t)
+			assert.Equal(t, tt.want, g.Available())
+		})
+	}
+}
+
 func TestSampleFollowsTheGoRuntimeLimit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(1000)
