@@ -11,7 +11,8 @@
 #            then in a Docker container under that slice, alone and beside a sibling that holds 96 MiB,
 #            and with OOMORI_MEMORY_LIMIT of 256 MiB
 # pagecache  256 MiB of page cache in a scope of 256 MiB, then one buffer that fits only once the cache is reclaimed
-# twoproc    two processes in one scope of 256 MiB, each with its own guard, bursting at once
+# twoproc    two processes in one scope of 256 MiB, each with its own guard, bursting at once;
+#            then each with GOMEMLIMIT at 40% of the limit and a margin of 5%
 # change     the limit lowered while the guard runs, and the process moved to another cgroup:
 #            how long until the guard's total follows, at an interval of 100 ms
 # sweep      GOMEMLIMIT at 75, 80 and 85% against a margin of 10, 15 and 20%: the kill rate of the burst,
@@ -179,6 +180,9 @@ twoproc() {
 		many "twoproc limit=256M guard=$guard" twoproc \
 			-workload burst -guard "$guard" -workers 4 -size 33554432 -hold 100ms -duration 5s
 	done
+	# Each process with its own share of the limit as GOMEMLIMIT, and a margin small beside the share.
+	many "twoproc limit=256M gomemlimit=0.4 margin=0.05 guard=enforce" twoproc \
+		-workload burst -guard enforce -gomemlimit 0.4 -margin 0.05 -workers 4 -size 33554432 -hold 100ms -duration 5s
 }
 
 # change_one KIND: the probe in a scope of 512 MiB; after 2 s the limit becomes 384 MiB,
@@ -293,7 +297,7 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,26s/^# \?//p' "$0" >&2
+	sed -n '7,27s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
