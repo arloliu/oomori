@@ -58,15 +58,21 @@ Every experiment records the kernel, the cgroup version, the Go version and the 
       Same report: 12 of 20 killed on 5.4 once the guard returned free memory by default; raised with the owner.
 - [x] A limit lowered while the process runs, and the process moved to another cgroup.
       Same report: followed within about one interval.
-- [ ] Parameter sweep: `GOMEMLIMIT` at 75%, 80% and 85% of `TotalMemory`, set through `memlimit`,
-      against a safety margin of 10%, 15% and 20%.
-- [ ] Steady load with no real pressure: live heap about half the limit, a high rate of garbage.
-- [ ] `GOMEMLIMIT` unset, and changed while the workload runs.
-- [ ] Memory released before it was written: reserve, allocate without writing, release, wait for a sample,
+- [x] Parameter sweep: `GOMEMLIMIT` at 75%, 80% and 85% of `TotalMemory`, set through `memlimit`,
+      against a safety margin of 10%, 15% and 20%
+      ([report](../research/2026-11-28-sweep-steady-and-spare-memory.md)):
+      no kill, but 60% to 90% false rejections under the current rule; six pairs pass under the prototype of open question 6.
+- [x] Steady load with no real pressure: live heap about half the limit, a high rate of garbage.
+      Same report: fails both gates under the current rule, passes them under the prototype.
+- [x] `GOMEMLIMIT` unset, and changed while the workload runs.
+      Same report: no guarded run killed.
+- [x] Memory released before it was written: reserve, allocate without writing, release, wait for a sample,
       reserve again, then write both; with `GOMEMLIMIT` unset, set and the tighter term, and set while a sibling's usage makes the cgroup the tighter term.
       As a control, the same with the memory written before the release.
-- [ ] Anonymous memory growing towards an ancestor's limit that the container cannot read, on cgroup v2:
+      Same report: 120 MiB over-admitted where the cgroup is the tighter term, none where `GOMEMLIMIT` is.
+- [x] Anonymous memory growing towards an ancestor's limit that the container cannot read, on cgroup v2:
       how far `memory.pressure` rises before the kill, and whether that is early enough to reject on.
+      Same report: it stays at 0 until the kill.
 - [ ] Settle the open questions on double counting, reclaimable garbage, path re-resolution, the margin's base
       and the threshold for a large allocation.
 - [ ] Write the research reports;
