@@ -1,6 +1,6 @@
 # 008 — The sampler under a small CPU quota
 
-- Status: todo
+- Status: wip
 
 ## Goal
 
@@ -15,9 +15,10 @@ A pod limited to 300 millicores with ten guarded processes would spend about a t
 
 In scope:
 
-- One pod with a CPU limit of 300m on each target kernel, holding 1, 6 and 10 probe processes,
-  each with its own guard at intervals of 100 ms and 500 ms, idle and under a steady load; and the same pod without guards.
-- The pod's `cpu.stat`: the processor time used, the periods throttled and the time throttled, over 5 minutes.
+- One systemd scope held to 30% of a processor on each target kernel, the CFS quota Kubernetes sets for a CPU limit of 300m,
+  holding 1, 6 and 10 probe processes, each with its own guard at intervals of 100 ms and 500 ms;
+  idle, and beside a loop that keeps the quota busy; and the same processes without guards.
+- The scope's `cpu.stat`: the processor time used, the periods throttled and the time throttled, over 2 minutes.
 - Each guard's freshness: the widest gap between two successful samples, and whether it went stale.
 - One call to `debug.FreeOSMemory` under the same quota, over a live heap of bytes and over one rich in pointers:
   how long it takes and how much of the pod it throttles.
@@ -31,8 +32,8 @@ Depends on [003-sampler-and-guard.md](003-sampler-and-guard.md).
 
 ## Steps
 
-- [ ] A part that runs N guarded probes in one pod with a CPU limit, and reads the pod's `cpu.stat` before and after.
-- [ ] Idle and steady, 1, 6 and 10 processes, at 100 ms and 500 ms, and the baseline without guards, on 5.4 and 6.8.
+- [x] A part that runs N guarded probes in one scope with a CPU quota, and reads the scope's `cpu.stat` at the end.
+- [ ] Idle and with the quota kept busy, 1, 6 and 10 processes, at 100 ms and 500 ms, and the baseline without guards, on 5.4 and 6.8.
 - [ ] The call to return memory under the quota, over both heaps.
 - [ ] The report, and a sentence in the README on the interval for many processes under a small CPU limit.
 
