@@ -31,6 +31,11 @@ type workload struct {
 	printed, frees, lastFree                                                   atomic.Int64
 	// asked is the bytes of every request, admitted or not, which -rate paces.
 	asked atomic.Int64
+
+	// kept holds the buffers -keep keeps for the whole run, and keptBytes their size.
+	keptMu    sync.Mutex
+	kept      [][]byte
+	keptBytes atomic.Int64
 }
 
 // ownHits returns the file that counts the hits of the limit of the process's own cgroup:
@@ -66,6 +71,9 @@ func newWorkload(o options, g oomori.Guard) (*workload, error) {
 	}
 	if o.guard != "none" && o.guard != "enforce" && o.guard != "shadow" {
 		return nil, fmt.Errorf("unknown guard %q", o.guard)
+	}
+	if o.keep < 0 || o.keep > 1 {
+		return nil, errors.New("-keep must be from 0 to 1")
 	}
 	if o.size < 2 || o.workers < 1 {
 		return nil, errors.New("-size must be at least 2 and -workers at least 1")
@@ -191,6 +199,12 @@ func (w *workload) one(size int64) {
 	if w.o.workload == "burst" {
 		time.Sleep(w.o.hold)
 	}
+	if w.o.keep > 0 && rand.Float64() < w.o.keep { //nolint:gosec // a workload, not a secret
+		w.keptMu.Lock()
+		w.kept = append(w.kept, buf)
+		w.keptMu.Unlock()
+		w.keptBytes.Add(size)
+	}
 	runtime.KeepAlive(buf)
 
 	// The buffer is still reachable here, so its life covers both reads.
@@ -201,6 +215,7 @@ func (w *workload) one(size int64) {
 			w.hitErrors.Add(1)
 		case after == before:
 			w.falseRejections.Add(1)
+		default: // a limit was hit while the buffer lived, so the rejection was right
 		}
 	}
 }
@@ -211,9 +226,9 @@ func (w *workload) freeOnReject() {
 	if w.o.freeEvery <= 0 {
 		return
 	}
-	now := time.Now().UnixNano()
+	nowNano := time.Now().UnixNano()
 	last := w.lastFree.Load()
-	if now-last < int64(w.o.freeEvery) || !w.lastFree.CompareAndSwap(last, now) {
+	if nowNano-last < int64(w.o.freeEvery) || !w.lastFree.CompareAndSwap(last, nowNano) {
 		return
 	}
 	w.frees.Add(1)
@@ -270,9 +285,9 @@ func (w *workload) printReject(size int64, err error) {
 
 func (w *workload) report(what string, elapsed time.Duration) {
 	mib := float64(w.allocated.Load()) / (1 << 20)
-	line := fmt.Sprintf("%s elapsed=%v requests=%d admitted=%d rejected=%d stale=%d false_rejections=%d hit_errors=%d frees=%d allocated_mib=%.0f mib_per_s=%.1f",
+	line := fmt.Sprintf("%s elapsed=%v requests=%d admitted=%d rejected=%d stale=%d false_rejections=%d hit_errors=%d frees=%d allocated_mib=%.0f kept_mib=%.0f mib_per_s=%.1f",
 		what, elapsed.Round(time.Millisecond), w.requests.Load(), w.admitted.Load(), w.rejected.Load(), w.stale.Load(),
-		w.falseRejections.Load(), w.hitErrors.Load(), w.frees.Load(), mib, mib/elapsed.Seconds())
+		w.falseRejections.Load(), w.hitErrors.Load(), w.frees.Load(), mib, float64(w.keptBytes.Load())/(1<<20), mib/elapsed.Seconds())
 	if w.g != nil {
 		s := w.g.Stats()
 		line += fmt.Sprintf(" state=%v tightest=%q total=%d", s.State, s.Tightest, s.Total)

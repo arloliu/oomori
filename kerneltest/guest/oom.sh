@@ -24,6 +24,8 @@
 #            with GOMEMLIMIT unset, set, and set while a sibling's usage makes the cgroup the tighter term
 # pressure   cgroup v2 only: a container under a slice of 256 MiB it cannot see grows until it is killed,
 #            printing its memory.pressure
+# retain     buffers kept under GOMEMLIMIT, alone and beside a sibling, GOGC 100 and off; then a kept share that fits
+# fixcost    the fitting burst, the paced steady load and the burst that does not fit, for one rule of the guard
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -269,6 +271,37 @@ unwritten() {
 	done
 }
 
+# retain: buffers kept for the whole run under GOMEMLIMIT, which grow until killed without the guard;
+# in a scope of its own and beside a sibling, with GOGC at 100 and off; then a kept share that fits, with garbage beside it.
+retain() {
+	local gogc guard where
+	local load=(-workload burst -keep 1 -gomemlimit 0.9 -workers 4 -size 8388608 -hold 0s -duration 5s)
+	for gogc in 100 off; do
+		for guard in none enforce; do
+			for where in 256M sibling; do
+				many "retain where=$where gomemlimit=0.9 gogc=$gogc guard=$guard" "$where" "${load[@]}" -gogc "$gogc" -guard "$guard"
+			done
+		done
+	done
+	for guard in none shadow; do
+		many "retain fit limit=256M gomemlimit=0.85 keep=0.5 rate=40 guard=$guard" 256M -workload burst -guard "$guard" -hits own \
+			-keep 0.5 -rate 40 -gomemlimit 0.85 -workers 2 -size 4194304 -hold 0s -duration 5s
+	done
+}
+
+# fixcost: the fitting burst, the paced steady load and the burst that does not fit of plan 004, for one rule.
+fixcost() {
+	local m
+	for m in 0.1 0.2; do
+		many "sweep fit gomemlimit=0.85 margin=$m" 256M \
+			-workload burst -guard shadow -hits own -gomemlimit 0.85 -margin "$m" -workers 4 -size 25165824 -hold 100ms -duration 5s
+	done
+	local load=(-workload steady -live 134217728 -gomemlimit 0.9 -workers 2 -size 1048576 -duration 5s -rate 200 -hits own -margin 0.2)
+	many "steady rate=200 margin=0.2 guard=enforce" 256M "${load[@]}" -guard enforce
+	many "steady rate=200 margin=0.2 guard=shadow" 256M "${load[@]}" -guard shadow
+	many "burst limit=256M guard=enforce" 256M -workload burst -guard enforce -workers 8 -size 33554432 -hold 100ms -duration 5s
+}
+
 # The container has a cgroup namespace of its own, the default on cgroup v2, so the slice's limit is not visible in it.
 pressure() {
 	local i before code
@@ -299,13 +332,13 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,27s/^# \?//p' "$0" >&2
+	sed -n '7,29s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
-	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure) ;;
+	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"

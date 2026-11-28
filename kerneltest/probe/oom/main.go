@@ -5,7 +5,8 @@
 //
 // Workloads:
 //
-//	burst      -workers goroutines each allocate a buffer of -size bytes or less, write every page, hold it -hold, and drop it
+//	burst      -workers goroutines each allocate a buffer of -size bytes or less, write every page, hold it -hold, and drop it;
+//	           with -keep, that share of the allocated buffers is kept for the whole run instead
 //	steady     -live bytes kept live for the whole run, and -workers goroutines that allocate buffers and drop them at once
 //	unwritten  one reservation of -size bytes allocated, left unwritten and released; a sample later a second one;
 //	           then both buffers written. With -write-first the first is written before its release, as a control
@@ -26,6 +27,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +50,8 @@ type options struct {
 	laterRatio         float64
 	rate               float64
 	laterAt            time.Duration
+	keep               float64
+	gogc               string
 }
 
 func main() {
@@ -72,6 +76,8 @@ func main() {
 	flag.Float64Var(&o.rate, "rate", 0, "the most MiB a second the workers allocate together; 0 is as fast as they can")
 	flag.Float64Var(&o.laterRatio, "gomemlimit-later", 0, "set GOMEMLIMIT to this share of oomori.TotalMemory at -later-at into the run; 0 never does")
 	flag.DurationVar(&o.laterAt, "later-at", 2*time.Second, "when -gomemlimit-later takes effect")
+	flag.Float64Var(&o.keep, "keep", 0, "the share of allocated buffers the burst workload keeps for the whole run, from 0 to 1")
+	flag.StringVar(&o.gogc, "gogc", "", "set GOGC to this percentage, or off; empty leaves it")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()
 	if hits != "" {
@@ -85,6 +91,9 @@ func main() {
 }
 
 func run(o options) error {
+	if err := setGOGC(o.gogc); err != nil {
+		return err
+	}
 	if o.goRatio > 0 {
 		setGoLimit(o.goRatio)
 	}
@@ -109,6 +118,28 @@ func run(o options) error {
 	}
 	fmt.Printf("START workload=%s guard=%s workers=%d size=%d live=%d hold=%v duration=%v margin=%v gomemlimit=%d\n",
 		o.workload, o.guard, o.workers, o.size, o.live, o.hold, o.duration, o.margin, debug.SetMemoryLimit(-1))
+	if o.gogc != "" {
+		fmt.Printf("GOGC %s keep=%v\n", o.gogc, o.keep)
+	}
 
 	return w.run()
+}
+
+// setGOGC sets the garbage collector's percentage from -gogc: a number, or off; empty leaves it.
+func setGOGC(v string) error {
+	switch v {
+	case "":
+		return nil
+	case "off":
+		debug.SetGCPercent(-1)
+
+		return nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return fmt.Errorf("-gogc %q is not a percentage or off", v)
+	}
+	debug.SetGCPercent(n)
+
+	return nil
 }
