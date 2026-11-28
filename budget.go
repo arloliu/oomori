@@ -25,21 +25,15 @@ type goRuntime struct {
 	objects uint64
 	// heapFree is heap memory the runtime holds free and has not given back to the system.
 	heapFree uint64
-	// live is the heap that was live at the end of the last collection.
-	live uint64
 }
 
 // spare is the memory of the process that the runtime reuses before it asks the system for more:
-// the free heap it holds, and, with GOMEMLIMIT set, the objects made since the last collection,
-// since the runtime collects before the heap grows past the limit.
-// Without GOMEMLIMIT the runtime may grow the heap to twice the live heap first, so objects are not spare then.
+// the free heap it holds.
+// Objects made since the last collection are not spare, even under GOMEMLIMIT:
+// the live heap of the last collection does not count what was made and kept since,
+// so the difference can be memory that is still reachable.
 func (r goRuntime) spare() uint64 {
-	s := r.heapFree
-	if r.limit != math.MaxInt64 && r.objects > r.live {
-		s += r.objects - r.live
-	}
-
-	return s
+	return r.heapFree
 }
 
 // reclaimable is the most a collection and a return of free memory could give back to the system:

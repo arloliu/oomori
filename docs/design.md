@@ -118,26 +118,28 @@ though a `memory.stat` that is read can hold such keys.
 The Go runtime layer:
 
 ```
-spare       = heapFree + (objects − live, only when GOMEMLIMIT is set and objects > live)
+spare       = heapFree
 used_go     = total − released − spare           (runtime/metrics; 0 when that is below 0)
 headroom_go = GOMEMLIMIT − used_go               (0 when used_go ≥ GOMEMLIMIT; no term when GOMEMLIMIT is unset)
 ```
 
-`heapFree` is `/memory/classes/heap/free`, the free heap the runtime holds and has not returned;
-`objects` is `/memory/classes/heap/objects`; `live` is `/gc/heap/live`, the heap live at the end of the last collection.
-The spare memory is what the runtime reuses before it asks the system for more:
-its free heap, and, under `GOMEMLIMIT`, what it allocated since the last collection,
-because it collects before the heap grows past the limit.
-Without `GOMEMLIMIT` the heap may grow to twice the live heap first, so the objects are not spare then.
+`heapFree` is `/memory/classes/heap/free`, the free heap the runtime holds and has not returned.
+The spare memory is what the runtime reuses before it asks the system for more: its free heap.
+Plan 004 also counted, under `GOMEMLIMIT`, the objects made since the last collection, `/memory/classes/heap/objects` minus `/gc/heap/live`;
+but `/gc/heap/live` is what the last collection marked, so the difference holds what was made and kept since,
+and with `GOGC=off` and nothing collected yet, a guarded heap that kept growing was killed in 9 to 14 of 20 runs
+([plan 006](plans/006-spare-memory-under-retained-growth.md) on 5.4 and 6.8).
 The kernel counts the spare memory as used in every term,
 so the budget below adds it back to the raw available amount, capped at the total.
 
 `/gc/gomemlimit:bytes` is read on every sample, so a limit changed at run time takes effect on the next one.
 It reads `math.MaxInt64` when no limit is set (read), and that value means the layer has no term.
-Without the spare memory a fitting burst was rejected without need 60% to 90% of the time,
+With nothing counted as spare a fitting burst was rejected without need 60% to 90% of the time,
 and a steady load paced well under its limit got a quarter of its throughput;
-with it, at most 21% and all of it
-([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+counting the objects since the last collection as well, at most 21% and all of it
+([measured](research/2026-11-28-sweep-steady-and-spare-memory.md));
+with the free heap alone, 24% to 30% at `GOMEMLIMIT` 85% and the default margin, and a quarter again
+([plan 006](plans/006-spare-memory-under-retained-growth.md)).
 
 ```
 safetyMargin = total × parts / 1000000           (rounded down; parts is the fraction in parts per million, 200000 by default)
@@ -795,9 +797,8 @@ With every allocation reserved first, the runtime grew little beyond what was re
 
 Memory a program dropped stays mapped and resident until the runtime collects it and returns it to the system,
 so the kernel terms count it as used.
-The guard adds back what of it is spare: the free heap once a collection made it free,
-and, with `GOMEMLIMIT` set, the objects made since the last collection, before any collection.
-Without `GOMEMLIMIT` a dropped object counts as used until a collection.
+The guard adds back what of it is spare: the free heap once a collection made it free.
+A dropped object counts as used until a collection.
 The rest of this section was measured before the spare memory was counted, unless it says otherwise.
 A `Reserve` that waits allocates nothing, so nothing triggers a collection,
 and a line can wait until the runtime's forced collection, about two minutes away
@@ -807,10 +808,11 @@ below the heap size at which the runtime would collect, with `GOMEMLIMIT` unset 
 so dropped buffers stay in the heap; a burst in a scope of 256 MiB was admitted about 8 times in 5 s
 ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 `runtime.GC()` alone did not help then: the memory it collected stayed mapped as heap free, which counted as used.
-Since the spare memory counts as room,
-a waiting `Reserve` with `GOMEMLIMIT` set no longer stalls without the calls below;
-with a cgroup limit only it still does
-([measured](research/2026-11-28-guard-with-spare-memory.md) on 5.4 and 6.8).
+While the objects since the last collection counted as spare,
+a waiting `Reserve` with `GOMEMLIMIT` set did not stall without the calls below,
+and with a cgroup limit only it still did
+([measured](research/2026-11-28-guard-with-spare-memory.md) on 5.4 and 6.8);
+that rule was dropped by [plan 006](plans/006-spare-memory-under-retained-growth.md), and these runs are to be made again.
 So the guard calls `debug.FreeOSMemory()` in two cases, by the owner's decision on by default,
 on a goroutine of its own so that a long collection never holds a sample back, and then asks for a fresh sample:
 
@@ -973,9 +975,11 @@ and plan 003 implements that.
    Between the first write and the sample after the release the amount is in usage and in `held`.
    The rule is fixed: the whole of `held` is subtracted, and nothing leaves it before a sample that began after the release.
    Settled: the rule stays.
-   With the spare memory counted, a steady load paced well under its limit was admitted in full with no false rejection,
+   With the objects since the last collection counted as spare, a steady load paced well under its limit was admitted in full with no false rejection,
    so the false rejections plan 004 measured came from the garbage, not from `held`
    ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+   That rule was dropped by [plan 006](plans/006-spare-memory-under-retained-growth.md),
+   and with the free heap alone the load gets a quarter of its throughput again.
    A load flat out is held to about its budget in each interval.
 3. **The stale age.**
    Settled: 10 intervals, by the owner's choice;
@@ -1001,21 +1005,25 @@ and plan 003 implements that.
    On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
    ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)); what a read costs on a large hierarchy is still open.
 6. **Reclaimable garbage counted as used.**
-   Settled by the owner: the spare memory counts as room, as the [Go runtime layer](#go-runtime-layer) says.
-   Counted as used, it made the guard reject 60% to 90% of a fitting burst without need;
+   Reopened by [plan 006](plans/006-spare-memory-under-retained-growth.md).
+   The owner chose to count the free heap and, under `GOMEMLIMIT`, the objects since the last collection as room:
+   counted as used, they made the guard reject 60% to 90% of a fitting burst without need;
    counted as room, at most 21%, at the cost of a burst that does not fit admitted about 18% more slowly
    and 2 kills in 100 bursts on 5.4
    ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
-   Counting only the objects since the last collection, without the free heap, was not tried.
+   The objects since the last collection can still be reachable, and a growing heap was killed under that rule,
+   so the guard counts the free heap alone until the owner decides again.
 7. **Fairness among callers blocked in `Reserve`.**
    Settled: they wait in one line, by the owner's choice; see [Reservations](#reservations).
 8. **The safety margin's base.**
    Settled: a fraction of `total`, 20% by default, kept by the owner.
    `total` does not hold `GOMEMLIMIT`, so the margin comes on top of the room a `GOMEMLIMIT` ratio already keeps:
    with `GOMEMLIMIT` at 90% of the cgroup limit, the default margin stops admission near 70% of that limit.
-   The README's example of `GOMEMLIMIT` is 85%: with the spare memory counted,
+   The README's example of `GOMEMLIMIT` is 85%: with the objects since the last collection counted as spare,
    85% with the default margin passed both gates of plan 004's sweep on both kernels
-   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md));
+   with the free heap alone it fails the gate on false rejections, and the pair is open again with
+   [plan 006](plans/006-spare-memory-under-retained-growth.md).
 9. **The threshold for a large reservation.**
    Settled: off by default; plan 004 measured nothing that calls for it.
 10. **Resolution rules not measured on a real kernel.**

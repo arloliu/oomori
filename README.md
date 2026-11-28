@@ -45,8 +45,9 @@ memlimit.Set(
 ```
 
 oomori does not set `GOMEMLIMIT` itself.
-With a ratio of 85% and the guard's default margin, the measured bursts passed every gate on both target kernels;
-a steady load was measured at 90%, and passed there.
+With a ratio of 85% and the guard's default margin, no measured burst was killed on either target kernel,
+but up to 30% of a burst that fits was rejected without need;
+the pair is being measured again, see the design's open question 8.
 
 ## The guard
 
@@ -83,9 +84,8 @@ no file read, no system call, no lock, no allocation.
 A released amount comes back on the next sample that began after the release,
 so the kernel has seen the memory charged by then.
 `Reserve` waits for room until its context is done, in line behind the calls to `Reserve` that came before it.
-The free heap the Go runtime holds counts as room, since the runtime reuses it before it asks the system for more;
-so do the objects made since the last collection when `GOMEMLIMIT` is set, since the runtime collects before passing it.
-Without `GOMEMLIMIT` dropped buffers still count as used until the runtime collects them,
+The free heap the Go runtime holds counts as room, since the runtime reuses it before it asks the system for more.
+Dropped buffers still count as used until the runtime collects them,
 and the guard can stop admitting before the heap grows enough for the runtime to do so.
 So the guard calls `debug.FreeOSMemory` itself, on a goroutine of its own:
 when the room left is less than the Go heap could give back, and when the first `Reserve` in line has waited two samples.

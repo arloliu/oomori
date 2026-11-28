@@ -128,8 +128,8 @@ func WithLargeThreshold(bytes int64) Option {
 // when the room left is less than what the Go runtime could give back,
 // that is the objects made since the last collection and the free heap it still holds;
 // and when the first Reserve in line has waited through two published samples.
-// Without GOMEMLIMIT, memory a program dropped but the runtime has not collected counts as used,
-// and the guard can stop admitting before the heap grows enough for the runtime to collect it,
+// Memory a program dropped but the runtime has not collected counts as used,
+// and the guard stops admitting before the heap grows enough for the runtime to collect it,
 // so without the calls the room stays used until the runtime's forced collection, about two minutes away.
 // A call starts no sooner than the stale age after the last one ended.
 // That gap doubles, up to two minutes, each time a call did not let in what it ran for,

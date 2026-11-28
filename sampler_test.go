@@ -341,11 +341,10 @@ func TestSampleCountsSpareMemory(t *testing.T) {
 		want int64
 	}{
 		{"free heap is room", goRuntime{limit: unset, heapFree: 100}, 600},
-		{"objects are not spare without a limit", goRuntime{limit: unset, objects: 300, live: 100}, 500},
-		{"objects since the collection are spare under a limit", goRuntime{limit: 2000, objects: 300, live: 100}, 700},
+		{"objects are not spare without a limit", goRuntime{limit: unset, objects: 300}, 500},
+		{"objects are not spare under a limit", goRuntime{limit: 2000, objects: 300}, 500},
 		{"spare is capped at the total", goRuntime{limit: unset, heapFree: 800}, 1000},
-		{"the Go layer counts what survived", goRuntime{limit: 600, total: 500, objects: 300, live: 100, heapFree: 50}, 350},
-		{"live above objects adds nothing", goRuntime{limit: 2000, objects: 100, live: 300}, 500},
+		{"the Go layer counts the objects as used", goRuntime{limit: 600, total: 500, objects: 300, heapFree: 50}, 150},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
