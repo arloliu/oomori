@@ -8,8 +8,8 @@
   for two processes, also v2 on 5.4 and v1 on 6.8
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revisions: the rule of plan 004 at `5037cbe`;
-  the free heap alone at `ff14f8a` on the branch `exp/spare-heapfree`, the same rule as `81885aa`;
-  no spare at `93b6823` on the branch `exp/spare-none`;
+  the free heap alone at `ff14f8a`, tagged `exp/2026-11-28-spare-heapfree`, the same rule as `81885aa`;
+  no spare at `93b6823`, tagged `exp/2026-11-28-spare-none`;
   the free heap in pieces at `cb7d813` and `4621d18`, and two processes at `4621d18`, all under the free heap alone;
   the free heap in pieces in 512 MiB, and by which term binds, at `10ebb54` under the free heap alone
   and with `feb8f7b` under the free heap counted only where the Go runtime layer binds first
