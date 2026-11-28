@@ -34,12 +34,7 @@ type goRuntime struct {
 // since the runtime collects before the heap grows past the limit.
 // Without GOMEMLIMIT the runtime may grow the heap to twice the live heap first, so objects are not spare then.
 func (r goRuntime) spare() uint64 {
-	s := r.heapFree
-	if r.limit != math.MaxInt64 && r.objects > r.live {
-		s += r.objects - r.live
-	}
-
-	return s
+	return r.heapFree // experiment of plan 006: the free heap alone
 }
 
 // reclaimable is the most a collection and a return of free memory could give back to the system:
