@@ -11,6 +11,8 @@
 //	unwritten  one reservation of -size bytes allocated, left unwritten and released; a sample later a second one;
 //	           then both buffers written. With -write-first the first is written before its release, as a control
 //	grow       no guard: -size bytes more every 20 ms, never dropped, printing the cgroup's memory.pressure every 100 ms
+//	frag       -live bytes kept in pieces of -size bytes beside as many dropped, then one request of -request bytes;
+//	           with -interleave the dropped pieces lie between the kept ones
 //
 // Guards:
 //
@@ -52,6 +54,8 @@ type options struct {
 	laterAt            time.Duration
 	keep               float64
 	gogc               string
+	request            int64
+	interleave         bool
 }
 
 func main() {
@@ -77,6 +81,8 @@ func main() {
 	flag.Float64Var(&o.laterRatio, "gomemlimit-later", 0, "set GOMEMLIMIT to this share of oomori.TotalMemory at -later-at into the run; 0 never does")
 	flag.DurationVar(&o.laterAt, "later-at", 2*time.Second, "when -gomemlimit-later takes effect")
 	flag.Float64Var(&o.keep, "keep", 0, "the share of allocated buffers the burst workload keeps for the whole run, from 0 to 1")
+	flag.Int64Var(&o.request, "request", 0, "the bytes of the one request of the frag workload")
+	flag.BoolVar(&o.interleave, "interleave", false, "in the frag workload, drop every other piece instead of the second half")
 	flag.StringVar(&o.gogc, "gogc", "", "set GOGC to this percentage, or off; empty leaves it")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()

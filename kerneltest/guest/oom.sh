@@ -26,6 +26,7 @@
 #            printing its memory.pressure
 # retain     buffers kept under GOMEMLIMIT, alone and beside a sibling, GOGC 100 and off; then a kept share that fits
 # fixcost    the fitting burst, the paced steady load and the burst that does not fit, for one rule of the guard
+# frag       96 MiB kept beside 96 MiB of free heap, in pieces of 256 KiB or in one run, then one request of 80 MiB
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -84,7 +85,7 @@ one() {
 	set -e
 	after=$(oom_kills)
 	last=$(grep -E '^(SUMMARY|PROGRESS) ' <<<"$out" | tail -n 1 || true)
-	grep -E '^(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT) ' <<<"$out" | sed 's/^/  /' || true
+	grep -E '^(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG) ' <<<"$out" | sed 's/^/  /' || true
 	echo "RUN $label exit=$code oom_kills=$((after - before)) killed=$([ "$after" -gt "$before" ] && echo 1 || echo 0) $last"
 	grep -E '^REJECT ' <<<"$out" | head -n 2 | sed 's/^/  /' || true
 }
@@ -303,6 +304,20 @@ fixcost() {
 	many "burst limit=256M guard=enforce" 256M -workload burst -guard enforce -workers 8 -size 33554432 -hold 100ms -duration 5s
 }
 
+# frag: in a scope of 256 MiB, 96 MiB kept in pieces of 256 KiB and as many dropped and collected, then one request of 80 MiB.
+# The free heap holds the request only when it is in one run; in pieces the runtime maps more, unless GOMEMLIMIT makes it return them.
+frag() {
+	local lim il guard
+	for lim in 0 0.85; do
+		for il in true false; do
+			for guard in none enforce; do
+				many "frag gomemlimit=$lim interleave=$il guard=$guard" 256M -workload frag -guard "$guard" -gomemlimit "$lim" \
+					-live 100663296 -size 262144 -request 83886080 -interleave="$il"
+			done
+		done
+	done
+}
+
 # The container has a cgroup namespace of its own, the default on cgroup v2, so the slice's limit is not visible in it.
 pressure() {
 	local i before code
@@ -333,13 +348,13 @@ if [ "${1:-}" = -n ]; then
 	shift 2
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,29s/^# \?//p' "$0" >&2
+	sed -n '7,30s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
-	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost) ;;
+	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"

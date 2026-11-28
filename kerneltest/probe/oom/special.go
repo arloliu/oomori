@@ -6,6 +6,8 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,4 +116,75 @@ func ownDir() (string, error) {
 	}
 
 	return dir, nil
+}
+
+// frag keeps -live bytes in pieces of -size bytes and drops as many again, collects, and then makes one request of -request bytes.
+// With -interleave the dropped pieces lie between the kept ones, so the free heap is in pieces of -size bytes;
+// without it the dropped pieces follow the kept ones, so the free heap is in one run.
+// It prints the Go runtime's and the cgroup's readings before and after the request.
+func (w *workload) frag() error {
+	n := int(w.o.live / w.o.size)
+	all := make([][]byte, 2*n)
+	for i := range all {
+		all[i] = make([]byte, w.o.size)
+		touch(all[i])
+	}
+	var kept [][]byte
+	for i, b := range all {
+		if w.o.interleave && i%2 == 1 || !w.o.interleave && i < n {
+			kept = append(kept, b)
+		}
+	}
+	// all is dead from here, so the collection frees the pieces not kept.
+	runtime.GC() //nolint:revive // the free heap the request is weighed against is made by a collection
+	// Three intervals: a sample begun after the collection is published by then.
+	time.Sleep(3 * w.o.interval)
+	before := fragReadings()
+	admitted := true
+	var r oomori.Reservation
+	if w.g != nil {
+		var err error
+		if r, err = w.g.TryReserve(w.o.request); err != nil {
+			admitted = false
+		}
+	}
+	var big []byte
+	if admitted {
+		big = make([]byte, w.o.request)
+		touch(big)
+	}
+	r.Release()
+	time.Sleep(3 * w.o.interval)
+	after := fragReadings()
+	fmt.Printf("FRAG interleave=%t piece=%d live=%d request=%d admitted=%t"+
+		" free_before=%d released_before=%d total_before=%d usage_before=%d"+
+		" free_after=%d released_after=%d total_after=%d usage_after=%d grew_usage=%d grew_total=%d\n",
+		w.o.interleave, w.o.size, w.o.live, w.o.request, admitted,
+		before[1], before[2], before[0], before[3], after[1], after[2], after[0], after[3],
+		int64(after[3])-int64(before[3]), int64(after[0])-int64(before[0])) //nolint:gosec // readings below 2^63
+	runtime.KeepAlive(kept)
+	runtime.KeepAlive(big)
+
+	return nil
+}
+
+// fragReadings returns the runtime's mapped total, its free heap, its released heap, and the cgroup's usage, or 0 when that cannot be read.
+func fragReadings() [4]uint64 {
+	rt := []metrics.Sample{
+		{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/free:bytes"}, {Name: "/memory/classes/heap/released:bytes"},
+	}
+	metrics.Read(rt)
+	var usage uint64
+	if path, err := ownHits(); err == nil {
+		dir := path[:strings.LastIndex(path, "/")]
+		file := "/memory.current"
+		if strings.HasSuffix(path, "memory.failcnt") {
+			file = "/memory.usage_in_bytes"
+		}
+		if data, err := os.ReadFile(dir + file); err == nil {
+			usage, _ = strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+		}
+	}
+
+	return [4]uint64{rt[0].Value.Uint64(), rt[1].Value.Uint64(), rt[2].Value.Uint64(), usage}
 }
