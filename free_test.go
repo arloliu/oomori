@@ -325,3 +325,27 @@ func TestGarbage(t *testing.T) {
 	assert.Equal(t, uint64(230), goRuntime{objects: 300, live: 100, heapFree: 30}.garbage())
 	assert.Equal(t, uint64(30), goRuntime{objects: 300, live: 350, heapFree: 30}.garbage(), "live read after the objects")
 }
+
+func TestFreeOSMemoryGapAtLeastTenTimesTheLastCall(t *testing.T) {
+	t.Parallel()
+	s := stuckGuard(t)
+	h, g := s.h, s.g
+	require.NoError(t, g.sample())
+	require.NoError(t, g.sample())
+
+	// A call of 200 ms that releases enough: the gap is 2 s, not one interval.
+	g.seams.freeOS = func() {
+		h.clock.advance(200 * time.Millisecond)
+		h.reads.set(func(f *fakeReads) { f.rt.released++ })
+	}
+	require.True(t, requested(g))
+	g.freeOnce()
+	gapAfterCall(t, h, g, 2*time.Second)
+	assert.True(t, requested(g))
+
+	// A short call brings the gap back to one interval.
+	g.seams.freeOS = func() { h.reads.set(func(f *fakeReads) { f.rt.released++ }) }
+	g.freeOnce()
+	gapAfterCall(t, h, g, 100*time.Millisecond)
+	assert.True(t, requested(g))
+}

@@ -127,6 +127,8 @@ type guard struct {
 	// lastFree is when the last call to return memory ended; the next waits freeGap after it, or one interval when 0.
 	lastFree time.Time
 	freeGap  time.Duration
+	// lastCall is how long the last call to return memory took; the gap is at least callGapFactor times it.
+	lastCall time.Duration
 	// cycles is the count of collections at the last sample, and cycleAt when a sample first saw it.
 	cycles  uint64
 	cycleAt time.Time

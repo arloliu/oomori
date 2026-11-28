@@ -59,10 +59,12 @@ func (g *guard) freeLoop() {
 // A failed read of the runtime leaves the gap as it was.
 func (g *guard) freeOnce() {
 	before, errBefore := g.readFreeRuntime()
+	start := g.seams.clock.now()
 	g.seams.freeOS()
+	end := g.seams.clock.now()
 	after, errAfter := g.readFreeRuntime()
 	g.mu.Lock()
-	g.freeing, g.lastFree = false, g.seams.clock.now()
+	g.freeing, g.lastFree, g.lastCall = false, end, end.Sub(start)
 	if errBefore == nil && errAfter == nil {
 		if cgroup.Sub(after.released, before.released) >= g.last.total/100 {
 			g.freeGap = 0

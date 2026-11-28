@@ -103,14 +103,20 @@ func (g *guard) askFree() {
 	g.freeReq <- struct{}{}
 }
 
-// gap is the least time from the end of one call to return memory to the start of the next.
+// callGapFactor is how many times the last call's own duration the gap is at least,
+// so that the calls take at most about a tenth of the wall time however long each takes.
+const callGapFactor = 10
+
+// gap is the least time from the end of one call to return memory to the start of the next:
+// one interval, or freeGap when set, and at least callGapFactor times the last call.
 // The caller holds mu.
 func (g *guard) gap() time.Duration {
-	if g.freeGap == 0 {
-		return g.cfg.interval
+	base := g.freeGap
+	if base == 0 {
+		base = g.cfg.interval
 	}
 
-	return g.freeGap
+	return max(base, callGapFactor*g.lastCall)
 }
 
 // serveRoom grants the waiters in order against the available amount, each by one compare-and-swap.

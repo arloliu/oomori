@@ -133,7 +133,7 @@ func WithLargeThreshold(bytes int64) Option {
 // and the guard stops admitting before the heap grows enough for the runtime to collect it,
 // so without the calls the room stays used until the runtime's next collection,
 // which under GOGC=off and no GOMEMLIMIT never comes.
-// A call starts no sooner than one interval after the last one ended.
+// A call starts no sooner than one interval after the last one ended, nor than ten times the last call's own duration.
 // That gap doubles, up to two minutes, each time a call gave back less than a hundredth of the total,
 // and returns to one interval once one gives back more.
 // The call is a full collection that returns every free page;
