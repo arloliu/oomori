@@ -4,7 +4,9 @@
 # A run counts as killed when the kernel's oom_kill counter rose during it;
 # the guest runs nothing else that the kernel could kill, and a probe it kills exits with 137, or 143 when systemd ends the rest.
 #
-# Usage: oom.sh [-n RUNS] PART...
+# Usage: oom.sh [-n RUNS] [-gate] PART...
+#
+# -gate      a gate: each enforced cell stops at its first kill, and each other cell runs once
 #
 # burst      a burst of buffers in a scope of 256 MiB and of 512 MiB, without the guard and with it
 # parent     the same burst under a slice of 256 MiB, with no limit or 1 GiB on the scope;
@@ -39,6 +41,7 @@ set -euo pipefail
 dir=$(cd "$(dirname "$0")" && pwd)
 probe=$dir/oom
 runs=50
+gate=0
 image=docker.io/library/busybox:1.36
 slice=oomori-oom.slice
 if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
@@ -120,8 +123,9 @@ field() {
 # many LABEL LIMIT ARGS...: $runs runs of one configuration, then a TALLY line
 # with the kills and the sums of the requests, rejections and false rejections, and the mean throughput.
 many() {
-	local label=$1 i killed=0 line run requests=0 rejected=0 false=0 mibs=0 over=0
-	for i in $(seq "$runs"); do
+	local label=$1 i n=$runs killed=0 line run requests=0 rejected=0 false=0 mibs=0 over=0
+	[ "$gate" = 1 ] && [[ $label != *guard=enforce* ]] && n=1
+	for i in $(seq "$n"); do
 		line=$(one "$label i=$i" "${@:2}")
 		echo "$line"
 		run=$(grep '^RUN ' <<<"$line")
@@ -131,9 +135,10 @@ many() {
 		false=$((false + $(field false_rejections "$run")))
 		mibs=$(awk -v a="$mibs" -v b="$(field mib_per_s "$run")" 'BEGIN { print a + b }')
 		grep -q 'second_admitted=true' <<<"$line" && over=$((over + 1))
+		[ "$gate" = 1 ] && [ "$killed" -gt 0 ] && break
 	done
-	echo "TALLY $label runs=$runs killed=$killed requests=$requests rejected=$rejected false_rejections=$false" \
-		"mean_mib_per_s=$(awk -v a="$mibs" -v n="$runs" 'BEGIN { printf "%.1f", a / n }') over_admitted=$over"
+	echo "TALLY $label runs=$i killed=$killed requests=$requests rejected=$rejected false_rejections=$false" \
+		"mean_mib_per_s=$(awk -v a="$mibs" -v n="$i" 'BEGIN { printf "%.1f", a / n }') over_admitted=$over"
 }
 
 # burst: the workload asks for about three quarters of the limit at once, in buffers of up to an eighth of it,
@@ -429,8 +434,12 @@ if [ "${1:-}" = -n ]; then
 	runs=$2
 	shift 2
 fi
+if [ "${1:-}" = -gate ]; then
+	gate=1
+	shift
+fi
 [ $# -gt 0 ] || {
-	sed -n '7,37s/^# \?//p' "$0" >&2
+	sed -n '7,39s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
