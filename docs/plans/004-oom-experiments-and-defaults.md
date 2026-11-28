@@ -20,6 +20,10 @@ Out of scope:
 
 - New features.
   A finding that needs one becomes its own plan.
+- Live heaps of several GiB on the target kernels, deferred by the owner:
+  the guests have 4 GiB, and the development machine measured them
+  ([report](../research/2026-11-27-free-os-memory-large-heap.md)).
+  A claim about such heaps on a target kernel needs a larger guest first.
 
 Depends on [001-real-kernel-harness.md](001-real-kernel-harness.md) and [003-sampler-and-guard.md](003-sampler-and-guard.md).
 

@@ -8,6 +8,8 @@
   Docker 29.1.3, Podman 4.9.3 and Kubernetes v1.31.14 on 6.8
 - Go: 1.26.8, the probe built without cgo and copied in
 
+Superseded in part: the resolver now leaves the options of cgroup v2 out of its second read of `mountinfo`, so their change fails no resolution, as [2026-11-28-cgroup2-options-during-the-walk.md](2026-11-28-cgroup2-options-during-the-walk.md) measures.
+
 ## Question
 
 A guard checks the mounts when it resolves the levels,

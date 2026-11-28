@@ -215,6 +215,11 @@ It opens the directory and asks the kernel which mount the directory is on.
    Every candidate is compared, one that showed no level included.
    When the entry of a candidate is missing or changed there, the mounts moved during the walk and the resolution fails;
    that is never taken to mean that a level is not visible.
+   On cgroup v2 the options of the file system are left out of the comparison, by the owner's decision:
+   they belong to the one superblock of the machine, and a mount of cgroup2 from the initial user namespace,
+   anywhere on the machine, sets them without moving any mount
+   ([measured](research/2026-11-28-cgroup2-options-during-the-walk.md) on 6.8).
+   On cgroup v1 they stay in it, since they name the controllers a candidate is chosen by.
    The open directory pins its mount, so a mount ID that was freed and given to another mount in between cannot pass.
    A mount ID that cannot be read fails the resolution.
    With the resolver held between its steps, a candidate moved or unmounted after the walk failed the resolution,
@@ -318,6 +323,11 @@ These follow from the visibility table and go into the user documentation.
   A guard created in that state runs on the levels it can read, or on the host terms alone when it can read none.
 - A process moved to a cgroup whose own level no mount shows:
   a running guard fails its samples then and ends up stale.
+- Several processes in one cgroup, each with its own guard.
+  Reservations do not cross processes, so only the cgroup's readings tie the guards together:
+  what one process admits reaches the others once it is written and sampled, and until then they can admit against the same room.
+  Only the safety margin covers that, and a shorter interval narrows it.
+  Each process runs its own sampler, so the cost of sampling grows with the number of processes.
 - A mount placed after the levels were resolved.
   The mounts are checked when the levels are resolved and not again while the path stays the same.
   A mount over one file of a level is then read by a guard that reopens its files,
@@ -397,6 +407,10 @@ what one holds is subtracted only by that one, and the other sees the memory onl
 so both can admit against the same room.
 Each also runs its own sampler and, under `WithFreeOSMemory`, its own calls, which act on the whole process.
 A process creates one guard and shares it among its callers.
+oomori keeps no guard of its own for the process, by the owner's decision:
+the application creates the guard, passes it to the libraries that use it, and closes it.
+A default guard would need rules for who configures it, how it reports an error, who may close it,
+and what becomes of live reservations when another replaces it; it would come with a plan of its own.
 
 - `TryReserve(n)` loads the number, fails when it is less than `n`,
   and otherwise swaps in the number minus `n`; it retries when the swap loses.
@@ -498,10 +512,11 @@ In an hour on each target kernel, in every environment measured, they did not
 ([measured](research/2026-11-28-mount-observer.md)).
 Two side effects were found.
 The renamed cgroup on cgroup v1 is closed by the check of membership under [Known blind spots](#known-blind-spots).
-The super options of the cgroup2 superblock, which a mount of cgroup2 elsewhere on the machine can change,
-fail the one resolution whose two reads of `mountinfo` straddle the change (read; not produced on a kernel);
-that one is with the owner.
-If it, or another side effect, sends the rule back, it goes back to the stricter one.
+The options of the cgroup2 superblock, which a mount of cgroup2 elsewhere on the machine can change,
+failed the one resolution whose two reads of `mountinfo` straddled the change;
+the comparison now leaves them out, as under [Resolving the cgroup directory](#resolving-the-cgroup-directory).
+Neither sends the rule back; checking on every sample would have met the options more often, not less.
+If another side effect sends the rule back, it goes back to the stricter one.
 Under it a file is checked against its directory's mount wherever it is opened:
 on every sample when files are reopened, and at each resolution when they are kept.
 A file found off that mount makes the sample resolve again at once, within its one attempt,
@@ -762,6 +777,10 @@ So the calls are spaced by what the last one did:
   A waiter that gives up changes nothing,
   so a line stuck on memory outside the Go heap, whose waiters leave one by one, keeps backing off.
 
+On both target kernels the spaced calls ended the stall, from about two minutes to a second or less,
+and with the memory in the way held live they backed off to about one call in five seconds
+([measured](research/2026-11-28-guard-reruns-on-target-kernels.md)).
+
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.
 Two processes in one cgroup that each take a share of the same total can oversubscribe it,
@@ -814,6 +833,7 @@ Names are not final; the behaviour below is what plan 003 implements.
 
 ```go
 func New(opts ...Option) (Guard, error)
+func Unlimited() Guard
 
 type Guard interface {
     Available() int64
@@ -841,6 +861,7 @@ var (
 | Call | Behaviour |
 |---|---|
 | `New` | Fails on an invalid option, on a bound it does not accept, from either option or from the environment, on a failed resolution or first sample, and on `memory.use_hierarchy` of 0. It takes no context and waits for its first sample. Invalid: an interval of 0 or less, a margin that is not at least 0 and below 1, a negative threshold, a stale age below 1 interval, a bound of 0 or above 2^60. |
+| `Unlimited` | Returns a guard in the mode of a platform without support, on every platform, without reading an option or the environment: for a caller that runs on when `New` fails, and for tests. It cannot fail. |
 | `Available` | Returns the available amount, in every state; it can be negative. |
 | `CanAllocate(n)` | The checks of `TryReserve` in the same order, without reserving: false where it would return an error. It changes nothing and is not counted as a rejection. |
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
@@ -893,7 +914,7 @@ and plan 003 implements that.
    ([measured](research/2026-11-28-mount-observer.md));
    it found the renamed cgroup on cgroup v1 read through the kept descriptors
    ([measured](research/2026-11-28-cgroup-replaced-under-path.md)), which a check of membership now closes.
-   The super options named under [Sampling and states](#sampling-and-states) are with the owner.
+   The options of the cgroup2 superblock are left out of the second read of `mountinfo`.
    Plan 004 moves the process and lowers its limit while it runs.
    Either may send the rule back to checking on every sample.
 5. **The cost of reading `memory.stat`.**
@@ -917,6 +938,9 @@ and plan 003 implements that.
 8. **The safety margin's base.**
    Provisional: a fraction of `total`.
    The experiments in plan 004 may show a better base.
+   `total` does not hold `GOMEMLIMIT`, so the margin comes on top of the room a `GOMEMLIMIT` ratio already keeps:
+   with `GOMEMLIMIT` at 90% of the cgroup limit, the default margin stops admission near 70% of that limit.
+   The first user named this; plan 004 weighs it when it chooses the default.
 9. **The threshold for a large reservation.**
    Implemented in plan 003 with no default, chosen in plan 004.
 10. **Resolution rules not measured on a real kernel.**
