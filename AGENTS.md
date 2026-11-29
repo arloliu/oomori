@@ -7,7 +7,9 @@ Tool-specific entry points (`CLAUDE.md`) import this file.
 
 **oomori** (`github.com/arloliu/oomori`) is a Go library that provides a runtime memory guard:
 a process asks it, at run time, whether an allocation is safe to make.
-Its goal is to greatly reduce the chance of an out-of-memory kill, not to guarantee that one never happens.
+Its goal is a cheap, early hint that memory is running short,
+so that the process sheds on its own and recovers fast after;
+it lowers the chance of an out-of-memory kill and does not guarantee that one never happens.
 Consumed as a dependency; no binary.
 
 `docs/spec.md` holds the requirements and the starting parameters;

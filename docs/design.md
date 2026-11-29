@@ -5,6 +5,9 @@ It is kept current: when an experiment or the implementation settles something, 
 
 `TotalMemory` and `AvailableMemory` exist, with the resolution and the arithmetic they rest on.
 The sampler and the guard exist; what the plans have not measured yet is still labelled below.
+The pressure level and the call to reclaim that the specification asks for do not exist yet;
+[plan 009](plans/009-pressure-level-and-reclaim.md) builds them,
+and the questions they raise are under [Open questions](#open-questions).
 Each claim about the kernel or about another library carries one of three labels:
 
 - **measured** — run on a real kernel; the report is cited from [research/](research/).
@@ -1086,6 +1089,38 @@ and plan 003 implements that.
     Settled: the whole unwritten amount is over-admitted where the cgroup is the tighter term,
     and nothing where `GOMEMLIMIT` is, since the runtime counts what it mapped
     ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
+12. **Which process sheds first.**
+    Processes in one cgroup read the same room, so with one fixed threshold all of them reach the level low together,
+    a small one as soon as a large one.
+    The other rule puts a process at low once its own usage exceeds a multiple of the budget that is left,
+    so that the largest sheds first.
+    [Plan 009](plans/009-pressure-level-and-reclaim.md) measures both and the owner chooses the default.
+13. **Whether a drop of small objects is seen.**
+    The runtime returns whole free pages to the system; a span that still holds one live object returns nothing,
+    and its free slots are not in the free heap the guard counts (unverified).
+    The largest queue of the first consumer is of this kind: objects of about 64 bytes, linked by pointers.
+    The process can allocate small objects into those slots again, while the guard may go on reporting no room.
+    [Plan 009](plans/009-pressure-level-and-reclaim.md) measures what the guard reports after such a drop.
+14. **`memory.high` as a ceiling for the level low.**
+    `memory.high` is not a limit, by the owner's decision, and the budget does not count it.
+    Above it the kernel reclaims from the cgroup and slows its tasks down (read),
+    which is the load the level exists to give warning of.
+    [Plan 009](plans/009-pressure-level-and-reclaim.md) weighs reading it, where it is set, for the level alone;
+    adopting that takes a decision of the owner.
+15. **The level and the free heap counted as room.**
+    The free heap counts as room only where the Go runtime layer binds first.
+    When the usage of other processes makes the cgroup bind, the whole of it leaves the budget in one sample (read from the arithmetic),
+    and the level can go from normal to critical with nothing in between.
+    [Plan 009](plans/009-pressure-level-and-reclaim.md) measures whether the level should be computed without it.
+16. **A `GOMEMLIMIT` that follows the room of the container.**
+    With several processes the fixed limits add up to more than the container holds,
+    and the collector of one process does not work harder when another fills the container.
+    A limit set at each sample to the process's own usage plus the room of the cgroup would tighten only then.
+    A limit under the live heap makes the collector run back to back,
+    up to about half of the processor time, where the runtime stops it (read, the Go guide to the collector);
+    so the variant has a floor above the live heap and a breaker on the collector's processor time.
+    [Plan 010](plans/010-memory-limit-that-follows-the-container.md) measures it;
+    oomori does not set `GOMEMLIMIT`, and adopting this takes a decision of the owner.
 
 Plans 004 and 006 changed the rule for the Go runtime layer, and the verification of plan 003 was run again after each
 ([measured](research/2026-11-28-guard-with-spare-memory.md), [again](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).

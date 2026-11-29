@@ -4,7 +4,10 @@
 
 oomori is a runtime memory guard for Go processes.
 A caller asks it whether an allocation of a given size is safe, and may reserve that size before allocating.
-The guard greatly reduces the chance of an out-of-memory kill;
+The guard is a cheap, early hint that memory is running short,
+so that the process sheds on its own and recovers fast after;
+it must not make a tight moment worse.
+It lowers the chance of an out-of-memory kill;
 it does not guarantee that one never happens, because a guarantee would cost too much performance.
 
 ## Requirements and design

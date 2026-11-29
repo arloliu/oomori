@@ -8,12 +8,25 @@ How the requirements are met is in [design.md](design.md).
 ## Purpose
 
 oomori is a Go library that provides a runtime memory guard.
-A process asks it, at run time and at very low cost, whether an allocation of a given size is safe to make.
-The process may also reserve that size before allocating.
+The guard tells a process, at run time and at very low cost, that memory is running short,
+early enough for the process to shed on its own: drop a cache, drop queued data, refuse work.
+Once the process has shed, the guard shows the room that came back, so that the work goes on.
 
-The guard greatly reduces the chance of an out-of-memory kill.
-It does not guarantee that one never happens:
+A process asks whether an allocation of a given size is safe to make, and reads a pressure level.
+It may also reserve a size before allocating.
+
+The guard is a hint, not a defence.
+It lowers the chance of an out-of-memory kill and does not guarantee that one never happens:
 allocations the guard is not asked about, other processes and kernel memory can all exceed its estimate.
+It must not make a tight moment worse:
+what it does when memory is short is bounded, so that a shortage does not turn into a spiral of collections and pauses.
+
+Where these aims conflict, the earlier one wins:
+
+1. The guard adds no load.
+2. The signal comes early.
+3. Recovery after shedding is fast.
+4. Throughput near the limit, and the kill rate.
 
 ## Target environments
 
@@ -33,6 +46,22 @@ and that code is verified by compilation and by tests on fixtures, never by runn
 On any other platform the package compiles and the functions return `errors.ErrUnsupported`;
 the guard admits every request and says so in its statistics.
 
+## Design envelope
+
+The deployment default of the first consumer gives the sizes the design is measured against;
+whether production overrides it is not confirmed.
+
+| Case | Guarded processes in one container | CPU limit | Memory limit | Sampling interval |
+|---|---|---|---|---|
+| Normal | 2 to 3 | 1 core | 1 GiB | 100 ms |
+| Stress test | 10 | 300 millicores | not fixed | 500 ms |
+
+The stress test is a case the design must survive, not a deployment that is known to run.
+
+The memory the first consumer can shed is queued data, which builds up only while a link to another system is down.
+It asks before it queues and neither reserves nor waits;
+on a refusal it drops its oldest queued data and asks again at once.
+
 ## Requirements
 
 1. **Queries are cheap.**
@@ -44,6 +73,8 @@ the guard admits every request and says so in its statistics.
    A caller can reserve a size before allocating and release it afterwards,
    so that concurrent callers do not all pass against the same snapshot.
    Reservation is non-blocking by default.
+   The form that waits for room is kept as it is:
+   no new work goes into it, and the acceptance criteria do not measure it.
 3. **cgroup v1 and v2, both fully supported.**
    One cgroup v1 configuration is refused with an error instead: hierarchical accounting switched off,
    which the kernel has deprecated and no target environment uses.
@@ -74,16 +105,61 @@ the guard admits every request and says so in its statistics.
     Where a limit that applies to the process cannot be read from inside its container,
     oomori offers an optional safe path for it,
     and the documentation names the case and says how to use that path.
+11. **The guard adds no load.**
+    What the guard costs, its sampling and the collections it forces, is measured against the design envelope
+    and reported as a share of the CPU limit.
+    What the guard does on its own when memory is short is spaced out,
+    and becomes rarer while it does not help.
+12. **A pressure level.**
+    The guard reports a level of three steps: normal, low and critical.
+    Critical means the budget is used up; low means it is under a threshold.
+    The caller can set the thresholds.
+    Reading the level costs what a query costs.
+    The guard does not push the level, through a callback or a channel,
+    so a process that holds memory it could shed while it makes no query reads the level in a loop of its own.
+    A guard that cannot sample is not critical for that reason; it says that it cannot sample.
+13. **Reclaiming after shedding.**
+    A process that has shed can ask the guard to collect and to return the memory to the system.
+    The call waits for the collection and for a sample taken after it, and ends with its context.
+    It reports the room there is, whether it collected, and when to ask again.
+    The guard limits how often it collects:
+    a call inside that limit does not collect, and the guard makes up for it once when the limit allows.
+    This call is not a query; requirement 1 and the rule against collections on the query path do not cover it.
+
+## Acceptance
+
+Each of these is measured on both target kernels and reported.
+None is a guarantee, and the plan that measures one states its sizes and rates.
+
+1. **Cost.**
+   In the stress test of the design envelope, with heaps that are all live,
+   the processor time the guards take over any 10 s, as a share of the CPU limit.
+   The aim is at most 5%, and 2% in the normal case.
+   The time the container was throttled and the pauses of the collector are reported beside it.
+2. **Lead time.**
+   The time from the level low to the first refused request, at stated request sizes and rates of growth.
+3. **Recovery.**
+   After a drop and a call to reclaim that collected: whether the sample after it reports the room,
+   and how long the call held its caller, over a heap of bytes and over one rich in pointers.
+4. **Kills.**
+   The kill rate of the existing runs is no worse after a change to a rule than before it:
+   20 runs on each kernel for each change, and 59 before the first release,
+   since 59 runs without a kill put the rate under 5% with 95% confidence.
+   The runs include the configuration of the first consumer:
+   queries without reservations, and `GOMEMLIMIT` at 90% of the limit in each of 2 processes.
 
 ## Non-goals
 
 - A guarantee that the process is never killed for lack of memory.
 - Triggering garbage collection on the query path.
+  The call of requirement 13 is not on that path.
 - Setting `GOMEMLIMIT`.
   That is left to `automemlimit/memlimit`;
   oomori supplies the total memory function it needs and only reads the current limit.
-- Coordinating reservations across processes.
+- Coordinating reservations or shedding across processes.
   Each process has its own guard, and guards in the same cgroup do not see each other's reservations.
+  Each process sheds its own memory by its own level.
+- Pushing the pressure level to the caller.
 - Using `go:linkname` to read Go runtime internals.
 - On Windows and macOS: detecting container or job limits, running out-of-memory experiments, and verifying the code by execution.
 
@@ -101,6 +177,8 @@ The plans in [plans/](plans/) that tune them say which value each experiment set
 | Reservation | non-blocking by default |
 | Large allocation | re-read the cgroup status when the size is above a threshold |
 | Garbage collection | never triggered on the query path |
+| Level low | the budget is under 10% of the total |
+| Hysteresis of the level | 2% of the total |
 
 ## Failure modes this library exists to avoid
 
@@ -168,4 +246,12 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-11-29 | The guard calls `debug.FreeOSMemory` when a sample leaves less room than the garbage the Go runtime is estimated to hold, the heap objects beyond the live heap of the last collection and the free heap; when it leaves less than every heap object and the free heap and no collection has completed for 30 s and a jitter of up to 3 s drawn once for each guard; and for the first waiting `Reserve` as before. | Owner's choice, on plan 007: called whenever the room was short of every heap object, a process under 300 millicores whose heap was all live made 111 to 140 futile calls in 3 minutes and used 22% to 56% of its quota; on the estimate it makes 6. A dropped cache is not in the estimate, and `TryReserve` finds it about 30 s later. |
 | 2026-11-29 | A call to return memory is judged by what the Go runtime holds from the system. Calls are at least one interval apart and at least 20 times the wall time of the last call; the gap doubles after a call that lowered what the runtime holds by less than a hundredth of the total, up to 30 s, and is 30 s at once after such a call for the 30 s rule; an admission no longer changes it. | Owner's choice, on plan 007: the room also rises when another process lets go, and under that judgment the gap never grew over a heap that was all live. With the doubling up to 2 minutes a cache dropped after futile calls waited up to 114 s for its room; up to 30 s it waited 20 to 30 s, and the calls over 768 MiB all live took 8% to 12% of a 300m quota. |
 | 2026-11-29 | `Stats` reports how many calls to `debug.FreeOSMemory` the guard has made and how many of them helped, as `FreeCalls` and `FreeCallsHelped`. | Owner's choice: a caller can see what the calls cost and whether they return anything. |
+| 2026-11-29 | The purpose of oomori is a cheap, early hint that lets a process shed on its own and recover fast after, not a defence against the kill. Where aims conflict: the guard adds no load, then an early signal, then fast recovery after shedding, then throughput near the limit and the kill rate. | Owner's choice: a defence that never fails is not possible, the first consumer keeps running by shedding, and a guard that takes more processor time or stops the program when memory is short makes the moment worse. |
+| 2026-11-29 | The design is measured against the deployment default of the first consumer: 2 to 3 guarded processes in one container of 1 core and 1 GiB, sampling every 100 ms. Ten guarded processes under 300 millicores, at 500 ms, are the stress test. | Owner's choice: the default is what is known of the deployment, and the stress test is the worst case the design is asked to survive. |
+| 2026-11-29 | The guard reports a pressure level of three steps, with thresholds the caller can set, read like a query; it has no callback and no channel. | Owner's choice: a value that is read costs nothing while nobody reads it and runs none of the caller's code inside the guard. |
+| 2026-11-29 | Processes in one cgroup do not coordinate their shedding; each sheds its own, in steps, by its own level. Whether the largest should shed first, by a threshold that depends on a process's share, is chosen by measurement. | Owner's choice: coordination needs a channel between the processes, and the cgroup's readings already tie the levels together. |
+| 2026-11-29 | A call lets a process that has shed ask for a collection and a return of memory; it waits for a sample taken after the collection and reports the room, whether it collected and when to ask again. A call the guard's limit on collections refused is made up once when the limit allows. | Owner's choice: memory a process dropped counts as used until a collection, so without the call the process goes on shedding while the room is already there. |
+| 2026-11-29 | The form of a reservation that waits is kept and frozen. | Owner's choice: the first consumer never waits. |
+| 2026-11-29 | The acceptance criteria are measurements, not guarantees: the guard's cost as a share of the CPU limit, the lead time of the level, the recovery after shedding, and a kill rate no worse than before a change. The kill rate is judged on 20 runs for each change to a rule and on 59 before the first release. | Owner's choice: none of the first three follows from the design, so each can only be measured; the kill rate is a check against regressions and no longer the goal. |
+| 2026-11-29 | A plan measures a `GOMEMLIMIT` that follows the room of the container, with a floor above the live heap and a breaker on the collector's processor time; oomori still does not set `GOMEMLIMIT`. | Owner's choice: with several processes the fixed limits add up to more than the container holds; whether a moving limit is safe is not known. |
 | 2026-11-30 | The default safety margin stays 20% of the total and the README's example of `GOMEMLIMIT` 85%; they are chosen again once a pressure level has been measured. | Owner's choice, on plan 007: with the calls to return memory spaced by the rule of 2026-11-29, 14% to 18% of a fitting burst is rejected without need at that pair, against 24% to 28% before. A margin of 10% keeps it at or under 5% on both kernels, by 1 to 2 points, less than like cells differ by; retained growth and a free heap in pieces were measured for kills only at 20%, and a larger margin gives the earlier signal. |
