@@ -58,6 +58,7 @@ type options struct {
 	interleave         bool
 	livePointers       bool
 	wait               string
+	holdCache          time.Duration
 }
 
 func main() {
@@ -86,6 +87,7 @@ func main() {
 	flag.Float64Var(&o.keep, "keep", 0, "the share of allocated buffers the burst workload keeps for the whole run, from 0 to 1")
 	flag.Int64Var(&o.request, "request", 0, "the bytes of the one request of the frag workload")
 	flag.StringVar(&o.wait, "wait", "try", "in the drop workload, ask by TryReserve every interval (try) or by one Reserve (reserve)")
+	flag.DurationVar(&o.holdCache, "hold-cache", 0, "in the drop workload, how long the cache is held before it is dropped")
 	flag.BoolVar(&o.interleave, "interleave", false, "in the frag workload, drop every other piece instead of the second half")
 	flag.StringVar(&o.gogc, "gogc", "", "set GOGC to this percentage, or off; empty leaves it")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
