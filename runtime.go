@@ -17,6 +17,8 @@ func newRuntimeReader() runtimeReader {
 		{Name: "/memory/classes/heap/released:bytes"},
 		{Name: "/memory/classes/heap/objects:bytes"},
 		{Name: "/memory/classes/heap/free:bytes"},
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
 	}
 
 	return func() (goRuntime, error) {
@@ -33,6 +35,8 @@ func newRuntimeReader() runtimeReader {
 			released: samples[2].Value.Uint64(),
 			objects:  samples[3].Value.Uint64(),
 			heapFree: samples[4].Value.Uint64(),
+			live:     samples[5].Value.Uint64(),
+			cycles:   samples[6].Value.Uint64(),
 		}, nil
 	}
 }

@@ -48,15 +48,8 @@ const maxFreeGap = 2 * time.Minute
 
 // watchHead counts the publishes the first waiter in line has waited through,
 // and asks for free memory to be returned to the system once it has waited two.
-// A call starts no sooner than the gap after the last one ended.
-// The gap doubles, up to maxFreeGap,
-// when the waiter a call ran for still waits in front at the first sample begun after it,
-// and returns to the stale age when any waiter in line is admitted; one that gives up changes nothing.
-// The caller holds mu, with lastSuccess set to the start of the sample being published.
+// The caller holds mu.
 func (g *guard) watchHead() {
-	if g.admitted != g.admittedSeen {
-		g.freeGap, g.admittedSeen = 0, g.admitted
-	}
 	if len(g.queue) == 0 {
 		g.head, g.headWaits = nil, 0
 
@@ -66,67 +59,63 @@ func (g *guard) watchHead() {
 		g.head, g.headWaits = g.queue[0], 0
 	}
 	g.headWaits++
-	if !g.cfg.freeOS {
-		return
+	if g.headWaits >= 2 {
+		g.askFree(false)
 	}
-	if g.freeFor != nil && !g.freeing && !g.lastSuccess.Before(g.lastFree) {
-		if g.head == g.freeFor {
-			g.freeGap = min(2*g.gap(), max(maxFreeGap, g.cfg.staleAge))
-		}
-		g.freeFor = nil
-	}
-	if g.freeing || g.headWaits < 2 {
-		return
-	}
-	if !g.lastFree.IsZero() && g.seams.clock.now().Sub(g.lastFree) < g.gap() {
-		return
-	}
-	g.freeing, g.freeFor = true, g.head
-	// freeing keeps the channel empty until the call ends, so this never blocks.
-	g.freeReq <- struct{}{}
 }
 
-// watchRoom asks for free memory to be returned to the system
-// when the available amount is less than the most the Go runtime could give back,
-// and that is at least a hundredth of the total.
-// When the heap is live, a call gives nothing back, and the doubling gap keeps such calls rare.
-// It shares the spacing of watchHead: no call while one runs, none sooner than the gap after the last ended.
-// The first sample begun after a call it asked for judges it:
-// the gap doubles, up to maxFreeGap, when no more room is available than when it asked,
-// and returns to the stale age when more is.
-// The caller holds mu, with lastSuccess set to the start of the sample being published.
+// netAge is how long no collection may complete before the room short of every heap object and the free heap
+// is reason enough to return memory, though the estimate of the garbage be small.
+const netAge = 30 * time.Second
+
+// watchRoom asks for free memory to be returned to the system when the available amount is less than
+// what a call could give back, and that is at least a hundredth of the total:
+// less than the estimate of the garbage;
+// or, once no collection has completed for netAge, or for the gap when longer, and the guard's jitter,
+// less than every heap object and the free heap.
+// The caller holds mu.
 func (g *guard) watchRoom(s sampled) {
-	if !g.cfg.freeOS {
-		return
+	now := g.seams.clock.now()
+	if s.cycles != g.cycles || g.cycleAt.IsZero() {
+		g.cycles, g.cycleAt = s.cycles, now
 	}
 	room := g.available.Load()
-	if g.forRoom && !g.freeing && !g.lastSuccess.Before(g.lastFree) {
-		if room > g.roomAtCall {
-			g.freeGap = 0
-		} else {
-			g.freeGap = min(2*g.gap(), max(maxFreeGap, g.cfg.staleAge))
-		}
-		g.forRoom = false
+	short := func(n uint64) bool {
+		return n >= s.total/100 && room < int64(min(n, cgroup.MaxBytes)) //nolint:gosec // at most 2^60
 	}
-	if g.freeing || s.reclaimable < s.total/100 || room >= int64(min(s.reclaimable, cgroup.MaxBytes)) { //nolint:gosec // at most 2^60
+	if short(s.garbage) {
+		g.askFree(false)
+	} else if short(s.reclaimable) && now.Sub(g.cycleAt) >= max(netAge, g.gap())+g.seams.jitter {
+		g.askFree(true)
+	}
+}
+
+// askFree asks for free memory to be returned to the system,
+// unless the calls are off, one runs, or the last ended less than the gap ago.
+// net says the net of watchRoom alone asks, with no estimate of garbage behind it.
+// The caller holds mu.
+func (g *guard) askFree(net bool) {
+	if !g.cfg.freeOS || g.freeing {
 		return
 	}
 	if !g.lastFree.IsZero() && g.seams.clock.now().Sub(g.lastFree) < g.gap() {
 		return
 	}
-	g.freeing, g.forRoom, g.roomAtCall = true, true, room
+	g.freeing, g.freeNet = true, net
 	// freeing keeps the channel empty until the call ends, so this never blocks.
 	g.freeReq <- struct{}{}
 }
 
-// gap is the least time from the end of one call to return memory to the start of the next.
+// callGapFactor is how many times the last call's own duration the gap is at least,
+// so that the calls of one guard fill at most about a twentieth of the wall time however long each takes.
+// It spaces the calls; it does not bound the processor time of several guards together.
+const callGapFactor = 20
+
+// gap is the least time from the end of one call to return memory to the start of the next:
+// one interval, or freeGap when longer, and at least callGapFactor times the last call.
 // The caller holds mu.
 func (g *guard) gap() time.Duration {
-	if g.freeGap == 0 {
-		return g.cfg.staleAge
-	}
-
-	return g.freeGap
+	return max(g.cfg.interval, g.freeGap, callGapFactor*g.lastCall)
 }
 
 // serveRoom grants the waiters in order against the available amount, each by one compare-and-swap.
@@ -166,7 +155,6 @@ func (g *guard) serve(budget int64, take func(int64) bool) int64 {
 		}
 		taken += w.bytes
 		w.decided, w.granted = true, true
-		g.admitted++
 		close(w.done)
 	}
 	g.setQueue(kept)

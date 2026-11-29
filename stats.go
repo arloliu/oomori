@@ -32,6 +32,10 @@ type MemoryStats struct {
 	// Rejections is the number of requests rejected with ErrInsufficientMemory,
 	// and of calls to Reserve that ended with the context's error after waiting for room.
 	Rejections uint64
+	// FreeCalls is the number of calls to debug.FreeOSMemory the guard has made,
+	// and FreeCallsHelped how many of them lowered what the Go runtime holds by a hundredth of the total.
+	FreeCalls       uint64
+	FreeCallsHelped uint64
 }
 
 // LevelStats is the reading of one cgroup level.
@@ -85,6 +89,7 @@ func (g *guard) Stats() MemoryStats {
 	// What the running sample took is still pending until it is published.
 	st.Pending = g.pending.Load() + g.inFlight.Load()
 	st.Rejections = g.rejections.Load()
+	st.FreeCalls, st.FreeCallsHelped = g.freeCalls.Load(), g.freeHelped.Load()
 	// Without a host reader nothing was ever sampled, in the unsupported state and after Close alike.
 	if g.seams.host == nil {
 		return st

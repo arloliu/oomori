@@ -115,6 +115,8 @@ func (h *harness) seams() seams {
 		host:    h.reads.host,
 		runtime: h.reads.runtime,
 		clock:   h.clock,
+
+		freeRuntime: h.reads.runtime,
 	}
 }
 

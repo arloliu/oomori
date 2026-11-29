@@ -97,6 +97,9 @@ type guard struct {
 	budget     atomic.Int64
 	state      atomic.Int32
 	rejections atomic.Uint64
+	// freeCalls counts the calls to return memory that ended, and freeHelped those that helped.
+	freeCalls  atomic.Uint64
+	freeHelped atomic.Uint64
 	// queued is the length of queue, so a Reserve that finds the line empty can try the room without mu.
 	queued atomic.Int32
 	// inFlight is what the running sample took from pending, until it is published or given back.
@@ -122,19 +125,18 @@ type guard struct {
 	// head is the first waiter in line at the last publish, and headWaits the publishes it waited through.
 	head      *waiter
 	headWaits int
-	// freeing is true while memory is being returned to the system, and freeFor is the first waiter that call ran for,
-	// until a sample begun after the call shows whether it still waits.
+	// freeing is true while memory is being returned to the system.
 	freeing bool
-	freeFor *waiter
-	// forRoom is true when the last call ran because the room ran short, with roomAtCall the available amount then,
-	// until a sample begun after the call shows whether the room grew.
-	forRoom    bool
-	roomAtCall int64
-	// lastFree is when the last call to return memory ended; the next waits freeGap after it, or the stale age when 0.
+	// freeNet is true when the call asked for or running was asked for by the net of watchRoom alone.
+	freeNet bool
+	// lastFree is when the last call to return memory ended and lastCall how long it took;
+	// the next waits the gap after it, as gap says.
 	lastFree time.Time
+	lastCall time.Duration
 	freeGap  time.Duration
-	// admitted counts the waiters granted from the line, and admittedSeen the count at the last publish.
-	admitted, admittedSeen uint64
+	// cycles is the count of collections at the last sample, and cycleAt when a sample first saw it.
+	cycles  uint64
+	cycleAt time.Time
 
 	// request asks the sampler for a fresh sample; it holds one request, which every waiter shares.
 	request chan struct{}
