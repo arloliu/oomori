@@ -63,9 +63,11 @@ func (g *guard) freeOnce() {
 	after, errAfter := g.readFreeRuntime()
 	g.mu.Lock()
 	g.freeing, g.lastFree = false, g.seams.clock.now()
+	g.freeCalls.Add(1)
 	if errBefore == nil && errAfter == nil {
 		if cgroup.Sub(after.released, before.released) >= g.last.total/100 {
 			g.freeGap = 0
+			g.freeHelped.Add(1)
 		} else {
 			g.freeGap = min(2*g.gap(), max(maxFreeGap, g.cfg.staleAge))
 		}
