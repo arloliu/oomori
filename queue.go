@@ -103,6 +103,7 @@ func (g *guard) watchRoom(s sampled) {
 	if g.forRoom && !g.freeing && !g.lastSuccess.Before(g.lastFree) {
 		if room > g.roomAtCall {
 			g.freeGap = 0
+			g.freeHelped.Add(1)
 		} else {
 			g.freeGap = min(2*g.gap(), max(maxFreeGap, g.cfg.staleAge))
 		}

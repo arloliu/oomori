@@ -53,6 +53,7 @@ func (g *guard) freeOnce() {
 	g.seams.freeOS()
 	g.mu.Lock()
 	g.freeing, g.lastFree = false, g.seams.clock.now()
+	g.freeCalls.Add(1)
 	g.mu.Unlock()
 	select {
 	case g.request <- struct{}{}:

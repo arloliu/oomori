@@ -97,6 +97,9 @@ type guard struct {
 	budget     atomic.Int64
 	state      atomic.Int32
 	rejections atomic.Uint64
+	// freeCalls counts the calls to return memory that ended, and freeHelped those that helped.
+	freeCalls  atomic.Uint64
+	freeHelped atomic.Uint64
 	// queued is the length of queue, so a Reserve that finds the line empty can try the room without mu.
 	queued atomic.Int32
 	// inFlight is what the running sample took from pending, until it is published or given back.
