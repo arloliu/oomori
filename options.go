@@ -134,7 +134,7 @@ func WithLargeThreshold(bytes int64) Option {
 // so without the calls the room stays used until the runtime's next collection,
 // which under GOGC=off and no GOMEMLIMIT never comes.
 // A call starts no sooner than one interval after the last one ended, nor than 20 times the last call's own duration.
-// That gap doubles, up to two minutes, each time a call lowered what the runtime holds by less than a hundredth of the total,
+// That gap doubles, up to 30 seconds, each time a call lowered what the runtime holds by less than a hundredth of the total,
 // and returns to one interval once one lowers it by more.
 // The call is a full collection that returns every free page;
 // over a large live heap rich in pointers it keeps the processors busy for a second or more.

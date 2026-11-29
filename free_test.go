@@ -87,14 +87,14 @@ func TestFreeOSMemoryOnceTheHeadWaitedTwoSamples(t *testing.T) {
 	assert.False(t, requested(g))
 }
 
-func TestFreeOSMemoryGapStopsAtTwoMinutes(t *testing.T) {
+func TestFreeOSMemoryGapStopsAtMaxFreeGap(t *testing.T) {
 	t.Parallel()
 	s := stuckGuard(t)
 	h, g := s.h, s.g
 	require.NoError(t, g.sample())
 	require.NoError(t, g.sample())
 	g.mu.Lock()
-	g.freeGap = 100 * time.Second
+	g.freeGap = 25 * time.Second
 	g.mu.Unlock()
 
 	call(t, h, g, 0)
@@ -285,12 +285,12 @@ func TestFreeOSMemoryOnceNoCollectionCompletedForNetAge(t *testing.T) {
 	require.NoError(t, g.sample())
 	require.True(t, requested(g))
 
-	// The call collects and gives nothing back: the gap doubles from netAge, not from one interval,
-	// and the next waits for the gap.
+	// The call collects and gives nothing back: the gap goes to maxFreeGap, not to two intervals,
+	// and the next waits for it.
 	h.reads.set(func(f *fakeReads) { f.rt.cycles = 5 })
 	g.freeOnce()
 	require.NoError(t, g.sample())
-	h.clock.advance(2*netAge - time.Millisecond)
+	h.clock.advance(maxFreeGap - time.Millisecond)
 	require.NoError(t, g.sample())
 	assert.False(t, requested(g))
 	h.clock.advance(time.Millisecond)

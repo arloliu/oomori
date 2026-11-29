@@ -58,7 +58,7 @@ func (g *guard) freeLoop() {
 // The call helped when what the runtime holds from the system fell by at least a hundredth of the total during it:
 // freeGap returns to 0 then, and the gap doubles, up to maxFreeGap, when not.
 // What the runtime released is no measure: it also rises when the heap grows into memory not yet backed.
-// A call the net asked for that did not help doubles from at least netAge, so the net does not come back at its own pace.
+// A call the net asked for that did not help doubles from at least netAge, which takes the gap to maxFreeGap at once.
 // A failed read of the runtime leaves freeGap as it was.
 func (g *guard) freeOnce() {
 	before, errBefore := g.readFreeRuntime()

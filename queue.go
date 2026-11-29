@@ -42,9 +42,9 @@ func (g *guard) publish(budget, took int64) {
 	g.watchHead()
 }
 
-// maxFreeGap is the most the time between two calls to return memory grows to:
-// the period of the runtime's forced collection.
-const maxFreeGap = 2 * time.Minute
+// maxFreeGap is the most the time between two calls to return memory grows to.
+// It is netAge and no more: memory dropped while the calls did not help is found again within it.
+const maxFreeGap = netAge
 
 // watchHead counts the publishes the first waiter in line has waited through,
 // and asks for free memory to be returned to the system once it has waited two.
