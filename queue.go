@@ -66,7 +66,7 @@ func (g *guard) watchHead() {
 
 // netAge is how long no collection may complete before the room short of every heap object and the free heap
 // is reason enough to return memory, though the estimate of the garbage be small.
-const netAge = 30 * time.Second
+const netAge = 5 * time.Second
 
 // watchRoom asks for free memory to be returned to the system when the available amount is less than
 // what a call could give back, and that is at least a hundredth of the total:
