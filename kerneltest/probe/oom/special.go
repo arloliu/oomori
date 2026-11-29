@@ -190,7 +190,7 @@ func fragReadings() [4]uint64 {
 	return [4]uint64{rt[0].Value.Uint64(), rt[1].Value.Uint64(), rt[2].Value.Uint64(), usage}
 }
 
-// drop holds -live as a cache, in pieces of -size or as a list of nodes, live through a collection;
+// drop holds -live as a cache, in pieces of -size or as a list of nodes, live through a collection and for -hold-cache;
 // then drops it and asks for -request, by TryReserve every interval or by one Reserve, for at most -duration.
 // It prints how long after the drop the request was admitted, and the collections since.
 func (w *workload) drop() error {
@@ -210,7 +210,8 @@ func (w *workload) drop() error {
 	}
 	// The cache is live at this collection, so it is in the live heap until the next.
 	runtime.GC() //nolint:revive // the live heap the guard's estimate starts from is made by a collection
-	time.Sleep(3 * w.o.interval)
+	time.Sleep(3*w.o.interval + w.o.holdCache)
+	held := w.g.Stats().FreeCalls
 	runtime.KeepAlive(cache)
 	runtime.KeepAlive(chain)
 	forced, cycles := collections()
@@ -237,8 +238,11 @@ func (w *workload) drop() error {
 	}
 	r.Release()
 	forcedAfter, cyclesAfter := collections()
-	fmt.Printf("DROP wait=%s pointers=%t live=%d request=%d admitted=%t after_ms=%d forced_gcs=%d gcs=%d\n",
-		w.o.wait, w.o.livePointers, w.o.live, w.o.request, err == nil, after.Milliseconds(), forcedAfter-forced, cyclesAfter-cycles)
+	s := w.g.Stats()
+	fmt.Printf("DROP wait=%s hold=%s pointers=%t live=%d request=%d admitted=%t after_ms=%d forced_gcs=%d gcs=%d"+
+		" calls_held=%d calls_after=%d helped=%d\n",
+		w.o.wait, w.o.holdCache, w.o.livePointers, w.o.live, w.o.request, err == nil, after.Milliseconds(),
+		forcedAfter-forced, cyclesAfter-cycles, held, s.FreeCalls-held, s.FreeCallsHelped)
 
 	return nil
 }
