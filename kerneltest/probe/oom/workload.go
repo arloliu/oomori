@@ -308,7 +308,8 @@ func (w *workload) report(what string, elapsed time.Duration) {
 		gc[0].Value.Float64(), gc[1].Value.Uint64(), gc[2].Value.Uint64(), p99*1000, most*1000)
 	if w.g != nil {
 		s := w.g.Stats()
-		line += fmt.Sprintf(" state=%v tightest=%q total=%d", s.State, s.Tightest, s.Total)
+		line += fmt.Sprintf(" state=%v tightest=%q total=%d free_calls=%d free_helped=%d",
+			s.State, s.Tightest, s.Total, s.FreeCalls, s.FreeCallsHelped)
 	}
 	fmt.Println(line)
 }

@@ -35,7 +35,8 @@
 # alllive    a live heap of pointers that leaves no room for any request, under 30% of a processor:
 #            every call to return memory is futile; the calls, the collector's time and pauses, and the throttling
 # drop       a cache live at the last collection is dropped, then a request that fits only once it is returned:
-#            how long until it is admitted, by TryReserve and by Reserve, under GOGC 100 and off
+#            how long until it is admitted, by TryReserve and by Reserve, under GOGC 100 and off;
+#            then the cache held for 100 s first, past the calls that find it live
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -404,6 +405,10 @@ drop() {
 				-duration 150s -guard enforce -margin 0.05 -gogc "$gogc" -wait "$wait"
 		done
 	done
+	for wait in try reserve; do
+		many "drop gogc=100 wait=$wait hold=100s" 256M -workload drop -live 167772160 -size 1048576 -request 134217728 \
+			-duration 150s -guard enforce -margin 0.05 -gogc 100 -wait "$wait" -hold-cache 100s
+	done
 }
 
 pressure() {
@@ -439,7 +444,7 @@ if [ "${1:-}" = -gate ]; then
 	shift
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,39s/^# \?//p' "$0" >&2
+	sed -n '7,40s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
