@@ -262,7 +262,7 @@ sweep() {
 		many "sweep fit gomemlimit=$gl guard=none" 256M \
 			-workload burst -guard none -gomemlimit "$gl" -workers 4 -size 25165824 -hold 100ms -duration 5s
 		for m in 0.1 0.15 0.2; do
-			many "sweep kill gomemlimit=$gl margin=$m" 256M \
+			many "sweep kill gomemlimit=$gl margin=$m guard=enforce" 256M \
 				-workload burst -guard enforce -gomemlimit "$gl" -margin "$m" -workers 8 -size 33554432 -hold 100ms -duration 5s
 			many "sweep fit gomemlimit=$gl margin=$m" 256M \
 				-workload burst -guard shadow -hits own -gomemlimit "$gl" -margin "$m" -workers 4 -size 25165824 -hold 100ms -duration 5s
