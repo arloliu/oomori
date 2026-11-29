@@ -69,7 +69,7 @@ oom_kills() {
 # one LABEL LIMIT ARGS...: one run of the probe in a new scope limited to LIMIT; prints one RUN line.
 # The last SUMMARY or PROGRESS line of the probe is kept on it, so a killed run still says what it did.
 one() {
-	local label=$1 limit=$2 before after code out last
+	local label=$1 limit=$2 before after code out last mem
 	shift 2
 	before=$(oom_kills)
 	set +e
@@ -88,10 +88,13 @@ one() {
 		out=$(systemd-run --scope --quiet -p MemoryMax=256M -p MemoryLimit=256M -p MemorySwapMax=0 \
 			sh -c '"$0" "$@" & a=$!; "$0" "$@" & b=$!; wait $a; ea=$?; wait $b; eb=$?
 				echo "EXITS $ea $eb"; [ $ea = 137 ] || [ $eb = 137 ] && exit 137; exit $((ea + eb))' "$probe" "$@" 2>&1)
-	elif [ "$limit" = quota ]; then
-		# 256 MiB and 30% of a processor, the CFS quota of a CPU limit of 300m; the scope's cpu.stat after the probe.
+	elif [[ $limit = quota* ]]; then
+		# 30% of a processor, the CFS quota of a CPU limit of 300m, and 256 MiB, or what follows "quota:";
+		# the scope's cpu.stat after the probe.
+		mem=${limit#quota}
+		mem=${mem:-:256M}
 		# shellcheck disable=SC2016 # the script is for the shell in the scope
-		out=$(systemd-run --scope --quiet -p CPUQuota=30% -p MemoryMax=256M -p MemoryLimit=256M -p MemorySwapMax=0 \
+		out=$(systemd-run --scope --quiet -p CPUQuota=30% -p MemoryMax="${mem#:}" -p MemoryLimit="${mem#:}" -p MemorySwapMax=0 \
 			sh -c '"$0" "$@"; e=$?
 				v1=$(sed -n "s/^[0-9]*:cpu,cpuacct:\(.*\)/\1/p" /proc/self/cgroup)
 				if [ -n "$v1" ]; then
@@ -393,6 +396,9 @@ alllive() {
 		many "alllive gogc=$gogc" quota -workload steady -live 201326592 -live-pointers -workers 1 -size 134217728 \
 			-duration 180s -guard enforce -margin 0.05 -gogc "$gogc"
 	done
+	# The same in 1 GiB, where a call costs four times as much: 768 MiB live and requests of 256 to 512 MiB.
+	many "alllive limit=1G gogc=100" quota:1G -workload steady -live 805306368 -live-pointers -workers 1 -size 536870912 \
+		-duration 180s -guard enforce -margin 0.05 -gogc 100
 }
 
 # drop: 160 MiB in pieces of 1 MiB, live at a collection, dropped in 256 MiB; then a request of 128 MiB,
