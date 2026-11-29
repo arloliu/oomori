@@ -1,6 +1,11 @@
 package oomori
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/arloliu/oomori/internal/cgroup"
+)
 
 // start runs the sampler and the watchdog until Close.
 func (g *guard) start() {
@@ -48,16 +53,48 @@ func (g *guard) freeLoop() {
 	}
 }
 
-// freeOnce returns free memory to the system, records when the call ended and asks for a fresh sample.
+// freeOnce returns free memory to the system, judges the call, records when it ended and how long it took,
+// and asks for a fresh sample.
+// The call helped when what the runtime holds from the system fell by at least a hundredth of the total during it:
+// freeGap returns to 0 then, and the gap doubles, up to maxFreeGap, when not.
+// What the runtime released is no measure: it also rises when the heap grows into memory not yet backed.
+// A call the net asked for that did not help doubles from at least netAge, so the net does not come back at its own pace.
+// A failed read of the runtime leaves freeGap as it was.
 func (g *guard) freeOnce() {
+	before, errBefore := g.readFreeRuntime()
+	start := g.seams.clock.now()
 	g.seams.freeOS()
+	end := g.seams.clock.now()
+	after, errAfter := g.readFreeRuntime()
 	g.mu.Lock()
-	g.freeing, g.lastFree = false, g.seams.clock.now()
+	g.freeing, g.lastFree, g.lastCall = false, end, end.Sub(start)
+	g.freeCalls.Add(1)
+	if errBefore == nil && errAfter == nil {
+		if cgroup.Sub(before.used(), after.used()) >= g.last.total/100 {
+			g.freeGap = 0
+			g.freeHelped.Add(1)
+		} else {
+			base := g.gap()
+			if g.freeNet {
+				base = max(base, netAge)
+			}
+			g.freeGap = min(2*base, max(maxFreeGap, g.cfg.staleAge))
+		}
+	}
 	g.mu.Unlock()
 	select {
 	case g.request <- struct{}{}:
 	default:
 	}
+}
+
+// readFreeRuntime reads the Go runtime for freeOnce, through a reader of its own.
+func (g *guard) readFreeRuntime() (goRuntime, error) {
+	if g.seams.freeRuntime == nil {
+		return goRuntime{}, errors.New("no reader of the Go runtime")
+	}
+
+	return g.seams.freeRuntime()
 }
 
 // sample takes one sample and publishes it, or records its failure.

@@ -1,6 +1,7 @@
 package oomori
 
 import (
+	"math/rand/v2"
 	"time"
 
 	"github.com/arloliu/oomori/internal/cgroup"
@@ -17,6 +18,10 @@ type seams struct {
 	clock   clock
 	// freeOS returns free memory to the system: debug.FreeOSMemory, or a fake in a test.
 	freeOS func()
+	// freeRuntime reads the Go runtime around a call of freeOS; it is apart from runtime, which only the sampler calls.
+	freeRuntime runtimeReader
+	// jitter delays the call for a room short of every heap object, so the processes of a pod do not call together.
+	jitter time.Duration
 	// hooks hold a goroutine between two steps in a test, and are nil otherwise.
 	hooks hooks
 }
@@ -68,4 +73,9 @@ func run(hook func()) {
 	if hook != nil {
 		hook()
 	}
+}
+
+// newJitter returns a delay of up to a tenth of netAge, drawn once for each guard.
+func newJitter() time.Duration {
+	return rand.N(netAge / 10) //nolint:gosec // a spread of the calls, not a secret
 }
