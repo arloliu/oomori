@@ -39,7 +39,7 @@
 #            then a cache of 640 MiB in 1 GiB held for 100 s first, past the calls that find it live
 # lead       a queue that grows at 10, 50 and 200 MiB/s in 1 GiB under one processor, asking by CanAllocate:
 #            how long from the level low to the first refusal
-# reclaim    256 MiB dropped beside 128 MiB live in 1 GiB, as buffers, beside a heap of pointers, and as small objects
+# reclaim    192 MiB dropped beside 128 MiB live in 1 GiB, as buffers, beside a heap of pointers, and as small objects
 #            in one run or every other one; then Reclaim: how long it held its caller and the room it reported,
 #            under one processor and under 30% of one
 # shedding   three processes in 1 GiB under one processor whose queues grow at 40, 10 and 5 MiB/s:
@@ -450,11 +450,15 @@ reclaim() {
 	for cpu in 100% 30%; do
 		for kind in bytes small small-interleaved; do
 			many "reclaim cpu=$cpu kept=bytes dropped=$kind" "quota:1G:$cpu" -workload shed -guard query -gomemlimit 0.9 \
-				-live 134217728 -shed 268435456 -size 1048576 -shed-kind "$kind" -duration 120s
+				-live 134217728 -shed 201326592 -size 1048576 -shed-kind "$kind" -duration 120s
 		done
 		many "reclaim cpu=$cpu kept=pointers dropped=bytes" "quota:1G:$cpu" -workload shed -guard query -gomemlimit 0.9 \
-			-live 134217728 -live-pointers -shed 268435456 -size 1048576 -shed-kind bytes -duration 120s
+			-live 134217728 -live-pointers -shed 201326592 -size 1048576 -shed-kind bytes -duration 120s
 	done
+	# 256 MiB as every other of 512 MiB of small objects leaves the guard critical before the drop,
+	# so its own call ran first and Reclaim comes inside the gap after it.
+	many "reclaim cpu=30% kept=bytes dropped=small-interleaved tight" quota:1G:30% -workload shed -guard query -gomemlimit 0.9 \
+		-live 134217728 -shed 268435456 -size 1048576 -shed-kind small-interleaved -duration 120s
 }
 
 # shedding: the queues together grow by 55 MiB/s, so the container is short of room within 15 s and stays so.
@@ -462,7 +466,7 @@ shedding() {
 	local level
 	for level in false true; do
 		many "shedding use_level=$level guard=query" quota:1G:100% -workload queue -guard query -gomemlimit 0.9 \
-			-size 65536 -shed-step 0.1 -duration 90s -use-level="$level" -spawn "rate=40;rate=10;rate=5"
+			-size 65536 -shed-step 0.1 -duration 90s -use-level="$level" -spawn "rate=40;rate=10;rate=5" -cpu-window 10s
 	done
 }
 

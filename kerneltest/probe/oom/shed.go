@@ -129,8 +129,9 @@ func (r *queueRun) drop(step float64) {
 
 // shed keeps -live bytes for the whole run, as bytes or as a list of nodes, and beside them -shed bytes that it drops:
 // buffers of -size (bytes), or nodes of 64 bytes of which it drops the oldest run (small) or every other one (small-interleaved).
-// Everything is live at a collection; then it drops, calls Reclaim, and prints how long the call held it,
-// whether it collected, and the available amount, the level and the cgroup's usage before and after.
+// Everything is live at a collection; then it drops and calls Reclaim, again after the time Reclaim says
+// while it did not collect, and prints how long the calls held it, how long after the drop one collected,
+// and the available amount, the level and the cgroup's usage before and after.
 // Then it allocates the dropped amount again in the same kind, and prints the usage after that:
 // room the guard did not report is room all the same when the usage did not grow.
 func (w *workload) shed() error {
@@ -188,7 +189,24 @@ func (w *workload) shed() error {
 	ctx, cancel := context.WithTimeout(context.Background(), w.o.duration)
 	defer cancel()
 	start := time.Now()
-	r, err := w.g.Reclaim(ctx)
+	var r oomori.Reclaimed
+	var err error
+	var held time.Duration
+	calls := 0
+	for {
+		called := time.Now()
+		r, err = w.g.Reclaim(ctx)
+		held += time.Since(called)
+		calls++
+		if err != nil || r.Collected {
+			break
+		}
+		// Refused: a collection ran, or the last one ended too short a time ago.
+		select {
+		case <-ctx.Done():
+		case <-time.After(r.RetryAfter):
+		}
+	}
 	took := time.Since(start)
 	after := w.g.Stats()
 	usageAfter := fragReadings()[3]
@@ -205,10 +223,11 @@ func (w *workload) shed() error {
 	}
 	time.Sleep(3 * w.o.interval)
 	refilled := w.g.Stats()
-	fmt.Printf("SHED kind=%s pointers=%t live=%d shed=%d reclaim_ms=%d collected=%t err=%v retry_ms=%d"+
+	fmt.Printf("SHED kind=%s pointers=%t live=%d shed=%d calls=%d held_ms=%d after_ms=%d collected=%t err=%v retry_ms=%d"+
 		" available_before=%d available_after=%d gained=%d level_before=%v level_after=%v"+
 		" usage_before=%d usage_after=%d usage_refilled=%d available_refilled=%d free_calls=%d total=%d\n",
-		w.o.shedKind, w.o.livePointers, w.o.live, w.o.shed, took.Milliseconds(), r.Collected, err, r.RetryAfter.Milliseconds(),
+		w.o.shedKind, w.o.livePointers, w.o.live, w.o.shed, calls, held.Milliseconds(), took.Milliseconds(),
+		r.Collected, err, r.RetryAfter.Milliseconds(),
 		before.Available, r.Available, r.Available-before.Available, before.Level, after.Level,
 		usageBefore, usageAfter, fragReadings()[3], refilled.Available, after.FreeCalls, after.Total)
 	runtime.KeepAlive(live)
