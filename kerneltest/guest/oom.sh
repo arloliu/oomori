@@ -48,7 +48,7 @@
 #            with heaps that are all live, short of room and not: the cgroup's processor time every 10 s,
 #            with guards and with none
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
-#            or by TryReserve: the kill rate of the burst
+#            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -495,12 +495,17 @@ cost() {
 	runs=$saved
 }
 
-# consumer: the configuration of the first consumer against the same with reservations.
+# consumer: the configuration of the first consumer against the same with reservations,
+# then both with the shares that the README advises for several processes.
 consumer() {
 	local guard
 	for guard in query enforce; do
 		many "consumer limit=256M gomemlimit=0.9 guard=$guard" twoproc \
 			-workload burst -guard "$guard" -gomemlimit 0.9 -workers 4 -size 33554432 -hold 100ms -duration 5s
+	done
+	for guard in query enforce; do
+		many "consumer limit=256M gomemlimit=0.4 margin=0.05 guard=$guard" twoproc \
+			-workload burst -guard "$guard" -gomemlimit 0.4 -margin 0.05 -workers 4 -size 33554432 -hold 100ms -duration 5s
 	done
 }
 
