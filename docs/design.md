@@ -147,7 +147,9 @@ and a steady load paced well under its limit got a quarter of its throughput;
 counting the objects since the last collection as well, at most 21% and all of it
 ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md));
 with the free heap counted only where the Go runtime layer binds first, 25% to 30% at `GOMEMLIMIT` 85% and the default margin,
-and a quarter again ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
+and a quarter again ([measured](research/2026-11-28-spare-memory-under-retained-growth.md));
+with the calls to return memory spaced as the [Go runtime layer](#go-runtime-layer) has them, 14% to 18% and all of it
+([measured](research/2026-11-29-calls-to-return-memory.md)).
 
 ```
 safetyMargin = total × parts / 1000000           (rounded down; parts is the fraction in parts per million, 200000 by default)
@@ -828,46 +830,70 @@ and with a cgroup limit only it still did
 that rule was dropped by [plan 006](plans/006-spare-memory-under-retained-growth.md),
 and with `GOMEMLIMIT` set and the calls off a waiting `Reserve` stalls again for about two minutes
 ([measured](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).
-So the guard calls `debug.FreeOSMemory()` in two cases, by the owner's decision on by default,
-on a goroutine of its own so that a long collection never holds a sample back, and then asks for a fresh sample:
+So the guard calls `debug.FreeOSMemory()` itself, by the owner's decision on by default,
+on a goroutine of its own so that a long collection never holds a sample back, and then asks for a fresh sample.
+It calls in three cases:
 
-- when a published sample leaves less available than the most the Go runtime could give back,
-  every heap object and the free heap it still holds, and that is at least a hundredth of the total;
+- when a published sample leaves less available than the garbage the runtime is estimated to hold,
+  the heap objects beyond the live heap of the last collection and the free heap,
+  and that is at least a hundredth of the total;
   the sampler sees this with no help from the query path, so `CanAllocate` and `TryReserve` are covered alike;
+- as a net, when a published sample leaves less available than every heap object and the free heap,
+  that is at least a hundredth of the total, and no collection has completed for 30 s and a jitter of up to 3 s,
+  drawn once for each guard so that the processes of one container do not call together;
 - when the first waiter in line has waited through two published samples.
 
-`WithoutFreeOSMemory` turns both off.
-The available amount already holds the spare memory, so the first case comes later than before the spare was counted;
-since it was, a burst that does not fit has been admitted about 18% more slowly, and the cause was not looked at
-([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
-For `Reserve` the calls brought the widest gap between two admissions from about two minutes to about one second
-([measured](research/2026-11-27-free-os-memory.md);
-on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
+`WithoutFreeOSMemory` turns all three off.
+The estimate can be too low and too high.
+An object that was live at the last collection and dropped since reads as live until the next one,
+so a cache dropped whole is not in the estimate, and only the net or a waiter finds it;
+a program that allocates nothing more is told of the room when the net next asks,
+30 s and the jitter after the last collection, or the gap when that is longer.
+An object made since the last collection and still in use reads as garbage,
+so a call for the estimate can find nothing to return.
 The call is a full collection that returns every free page of the process,
 and later allocations fault those pages in again.
 A call over a live heap rich in pointers takes the processors the marking needs:
 at two processors about 0.5 s for 4.5 GiB and 1 s for 9 GiB, against about 20 ms over buffers of up to 16 GiB
-([measured](research/2026-11-27-free-os-memory-large-heap.md)).
-The runtime's metrics cannot tell beforehand whether a call will help:
-garbage that was live at the last collection and dropped since reads as live until the next one,
-and that is the stalled line.
-So the calls are spaced by what the last one did:
+([measured](research/2026-11-27-free-os-memory-large-heap.md)),
+and under a CPU quota of 300 millicores about 0.2 s of wall time for 128 MiB
+([measured](research/2026-11-29-sampler-under-cpu-quota.md)).
+So the calls are spaced, and the three cases share one gap:
 
-- A call starts no sooner than a gap after the last one ended, and none is asked for while one runs.
-  The gap starts at the stale age.
-- The first sample that began after a call judges it.
-  If the waiter the call ran for is still first in line, the call did not let it in,
-  and the gap doubles, up to two minutes, the period of the runtime's forced collection.
-  A call made because the room ran short is judged by the room:
-  the gap doubles when no more is available than when the call was asked for, and returns to the stale age when more is.
-- The gap returns to the stale age when any waiter in line is admitted,
-  also one behind a first waiter larger than the whole budget, which the line passes over.
-  A waiter that gives up changes nothing,
-  so a line stuck on memory outside the Go heap, whose waiters leave one by one, keeps backing off.
+- None is asked for while one runs, and a call starts no sooner than a gap after the last one ended,
+  the call for a waiter like any other.
+  The gap is one interval, and at least 20 times the wall time the last call took.
+  That is a spacing, not a bound on the processor time: a call can use more than one processor.
+- A call is judged by what the runtime holds from the system, its total less what it released.
+  When the call lowered that by at least a hundredth of the total, the gap returns to one interval.
+  When it did not, the gap doubles, up to 30 s, or the stale age when that is longer;
+  after such a call that the net asked for, the gap is 30 s at once.
+  The room is no measure of a call: it also rises when another process in the cgroup lets go.
+  What the runtime released is none either: it also rises when the heap grows into memory not yet backed.
+- An admission does not change the gap.
 
-On both target kernels the spaced calls ended the stall, from about two minutes to a second or less,
-and with the memory in the way held live they backed off to about one call in five seconds
-([measured](research/2026-11-28-guard-reruns-on-target-kernels.md)).
+Measured on both target kernels ([report](research/2026-11-29-calls-to-return-memory.md)):
+
+- Over a live heap rich in pointers that leaves no room for any request, under 300 millicores,
+  the guard made 6 calls in 3 minutes, all for the net.
+  The scope used 4% to 5% of its quota with 192 MiB live in 256 MiB and 8% to 12% with 768 MiB live in 1 GiB.
+  The rule before, which called whenever the room was short of every heap object and judged a call by the room,
+  made 111 to 140 calls and used 22% to 28%, and 47% to 56% in 1 GiB.
+- A steady load over byte slices, paced at 200 MiB/s beside 128 MiB live in 256 MiB, got its 200 MiB/s,
+  against 49 while the gap was the stale age.
+  Over a live heap rich in pointers it got about 30, as before:
+  20 times the last call is about the stale age there.
+- After a cache was dropped whole, `TryReserve` admitted a request that needed the room 30 to 33 s later,
+  and `Reserve` 0.2 s later.
+  After a cache held for 100 s, past calls that did not help, both took 20 to 30 s.
+- No enforced run of the burst that does not fit, of retained growth or of the free heap in pieces was killed,
+  in 59 runs each.
+
+For `Reserve` the calls had brought the widest gap between two admissions from about two minutes to about one second
+([measured](research/2026-11-27-free-os-memory.md);
+on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
+Under the rule above it is 0.6 to 0.7 s on both kernels, and 26 s while the buffers are held so that no call can help
+([measured](research/2026-11-29-calls-to-return-memory.md)).
 
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.
@@ -956,7 +982,7 @@ var (
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
 | `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Unless `WithoutFreeOSMemory` is given, a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
 | `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
-| `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; and the number of rejections. Its values are read one after another and can be an instant apart. |
+| `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; the number of rejections; and the calls to return memory the guard made, with how many of them helped. Its values are read one after another and can be an instant apart. |
 | `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them; it takes no context, so a sample whose read never returns holds it. A second call does nothing; concurrent calls are safe. |
 
 `New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
@@ -1038,8 +1064,14 @@ and plan 003 implements that.
    The README's example of `GOMEMLIMIT` is 85%: with the objects since the last collection counted as spare,
    85% with the default margin passed both gates of plan 004's sweep on both kernels
    ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md));
-   with the free heap counted only, it fails the gate on false rejections, and the pair is open again with
-   [plan 006](plans/006-spare-memory-under-retained-growth.md).
+   with the free heap counted only, it fails the gate on false rejections
+   ([plan 006](plans/006-spare-memory-under-retained-growth.md)).
+   Under the present rule for the calls to return memory, 14% to 18% of a fitting burst is rejected without need at that pair;
+   a margin of 10% keeps it at or under 5% on both kernels, by 1 to 2 points, with no kill of the sweep's burst in 59 runs
+   ([measured](research/2026-11-29-calls-to-return-memory.md)).
+   The owner kept 20% and 85% on 2026-11-30:
+   retained growth and a free heap in pieces were measured for kills only at 20%, and a larger margin gives the earlier signal.
+   Open: the pair is chosen again once a pressure level has been measured.
 9. **The threshold for a large reservation.**
    Settled: off by default; plan 004 measured nothing that calls for it.
 10. **Resolution rules not measured on a real kernel.**

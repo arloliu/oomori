@@ -46,8 +46,8 @@ memlimit.Set(
 
 oomori does not set `GOMEMLIMIT` itself.
 With a ratio of 85% and the guard's default margin, no measured burst was killed on either target kernel,
-but up to 30% of a burst that fits was rejected without need;
-the pair is being measured again, see the design's open question 8.
+and 14% to 18% of a burst that fits was rejected without need.
+With a margin of 10% that was 3% to 4%, for one process in its cgroup; see the design's open question 8.
 
 ## The guard
 
@@ -89,10 +89,16 @@ since the runtime reuses it or returns it before it passes the limit.
 Dropped buffers still count as used until the runtime collects them,
 and the guard can stop admitting before the heap grows enough for the runtime to do so.
 So the guard calls `debug.FreeOSMemory` itself, on a goroutine of its own:
-when the room left is less than the Go heap could give back, and when the first `Reserve` in line has waited two samples.
-It spaces the calls further apart while they do not help.
+when the room left is less than the garbage it estimates the Go heap to hold,
+when the room is less than the whole heap and the runtime has not collected for 30 seconds,
+and when the first `Reserve` in line has waited two samples.
+The estimate does not see what was dropped since the last collection,
+so after a large cache is dropped a program that allocates nothing more can wait about 30 seconds for the room.
+The guard waits at least 20 times as long as a call took before the next one,
+and doubles the wait while the calls do not help, up to 30 seconds.
+A `Reserve` that waits is held by the same wait.
 The call is a full collection, which over a large live heap rich in pointers takes a second or more;
-`WithoutFreeOSMemory` turns it off.
+`WithoutFreeOSMemory` turns it off, and `Stats` counts the calls and those that helped.
 Each guard keeps its own account:
 two guards in one process do not see each other's reservations and can admit against the same room,
 so create one guard and share it.
