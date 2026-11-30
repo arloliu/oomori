@@ -10,6 +10,8 @@
 // A background goroutine samples the cgroup levels, the machine and the Go runtime.
 // Available, CanAllocate and TryReserve answer from one atomic number, without a file read, a system call or a lock.
 // A released amount comes back only on a sample that began after the release.
+// Level says whether the budget is far from nothing, low or gone, so that a program sheds before a request is rejected;
+// Reclaim asks for a collection after shedding, and reports the room once the runtime has returned the memory.
 // The guard lowers the chance of an out-of-memory kill; it does not rule one out.
 // Unlimited returns a guard that admits every request, for a program that must run on when New fails, and for tests.
 //
