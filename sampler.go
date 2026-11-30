@@ -34,7 +34,8 @@ func (g *guard) start() {
 			g.watch()
 		}
 	})
-	if g.cfg.freeOS && g.seams.freeOS != nil {
+	// The loop runs with the guard's own calls off too: Reclaim asks it for a call.
+	if g.seams.freeOS != nil {
 		g.done.Go(g.freeLoop)
 	}
 }
@@ -60,14 +61,20 @@ func (g *guard) freeLoop() {
 // What the runtime released is no measure: it also rises when the heap grows into memory not yet backed.
 // A call the net asked for that did not help doubles from at least netAge, which takes the gap to maxFreeGap at once.
 // A failed read of the runtime leaves freeGap as it was.
+// A call that Reclaim asked for is judged like any other.
 func (g *guard) freeOnce() {
+	g.mu.Lock()
+	// What is dropped from here on may survive the collection, so a Reclaim from here on is owed another.
+	g.freeRunning, g.owed = true, false
+	g.mu.Unlock()
 	before, errBefore := g.readFreeRuntime()
 	start := g.seams.clock.now()
 	g.seams.freeOS()
 	end := g.seams.clock.now()
 	after, errAfter := g.readFreeRuntime()
 	g.mu.Lock()
-	g.freeing, g.lastFree, g.lastCall = false, end, end.Sub(start)
+	g.freeing, g.freeRunning, g.lastFree, g.lastCall = false, false, end, end.Sub(start)
+	g.freeAfter = g.started
 	g.freeCalls.Add(1)
 	if errBefore == nil && errAfter == nil {
 		if cgroup.Sub(before.used(), after.used()) >= g.last.total/100 {
@@ -105,6 +112,7 @@ func (g *guard) readFreeRuntime() (goRuntime, error) {
 func (g *guard) sample() error {
 	g.mu.Lock()
 	g.started++
+	number := g.started
 	// Every request made so far is satisfied by this sample, which begins after it.
 	select {
 	case <-g.request:
@@ -138,8 +146,11 @@ func (g *guard) sample() error {
 		// lastSuccess first, so publish knows when this sample began.
 		g.lastSuccess = began
 		g.publish(s.budget, took)
+		g.setLevel(s)
 		g.watchRoom(s)
+		g.watchOwed()
 		g.last, g.lastErr, g.failures = s, nil, 0
+		g.published = number
 		g.state.Store(int32(StateHealthy))
 	}
 	g.inFlight.Store(0)

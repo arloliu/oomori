@@ -27,6 +27,14 @@ func BenchmarkAvailable(b *testing.B) {
 	}
 }
 
+func BenchmarkLevel(b *testing.B) {
+	g := benchGuard(b, 1<<40)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = g.Level()
+	}
+}
+
 func BenchmarkCanAllocate(b *testing.B) {
 	g := benchGuard(b, 1<<40)
 	b.ReportAllocs()

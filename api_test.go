@@ -557,6 +557,7 @@ func TestFastPathAllocatesAndReadsNothing(t *testing.T) {
 	before := h.reads.calls()
 	allocs := testing.AllocsPerRun(1000, func() {
 		_ = g.Available()
+		_ = g.Level()
 		_ = g.CanAllocate(1 << 20)
 		r, _ := g.TryReserve(1 << 20)
 		r.Release()

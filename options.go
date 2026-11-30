@@ -14,6 +14,8 @@ import (
 const (
 	defaultInterval       = 100 * time.Millisecond
 	defaultMargin         = 0.2
+	defaultLowLevel       = 0.1
+	defaultHysteresis     = 0.02
 	defaultStaleIntervals = 10
 
 	// partsPerUnit is the resolution of the safety margin: parts per million.
@@ -40,6 +42,9 @@ type config struct {
 	interval time.Duration
 	// parts is the safety margin in parts per million of the total.
 	parts uint64
+	// lowParts is the threshold of the level low, and hystParts the hysteresis of the levels,
+	// each in parts per million of the total.
+	lowParts, hystParts uint64
 	// staleAge is 0 until it is set or defaulted.
 	staleAge  time.Duration
 	policy    StalePolicy
@@ -48,6 +53,7 @@ type config struct {
 	bound uint64
 	// freeOS is true, unless WithoutFreeOSMemory turned it off,
 	// when the guard returns free memory to the system for a Reserve that waits or when the room runs short.
+	// Reclaim does not look at it.
 	freeOS bool
 }
 
@@ -69,16 +75,37 @@ func WithInterval(d time.Duration) Option {
 // The default is 0.2.
 func WithSafetyMargin(fraction float64) Option {
 	return func(c *config) error {
-		// A NaN fails this test.
-		if !(fraction >= 0 && fraction < 1) {
-			return fmt.Errorf("safety margin %v is not at least 0 and below 1", fraction)
-		}
-		// A fraction just below 1 rounds to the whole total, which leaves no budget at all.
-		if c.parts = uint64(math.Round(fraction * partsPerUnit)); c.parts >= partsPerUnit {
-			return fmt.Errorf("safety margin %v rounds to 100%%", fraction)
-		}
+		parts, err := fractionParts("safety margin", fraction)
+		c.parts = parts
 
-		return nil
+		return err
+	}
+}
+
+// WithLowLevel sets the budget under which the level is low, as a fraction of the total, at least 0 and below 1.
+// 0 leaves two levels, normal and critical.
+// It is rounded to the nearest part per million.
+// The default is 0.1.
+func WithLowLevel(fraction float64) Option {
+	return func(c *config) error {
+		parts, err := fractionParts("low level", fraction)
+		c.lowParts = parts
+
+		return err
+	}
+}
+
+// WithLevelHysteresis sets how far past its threshold the budget must rise before a level is left,
+// as a fraction of the total, at least 0 and below 1.
+// The level leaves critical once the budget is above it, and low once the budget reaches the low threshold plus it.
+// It is rounded to the nearest part per million.
+// The default is 0.02.
+func WithLevelHysteresis(fraction float64) Option {
+	return func(c *config) error {
+		parts, err := fractionParts("level hysteresis", fraction)
+		c.hystParts = parts
+
+		return err
 	}
 }
 
@@ -122,7 +149,7 @@ func WithLargeThreshold(bytes int64) Option {
 	}
 }
 
-// WithoutFreeOSMemory stops the guard from calling debug.FreeOSMemory.
+// WithoutFreeOSMemory stops the guard from calling debug.FreeOSMemory on its own; Reclaim still calls it.
 //
 // By default the guard calls it in three cases, on a goroutine of its own, never the sampler's:
 // when the room left is less than the garbage the Go runtime likely holds,
@@ -175,7 +202,11 @@ func WithMemoryLimitString(size string) Option {
 
 // configure applies the options over the defaults and the bound in the environment variable.
 func configure(env string, opts []Option) (config, error) {
-	c := config{interval: defaultInterval, parts: uint64(defaultMargin * partsPerUnit), freeOS: true}
+	c := config{
+		interval: defaultInterval, parts: uint64(defaultMargin * partsPerUnit),
+		lowParts: uint64(defaultLowLevel * partsPerUnit), hystParts: uint64(defaultHysteresis * partsPerUnit),
+		freeOS: true,
+	}
 	var err error
 	if c.bound, err = envBound(env); err != nil {
 		return config{}, err
@@ -196,6 +227,20 @@ func configure(env string, opts []Option) (config, error) {
 	}
 
 	return c, nil
+}
+
+// fractionParts returns a fraction of the total in parts per million, for the option named name.
+func fractionParts(name string, fraction float64) (uint64, error) {
+	// A NaN fails this test.
+	if !(fraction >= 0 && fraction < 1) {
+		return 0, fmt.Errorf("%s %v is not at least 0 and below 1", name, fraction)
+	}
+	parts := uint64(math.Round(fraction * partsPerUnit))
+	if parts >= partsPerUnit {
+		return 0, fmt.Errorf("%s %v rounds to 100%%", name, fraction)
+	}
+
+	return parts, nil
 }
 
 // addBound lowers the bound to b, or sets it when there is none.

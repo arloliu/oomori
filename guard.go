@@ -66,6 +66,13 @@ type Guard interface {
 	// Reserve is TryReserve that waits for room until ctx is done.
 	// From the large threshold on it first waits for a fresh sample.
 	Reserve(ctx context.Context, bytes int64) (Reservation, error)
+	// Level returns the pressure level of the last published sample, at the cost of a query.
+	// It is computed from the budget, so what is held in reservations does not move it.
+	// A sample that fails keeps the level, and so does a stale guard: Stats tells that the guard cannot sample.
+	Level() Level
+	// Reclaim asks the guard to collect and to return free memory to the system,
+	// and waits for a sample taken after the collection; it is not a query.
+	Reclaim(ctx context.Context) (Reclaimed, error)
 	// Stats returns the statistics of the guard, in every state.
 	Stats() MemoryStats
 	// Close stops the guard; requests are then rejected with ErrClosed.
@@ -94,8 +101,11 @@ type guard struct {
 	pending atomic.Int64
 	// budget is the budget of the last published sample.
 	// Only the sampler writes it.
-	budget     atomic.Int64
-	state      atomic.Int32
+	budget atomic.Int64
+	state  atomic.Int32
+	// level is the pressure level of the last published sample.
+	// Only the sampler writes it.
+	level      atomic.Int32
 	rejections atomic.Uint64
 	// freeCalls counts the calls to return memory that ended, and freeHelped those that helped.
 	freeCalls  atomic.Uint64
@@ -118,6 +128,8 @@ type guard struct {
 	last        sampled
 	// started and ended count the samples begun and finished; one sampler runs them in order.
 	started, ended uint64
+	// published is the number, as started counted it, of the last sample that was published.
+	published uint64
 	// wake is closed and replaced to wake every caller that waits for a fresh sample.
 	wake chan struct{}
 	// queue is the line of the calls to Reserve that wait for room, the first in front.
@@ -125,8 +137,14 @@ type guard struct {
 	// head is the first waiter in line at the last publish, and headWaits the publishes it waited through.
 	head      *waiter
 	headWaits int
-	// freeing is true while memory is being returned to the system.
-	freeing bool
+	// freeing is true from the moment a call to return memory is asked for until it has ended,
+	// and freeRunning only while it runs.
+	freeing, freeRunning bool
+	// owed is true when a Reclaim was refused a collection, until the next call begins.
+	owed bool
+	// freeAfter is started as it was when the last call to return memory ended:
+	// a sample numbered above it began after that call.
+	freeAfter uint64
 	// freeNet is true when the call asked for or running was asked for by the net of watchRoom alone.
 	freeNet bool
 	// lastFree is when the last call to return memory ended and lastCall how long it took;

@@ -101,6 +101,11 @@ func (g *guard) askFree(net bool) {
 	if !g.lastFree.IsZero() && g.seams.clock.now().Sub(g.lastFree) < g.gap() {
 		return
 	}
+	g.startFree(net)
+}
+
+// startFree asks freeLoop for one call; the caller holds mu and has seen that none is asked for.
+func (g *guard) startFree(net bool) {
 	g.freeing, g.freeNet = true, net
 	// freeing keeps the channel empty until the call ends, so this never blocks.
 	g.freeReq <- struct{}{}

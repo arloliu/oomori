@@ -1,6 +1,6 @@
 # 009 — A pressure level and a call to reclaim
 
-- Status: todo
+- Status: wip
 
 ## Goal
 
@@ -53,8 +53,8 @@ which settles the rule for the guard's own calls.
 
 ## Steps
 
-- [ ] The level and its options, with unit tests of the thresholds, the hysteresis and the states.
-- [ ] The call to reclaim, with unit tests of the shared operation, the gap, the call made up and the states.
+- [x] The level and its options, with unit tests of the thresholds, the hysteresis and the states.
+- [x] The call to reclaim, with unit tests of the shared operation, the gap, the call made up and the states.
 - [ ] Probe parts: a slowly rising load that reads the level;
       a drop followed by the call, over heaps of bytes, of pointers and of small objects;
       processes in one cgroup that shed by their level, under both rules for who sheds first.

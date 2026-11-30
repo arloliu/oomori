@@ -7,6 +7,8 @@ import "time"
 type MemoryStats struct {
 	// State is the state of the guard.
 	State State
+	// Level is the pressure level of the last published sample.
+	Level Level
 	// LastSuccess is when the last successful sample began, and zero in the unsupported mode.
 	LastSuccess time.Time
 	// LastError is why the last sample failed, and nil after a success.
@@ -84,6 +86,7 @@ func (g *guard) Stats() MemoryStats {
 	g.mu.Unlock()
 
 	st.State = State(g.state.Load())
+	st.Level = Level(g.level.Load())
 	st.Budget = g.budget.Load()
 	st.Available = g.available.Load()
 	// What the running sample took is still pending until it is published.
