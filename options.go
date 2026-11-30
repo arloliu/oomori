@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/arloliu/oomori/internal/cgroup"
@@ -45,6 +47,10 @@ type config struct {
 	// lowParts is the threshold of the level low, and hystParts the hysteresis of the levels,
 	// each in parts per million of the total.
 	lowParts, hystParts uint64
+	// lowMultiple, when above 0, replaces the threshold of the level low:
+	// the level is low once what the process itself uses exceeds this multiple of the budget.
+	// A variant built to be measured, set by OOMORI_EXP_LOW_MULTIPLE.
+	lowMultiple float64
 	// staleAge is 0 until it is set or defaulted.
 	staleAge  time.Duration
 	policy    StalePolicy
@@ -221,6 +227,11 @@ func configure(env string, opts []Option) (config, error) {
 	}
 	if c.staleAge == 0 {
 		c.staleAge = defaultStaleIntervals * c.interval
+	}
+	if v := os.Getenv("OOMORI_EXP_LOW_MULTIPLE"); v != "" {
+		if c.lowMultiple, err = strconv.ParseFloat(v, 64); err != nil || c.lowMultiple <= 0 {
+			return config{}, fmt.Errorf("OOMORI_EXP_LOW_MULTIPLE %q is not a number above 0", v)
+		}
 	}
 	if c.staleAge < c.interval {
 		return config{}, fmt.Errorf("stale age %v is below one interval of %v", c.staleAge, c.interval)

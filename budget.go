@@ -78,6 +78,8 @@ type sampled struct {
 	garbage     uint64
 	// cycles counts the collections the Go runtime completed.
 	cycles uint64
+	// own is what the Go runtime of this process holds from the system.
+	own uint64
 }
 
 // margin returns total × parts / 1000000, rounded down, without an intermediate value that could overflow.
@@ -103,7 +105,7 @@ func (r goRuntime) headroom() (uint64, bool) {
 // compute returns what a sample yields from its readings and the margin in parts per million.
 func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
 	s := sampled{terms: t, visible: visible, total: t.total(), raw: t.rawAvailable(),
-		reclaimable: rt.reclaimable(), garbage: rt.garbage(), cycles: rt.cycles}
+		reclaimable: rt.reclaimable(), garbage: rt.garbage(), cycles: rt.cycles, own: rt.used()}
 	s.goRoom, s.goLimited = rt.headroom()
 	// What the runtime holds spare counts as used in every term the kernel reports.
 	// It is room for the process only where the runtime, without it, leaves less room than the kernel:

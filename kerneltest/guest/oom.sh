@@ -4,7 +4,9 @@
 # A run counts as killed when the kernel's oom_kill counter rose during it;
 # the guest runs nothing else that the kernel could kill, and a probe it kills exits with 137, or 143 when systemd ends the rest.
 #
-# Usage: oom.sh [-n RUNS] [-gate] PART...
+# Usage: oom.sh [-n RUNS] [-gate] [-low-multiple N] PART...
+#
+# -low-multiple N  in this variant, the level is low once the process's own usage exceeds N times the budget
 #
 # -gate      a gate: each enforced cell stops at its first kill, and each other cell runs once
 #
@@ -462,11 +464,13 @@ reclaim() {
 }
 
 # shedding: the queues together grow by 55 MiB/s, so the container is short of room within 15 s and stays so.
+# With OOMORI_EXP_LOW_MULTIPLE set, the level is low by the process's own usage, in this variant of the guard.
 shedding() {
 	local level
 	for level in false true; do
-		many "shedding use_level=$level guard=query" quota:1G:100% -workload queue -guard query -gomemlimit 0.9 \
-			-size 65536 -shed-step 0.1 -duration 90s -use-level="$level" -spawn "rate=40;rate=10;rate=5" -cpu-window 10s
+		many "shedding use_level=$level low_multiple=${OOMORI_EXP_LOW_MULTIPLE:-none} guard=query" quota:1G:100% -workload queue \
+			-guard query -gomemlimit 0.9 -size 65536 -shed-step 0.1 -duration 90s -use-level="$level" \
+			-spawn "rate=40;rate=10;rate=5" -cpu-window 10s
 	done
 }
 
@@ -535,8 +539,12 @@ if [ "${1:-}" = -gate ]; then
 	gate=1
 	shift
 fi
+if [ "${1:-}" = -low-multiple ]; then
+	export OOMORI_EXP_LOW_MULTIPLE=$2
+	shift 2
+fi
 [ $# -gt 0 ] || {
-	sed -n '7,53s/^# \?//p' "$0" >&2
+	sed -n '7,55s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe

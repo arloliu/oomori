@@ -54,5 +54,9 @@ func (g *guard) setLevel(s sampled) {
 	// Each threshold is a share of a total of at most 2^60.
 	low := int64(margin(s.total, g.cfg.lowParts))   //nolint:gosec // at most 2^60
 	hyst := int64(margin(s.total, g.cfg.hystParts)) //nolint:gosec // at most 2^60
+	if g.cfg.lowMultiple > 0 {
+		// The larger a process, the sooner its level is low: own usage above lowMultiple times the budget.
+		low = int64(float64(s.own) / g.cfg.lowMultiple)
+	}
 	g.level.Store(int32(nextLevel(Level(g.level.Load()), s.budget, low, hyst)))
 }
