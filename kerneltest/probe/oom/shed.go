@@ -164,7 +164,7 @@ func (w *workload) shed() error {
 			n *= 2
 		}
 		for range n {
-			nodes = append(nodes, &node{})
+			nodes = append(nodes, written())
 		}
 	}
 	fill()
@@ -215,7 +215,7 @@ func (w *workload) shed() error {
 	kept := nodes
 	if w.o.shedKind == "small-interleaved" {
 		for i := 0; i < len(kept); i += 2 {
-			kept[i] = &node{}
+			kept[i] = written()
 		}
 	} else {
 		nodes = nil
@@ -237,6 +237,14 @@ func (w *workload) shed() error {
 	runtime.KeepAlive(nodes)
 
 	return nil
+}
+
+// written returns a node whose memory has been written: a new span is not charged to the cgroup until then.
+func written() *node {
+	n := &node{}
+	n.pad[0] = 1
+
+	return n
 }
 
 // errKilled is the error of a run of -spawn in which the kernel killed a child; the probe then exits with 137.

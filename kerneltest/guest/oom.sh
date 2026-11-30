@@ -472,13 +472,14 @@ shedding() {
 
 # cost_cell LABEL QUOTA N INTERVAL LIVE: N processes that each keep LIVE bytes as a list of nodes and ask ten times a second
 # for a size no budget holds, with guards and, as the control, with none.
+# A request is between half of -size and all of it, so half of it is more than the scope's limit.
 cost_cell() {
 	local label=$1 quota=$2 n=$3 interval=$4 live=$5 guard spawn i
 	spawn=gogc=100
 	for i in $(seq 2 "$n"); do spawn="$spawn;gogc=100"; done
 	for guard in query idle; do
 		many "cost $label guard=$guard" "$quota" -workload steady -guard "$guard" -gomemlimit 0.9 -interval "$interval" \
-			-live "$live" -live-pointers -workers 1 -size 1073741824 -backoff 100ms -duration 120s \
+			-live "$live" -live-pointers -workers 1 -size 4294967296 -backoff 100ms -duration 120s \
 			-spawn "$spawn" -cpu-window 10s
 	done
 }

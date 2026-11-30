@@ -382,7 +382,7 @@ func touch(b []byte) {
 // node is one link of a live heap rich in pointers: 64 bytes, one of them a pointer the collector follows.
 type node struct {
 	next *node
-	_    [56]byte
+	pad  [56]byte
 }
 
 // newChain returns a list of nodes holding about size bytes, so that every collection walks all of them.
