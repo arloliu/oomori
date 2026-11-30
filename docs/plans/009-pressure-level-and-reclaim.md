@@ -31,6 +31,7 @@ In scope:
   The longer gap after calls that did not help does not hold it back.
   It returns `ErrStale` on a stale guard, `ErrClosed` on a closed one,
   and the context's error when the context ends first.
+  `WithoutFreeOSMemory` stops only the guard's own calls; a call to reclaim still collects.
   An object dropped after the collection began can survive it (read);
   the documentation tells the caller to drop first and call after.
 - A drop of small objects: objects of about 64 bytes linked by pointers, dropped a batch at a time,
