@@ -37,6 +37,18 @@
 # drop       a cache live at the last collection is dropped, then a request that fits only once it is returned:
 #            how long until it is admitted, by TryReserve and by Reserve, under GOGC 100 and off;
 #            then a cache of 640 MiB in 1 GiB held for 100 s first, past the calls that find it live
+# lead       a queue that grows at 10, 50 and 200 MiB/s in 1 GiB under one processor, asking by CanAllocate:
+#            how long from the level low to the first refusal
+# reclaim    256 MiB dropped beside 128 MiB live in 1 GiB, as buffers, beside a heap of pointers, and as small objects
+#            in one run or every other one; then Reclaim: how long it held its caller and the room it reported,
+#            under one processor and under 30% of one
+# shedding   three processes in 1 GiB under one processor whose queues grow at 40, 10 and 5 MiB/s:
+#            which sheds and how much, on a refusal only and by the level
+# cost       ten processes under 30% of a processor sampling every 500 ms, and three under one processor every 100 ms,
+#            with heaps that are all live, short of room and not: the cgroup's processor time every 10 s,
+#            with guards and with none
+# consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
+#            or by TryReserve: the kill rate of the burst
 set -euo pipefail
 
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -69,7 +81,7 @@ oom_kills() {
 # one LABEL LIMIT ARGS...: one run of the probe in a new scope limited to LIMIT; prints one RUN line.
 # The last SUMMARY or PROGRESS line of the probe is kept on it, so a killed run still says what it did.
 one() {
-	local label=$1 limit=$2 before after code out last mem
+	local label=$1 limit=$2 before after code out last mem cpu
 	shift 2
 	before=$(oom_kills)
 	set +e
@@ -89,12 +101,12 @@ one() {
 			sh -c '"$0" "$@" & a=$!; "$0" "$@" & b=$!; wait $a; ea=$?; wait $b; eb=$?
 				echo "EXITS $ea $eb"; [ $ea = 137 ] || [ $eb = 137 ] && exit 137; exit $((ea + eb))' "$probe" "$@" 2>&1)
 	elif [[ $limit = quota* ]]; then
-		# 30% of a processor, the CFS quota of a CPU limit of 300m, and 256 MiB, or what follows "quota:";
-		# the scope's cpu.stat after the probe.
-		mem=${limit#quota}
-		mem=${mem:-:256M}
+		# 30% of a processor, the CFS quota of a CPU limit of 300m, and 256 MiB,
+		# or the memory and the quota that follow as "quota:1G:100%"; the scope's cpu.stat after the probe.
+		IFS=: read -r _ mem cpu <<<"$limit"
+		mem=${mem:-256M}
 		# shellcheck disable=SC2016 # the script is for the shell in the scope
-		out=$(systemd-run --scope --quiet -p CPUQuota=30% -p MemoryMax="${mem#:}" -p MemoryLimit="${mem#:}" -p MemorySwapMax=0 \
+		out=$(systemd-run --scope --quiet -p CPUQuota="${cpu:-30%}" -p MemoryMax="$mem" -p MemoryLimit="$mem" -p MemorySwapMax=0 \
 			sh -c '"$0" "$@"; e=$?
 				v1=$(sed -n "s/^[0-9]*:cpu,cpuacct:\(.*\)/\1/p" /proc/self/cgroup)
 				if [ -n "$v1" ]; then
@@ -112,7 +124,8 @@ one() {
 	set -e
 	after=$(oom_kills)
 	last=$(grep -E '^(SUMMARY|PROGRESS) ' <<<"$out" | tail -n 1 || true)
-	grep -E '^(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT) ' <<<"$out" | sed 's/^/  /' || true
+	grep -E '^(P[0-9]+ )?(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT|QUEUE|SHED|CPUWIN|CHILD|SUMMARY) ' <<<"$out" |
+		grep -v '^SUMMARY ' | sed 's/^/  /' || true
 	echo "RUN $label exit=$code oom_kills=$((after - before)) killed=$([ "$after" -gt "$before" ] && echo 1 || echo 0) $last"
 	grep -E '^REJECT ' <<<"$out" | head -n 2 | sed 's/^/  /' || true
 }
@@ -128,7 +141,7 @@ field() {
 # with the kills and the sums of the requests, rejections and false rejections, and the mean throughput.
 many() {
 	local label=$1 i n=$runs killed=0 line run requests=0 rejected=0 false=0 mibs=0 over=0
-	[ "$gate" = 1 ] && [[ $label != *guard=enforce* ]] && n=1
+	[ "$gate" = 1 ] && [[ $label != *guard=enforce* ]] && [[ $label != *guard=query* ]] && n=1
 	for i in $(seq "$n"); do
 		line=$(one "$label i=$i" "${@:2}")
 		echo "$line"
@@ -418,6 +431,74 @@ drop() {
 	done
 }
 
+# lead: the queue stops at its first refusal. GOMEMLIMIT at 90% of the limit, as the first consumer sets it,
+# and the guard's defaults: the level is low under a tenth of the total.
+lead() {
+	local rate size
+	for rate in 10 50 200; do
+		for size in 65536 1048576; do
+			many "lead rate=$rate size=$size" quota:1G:100% -workload queue -guard query -gomemlimit 0.9 \
+				-rate "$rate" -size "$size" -shed-step 0 -duration 150s
+		done
+	done
+}
+
+# reclaim: the collection walks what is kept, so the heap of pointers is the costly one;
+# the small objects are nodes of 64 bytes, and every other one dropped leaves no page free.
+reclaim() {
+	local cpu kind
+	for cpu in 100% 30%; do
+		for kind in bytes small small-interleaved; do
+			many "reclaim cpu=$cpu kept=bytes dropped=$kind" "quota:1G:$cpu" -workload shed -guard query -gomemlimit 0.9 \
+				-live 134217728 -shed 268435456 -size 1048576 -shed-kind "$kind" -duration 120s
+		done
+		many "reclaim cpu=$cpu kept=pointers dropped=bytes" "quota:1G:$cpu" -workload shed -guard query -gomemlimit 0.9 \
+			-live 134217728 -live-pointers -shed 268435456 -size 1048576 -shed-kind bytes -duration 120s
+	done
+}
+
+# shedding: the queues together grow by 55 MiB/s, so the container is short of room within 15 s and stays so.
+shedding() {
+	local level
+	for level in false true; do
+		many "shedding use_level=$level guard=query" quota:1G:100% -workload queue -guard query -gomemlimit 0.9 \
+			-size 65536 -shed-step 0.1 -duration 90s -use-level="$level" -spawn "rate=40;rate=10;rate=5"
+	done
+}
+
+# cost_cell LABEL QUOTA N INTERVAL LIVE: N processes that each keep LIVE bytes as a list of nodes and ask ten times a second
+# for a size no budget holds, with guards and, as the control, with none.
+cost_cell() {
+	local label=$1 quota=$2 n=$3 interval=$4 live=$5 guard spawn i
+	spawn=gogc=100
+	for i in $(seq 2 "$n"); do spawn="$spawn;gogc=100"; done
+	for guard in query idle; do
+		many "cost $label guard=$guard" "$quota" -workload steady -guard "$guard" -gomemlimit 0.9 -interval "$interval" \
+			-live "$live" -live-pointers -workers 1 -size 1073741824 -backoff 100ms -duration 120s \
+			-spawn "$spawn" -cpu-window 10s
+	done
+}
+
+# cost: short of room, each guard's net asks for a call every 30 s; with room no guard calls, and the cost is the sampling.
+cost() {
+	local saved=$runs
+	[ "$runs" -gt 3 ] && runs=3
+	cost_cell "stress short" quota:1G:30% 10 500ms 83886080
+	cost_cell "stress room" quota:1G:30% 10 500ms 50331648
+	cost_cell "normal short" quota:1G:100% 3 100ms 268435456
+	cost_cell "normal room" quota:1G:100% 3 100ms 167772160
+	runs=$saved
+}
+
+# consumer: the configuration of the first consumer against the same with reservations.
+consumer() {
+	local guard
+	for guard in query enforce; do
+		many "consumer limit=256M gomemlimit=0.9 guard=$guard" twoproc \
+			-workload burst -guard "$guard" -gomemlimit 0.9 -workers 4 -size 33554432 -hold 100ms -duration 5s
+	done
+}
+
 pressure() {
 	local i before code
 	if [ "$v2" = 0 ]; then
@@ -451,13 +532,14 @@ if [ "${1:-}" = -gate ]; then
 	shift
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,40s/^# \?//p' "$0" >&2
+	sed -n '7,53s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
+	lead | reclaim | shedding | cost | consumer) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"

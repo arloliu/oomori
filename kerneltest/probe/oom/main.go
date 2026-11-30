@@ -13,11 +13,18 @@
 //	grow       no guard: -size bytes more every 20 ms, never dropped, printing the cgroup's memory.pressure every 100 ms
 //	frag       -live bytes kept in pieces of -size bytes beside as many dropped, then one request of -request bytes;
 //	           with -interleave the dropped pieces lie between the kept ones
+//	queue      a queue of buffers of -size bytes that grows at -rate, asking by CanAllocate and reading the level;
+//	           it sheds the oldest -shed-step of the queue on a refusal, and with -use-level when the level is not normal
+//	shed       -live bytes kept and -shed bytes dropped, then Reclaim: how long it took and the room it reported
+//
+// With -spawn the probe runs itself once for each entry, all in its own cgroup, and prints each child's lines.
 //
 // Guards:
 //
 //	none     no guard: every request is allocated
 //	enforce  TryReserve decides: a rejected request is not allocated, and the worker waits -backoff before its next one
+//	query    CanAllocate decides and nothing is reserved; otherwise as enforce
+//	idle     no guard, and no request is allocated: the worker waits -backoff, as a control for what a guard costs
 //	shadow   TryReserve decides and is recorded, and the request is allocated either way;
 //	         a rejection is false when no file of -hits counted a hit of its limit while its buffer was alive
 //
@@ -25,6 +32,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -59,6 +67,13 @@ type options struct {
 	livePointers       bool
 	wait               string
 	holdCache          time.Duration
+	low                float64
+	useLevel           bool
+	shedStep           float64
+	shed               int64
+	shedKind           string
+	spawn              string
+	cpuWindow          time.Duration
 }
 
 func main() {
@@ -90,6 +105,13 @@ func main() {
 	flag.DurationVar(&o.holdCache, "hold-cache", 0, "in the drop workload, how long the cache is held before it is dropped")
 	flag.BoolVar(&o.interleave, "interleave", false, "in the frag workload, drop every other piece instead of the second half")
 	flag.StringVar(&o.gogc, "gogc", "", "set GOGC to this percentage, or off; empty leaves it")
+	flag.Float64Var(&o.low, "low", -1, "the threshold of the level low, as a share of the total; below 0 leaves the default")
+	flag.BoolVar(&o.useLevel, "use-level", false, "in the queue workload, shed a step and call Reclaim when the level is not normal")
+	flag.Float64Var(&o.shedStep, "shed-step", 0.1, "in the queue workload, the share of the queue one step drops; 0 stops at the first refusal")
+	flag.Int64Var(&o.shed, "shed", 0, "in the shed workload, the bytes dropped before Reclaim")
+	flag.StringVar(&o.shedKind, "shed-kind", "bytes", "in the shed workload, what is dropped: bytes, small or small-interleaved")
+	flag.StringVar(&o.spawn, "spawn", "", "run the probe once for each entry, separated by \";\", each a list of name=value flags")
+	flag.DurationVar(&o.cpuWindow, "cpu-window", 0, "with -spawn, print the cgroup's processor time every this long; 0 never does")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()
 	if hits != "" {
@@ -98,11 +120,17 @@ func main() {
 
 	if err := run(o); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errKilled) {
+			os.Exit(137)
+		}
 		os.Exit(1)
 	}
 }
 
 func run(o options) error {
+	if o.spawn != "" {
+		return spawn(o)
+	}
 	if err := setGOGC(o.gogc); err != nil {
 		return err
 	}
@@ -110,8 +138,11 @@ func run(o options) error {
 		setGoLimit(o.goRatio)
 	}
 	var g oomori.Guard
-	if o.guard != "none" {
+	if o.guard != "none" && o.guard != "idle" {
 		opts := []oomori.Option{oomori.WithInterval(o.interval)}
+		if o.low >= 0 {
+			opts = append(opts, oomori.WithLowLevel(o.low))
+		}
 		if !o.guardFree {
 			opts = append(opts, oomori.WithoutFreeOSMemory())
 		}

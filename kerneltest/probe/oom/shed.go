@@ -1,0 +1,380 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/arloliu/oomori"
+)
+
+// queueRun is what one run of the queue workload counts.
+type queueRun struct {
+	q                              [][]byte
+	queued, shed, peak, lowQueued  int64
+	sheds, refusals, reclaims, got int
+	// lowAt, criticalAt and refusedAt are when each first happened, into the run, and below 0 until then.
+	lowAt, criticalAt, refusedAt time.Duration
+	nextShed                     time.Time
+}
+
+// queue grows a first-in, first-out queue of buffers of -size bytes at -rate, as data that waits for a link that is down.
+// Before each buffer it asks the guard, by CanAllocate alone, and reads the level.
+// With -use-level it sheds a step, the oldest -shed-step of the queue, when the level is not normal, then calls Reclaim,
+// and waits what Reclaim says before the next step.
+// On a refusal it drops the oldest step and asks again at once; with -shed-step 0 it stops at the first refusal.
+// It prints when the level first read low and critical and when the first request was refused, and what it shed.
+func (w *workload) queue() error {
+	if w.g == nil {
+		return errors.New("the queue workload needs a guard")
+	}
+	r := &queueRun{lowAt: -1, criticalAt: -1, refusedAt: -1}
+	start := time.Now()
+	for time.Since(start) < w.o.duration {
+		now := time.Since(start)
+		w.byLevel(r, now)
+		w.asked.Add(w.o.size)
+		if !w.g.CanAllocate(w.o.size) {
+			r.refusals++
+			if r.refusedAt < 0 {
+				r.refusedAt = now
+			}
+			if w.o.shedStep <= 0 {
+				break
+			}
+			if len(r.q) > 0 {
+				r.drop(w.o.shedStep)
+			} else {
+				time.Sleep(w.o.backoff)
+			}
+
+			continue
+		}
+		b := make([]byte, w.o.size)
+		touch(b)
+		r.q = append(r.q, b)
+		r.queued += w.o.size
+		r.peak = max(r.peak, r.queued)
+		w.pace(start)
+	}
+	// ms is a time into the run in milliseconds, and -1 for what did not happen.
+	ms := func(d time.Duration) int64 {
+		if d < 0 {
+			return -1
+		}
+
+		return d.Milliseconds()
+	}
+	lead := time.Duration(-1)
+	if r.lowAt >= 0 && r.refusedAt >= 0 {
+		lead = r.refusedAt - r.lowAt
+	}
+	s := w.g.Stats()
+	fmt.Printf("QUEUE rate=%v size=%d use_level=%t step=%v elapsed_ms=%d low_ms=%d critical_ms=%d refused_ms=%d lead_ms=%d"+
+		" queued_at_low_mib=%d peak_mib=%d final_mib=%d shed_mib=%d sheds=%d refusals=%d reclaims=%d collected=%d"+
+		" level=%v available=%d budget=%d total=%d free_calls=%d\n",
+		w.o.rate, w.o.size, w.o.useLevel, w.o.shedStep, time.Since(start).Milliseconds(),
+		ms(r.lowAt), ms(r.criticalAt), ms(r.refusedAt), ms(lead),
+		r.lowQueued>>20, r.peak>>20, r.queued>>20, r.shed>>20, r.sheds, r.refusals, r.reclaims, r.got,
+		s.Level, s.Available, s.Budget, s.Total, s.FreeCalls)
+	runtime.KeepAlive(r.q)
+
+	return nil
+}
+
+// byLevel notes when the level first left normal, and with -use-level sheds a step and calls Reclaim while it is not normal,
+// no sooner after the last step than Reclaim said.
+func (w *workload) byLevel(r *queueRun, now time.Duration) {
+	lv := w.g.Level()
+	if lv == oomori.LevelNormal {
+		return
+	}
+	if lv == oomori.LevelCritical && r.criticalAt < 0 {
+		r.criticalAt = now
+	}
+	if r.lowAt < 0 {
+		r.lowAt, r.lowQueued = now, r.queued
+	}
+	if !w.o.useLevel || w.o.shedStep <= 0 || len(r.q) == 0 || time.Now().Before(r.nextShed) {
+		return
+	}
+	r.drop(w.o.shedStep)
+	got, err := w.g.Reclaim(context.Background())
+	r.reclaims++
+	if err == nil && got.Collected {
+		r.got++
+	}
+	r.nextShed = time.Now().Add(max(got.RetryAfter, w.o.interval))
+}
+
+// drop drops the oldest step of the queue, at least one buffer.
+func (r *queueRun) drop(step float64) {
+	n := min(max(int(float64(len(r.q))*step), 1), len(r.q))
+	for _, b := range r.q[:n] {
+		r.shed += int64(len(b))
+		r.queued -= int64(len(b))
+	}
+	clear(r.q[:n])
+	r.q = r.q[n:]
+	r.sheds++
+}
+
+// shed keeps -live bytes for the whole run, as bytes or as a list of nodes, and beside them -shed bytes that it drops:
+// buffers of -size (bytes), or nodes of 64 bytes of which it drops the oldest run (small) or every other one (small-interleaved).
+// Everything is live at a collection; then it drops, calls Reclaim, and prints how long the call held it,
+// whether it collected, and the available amount, the level and the cgroup's usage before and after.
+// Then it allocates the dropped amount again in the same kind, and prints the usage after that:
+// room the guard did not report is room all the same when the usage did not grow.
+func (w *workload) shed() error {
+	if w.g == nil {
+		return errors.New("the shed workload needs a guard")
+	}
+	var live []byte
+	var chain *node
+	if w.o.livePointers {
+		chain = newChain(w.o.live)
+	} else if w.o.live > 0 {
+		live = make([]byte, w.o.live)
+		touch(live)
+	}
+	var cache [][]byte
+	var nodes []*node
+	fill := func() {
+		if w.o.shedKind == "bytes" {
+			for range w.o.shed / w.o.size {
+				b := make([]byte, w.o.size)
+				touch(b)
+				cache = append(cache, b)
+			}
+
+			return
+		}
+		// Twice the amount when every other node is dropped, so that the same amount is dropped in each kind.
+		n := w.o.shed / 64
+		if w.o.shedKind == "small-interleaved" {
+			n *= 2
+		}
+		for range n {
+			nodes = append(nodes, &node{})
+		}
+	}
+	fill()
+	// Everything is live at this collection, so the estimate of the garbage does not see the drop.
+	runtime.GC() //nolint:revive // the live heap the guard's estimate starts from is made by a collection
+	time.Sleep(3 * w.o.interval)
+	before := w.g.Stats()
+	usageBefore := fragReadings()[3]
+
+	switch w.o.shedKind {
+	case "bytes":
+		cache = nil
+	case "small":
+		nodes = nil
+	case "small-interleaved":
+		for i := 0; i < len(nodes); i += 2 {
+			nodes[i] = nil
+		}
+	default:
+		return fmt.Errorf("unknown -shed-kind %q", w.o.shedKind)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), w.o.duration)
+	defer cancel()
+	start := time.Now()
+	r, err := w.g.Reclaim(ctx)
+	took := time.Since(start)
+	after := w.g.Stats()
+	usageAfter := fragReadings()[3]
+
+	// The same amount again, in the same kind: into the slots that were freed, when the runtime kept them.
+	kept := nodes
+	if w.o.shedKind == "small-interleaved" {
+		for i := 0; i < len(kept); i += 2 {
+			kept[i] = &node{}
+		}
+	} else {
+		nodes = nil
+		fill()
+	}
+	time.Sleep(3 * w.o.interval)
+	refilled := w.g.Stats()
+	fmt.Printf("SHED kind=%s pointers=%t live=%d shed=%d reclaim_ms=%d collected=%t err=%v retry_ms=%d"+
+		" available_before=%d available_after=%d gained=%d level_before=%v level_after=%v"+
+		" usage_before=%d usage_after=%d usage_refilled=%d available_refilled=%d free_calls=%d total=%d\n",
+		w.o.shedKind, w.o.livePointers, w.o.live, w.o.shed, took.Milliseconds(), r.Collected, err, r.RetryAfter.Milliseconds(),
+		before.Available, r.Available, r.Available-before.Available, before.Level, after.Level,
+		usageBefore, usageAfter, fragReadings()[3], refilled.Available, after.FreeCalls, after.Total)
+	runtime.KeepAlive(live)
+	runtime.KeepAlive(chain)
+	runtime.KeepAlive(cache)
+	runtime.KeepAlive(kept)
+	runtime.KeepAlive(nodes)
+
+	return nil
+}
+
+// errKilled is the error of a run of -spawn in which the kernel killed a child; the probe then exits with 137.
+var errKilled = errors.New("a child was killed")
+
+// spawn runs the probe once for each entry of -spawn, all in this process's cgroup, each with the flags of this run
+// and the entry's own after them; an entry is a list of name=value separated by spaces, and entries are separated by ";".
+// It prints each child's lines behind "P" and its number, the cgroup's processor time every -cpu-window,
+// and exits with 137 when a child was killed.
+func spawn(o options) error {
+	var base []string
+	for i := 1; i < len(os.Args); i++ {
+		if a := strings.TrimLeft(os.Args[i], "-"); a == "spawn" || a == "cpu-window" {
+			i++
+
+			continue
+		} else if strings.HasPrefix(a, "spawn=") || strings.HasPrefix(a, "cpu-window=") {
+			continue
+		}
+		base = append(base, os.Args[i])
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	killed := false
+	done := make(chan struct{})
+	if o.cpuWindow > 0 {
+		go cpuWindows(o.cpuWindow, done)
+	}
+	for i, entry := range strings.Split(o.spawn, ";") {
+		args := append([]string{}, base...)
+		for kv := range strings.FieldsSeq(entry) {
+			args = append(args, "-"+kv)
+		}
+		cmd := exec.Command(os.Args[0], args...) //nolint:gosec // the probe runs itself
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		cmd.Stderr = cmd.Stdout
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		wg.Go(func() {
+			sc := bufio.NewScanner(out)
+			sc.Buffer(make([]byte, 1<<20), 1<<20)
+			for sc.Scan() {
+				fmt.Printf("P%d %s\n", i, sc.Text())
+			}
+			code := 0
+			if err := cmd.Wait(); err != nil {
+				code = cmd.ProcessState.ExitCode()
+				if code < 0 {
+					// Killed by a signal: the kernel's kill is SIGKILL.
+					code = 137
+				}
+			}
+			fmt.Printf("CHILD %d exit=%d args=%q\n", i, code, entry)
+			if code == 137 {
+				mu.Lock()
+				killed = true
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	close(done)
+	if killed {
+		return errKilled
+	}
+
+	return nil
+}
+
+// cpuWindows prints, every window until done, what the process's cgroup used of the processor since the last line.
+func cpuWindows(window time.Duration, done <-chan struct{}) {
+	start := time.Now()
+	last, err := cpuStat()
+	if err != nil {
+		fmt.Println("CPUWIN error:", err)
+
+		return
+	}
+	t := time.NewTicker(window)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+		}
+		now, err := cpuStat()
+		if err != nil {
+			fmt.Println("CPUWIN error:", err)
+
+			return
+		}
+		fmt.Printf("CPUWIN t_ms=%d usage_usec=%d periods=%d throttled=%d throttled_usec=%d\n", time.Since(start).Milliseconds(),
+			now[0]-last[0], now[1]-last[1], now[2]-last[2], now[3]-last[3])
+		last = now
+	}
+}
+
+// cpuStat returns, for the process's own cgroup, the processor time used in microseconds, the periods of its quota,
+// the periods it was throttled in and the time it was throttled in microseconds.
+func cpuStat() ([4]uint64, error) {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return [4]uint64{}, err
+	}
+	dir, v2 := "", false
+	for line := range strings.SplitSeq(string(data), "\n") {
+		f := strings.SplitN(line, ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		if strings.Contains(","+f[1]+",", ",cpuacct,") {
+			dir = "/sys/fs/cgroup/cpu,cpuacct" + f[2]
+
+			break
+		}
+		if f[0] == "0" && f[1] == "" {
+			dir, v2 = "/sys/fs/cgroup"+f[2], true
+		}
+	}
+	if dir == "" {
+		return [4]uint64{}, errors.New("no cpu cgroup in /proc/self/cgroup")
+	}
+	stat, err := os.ReadFile(dir + "/cpu.stat")
+	if err != nil {
+		return [4]uint64{}, err
+	}
+	var s [4]uint64
+	for line := range strings.SplitSeq(string(stat), "\n") {
+		name, value, _ := strings.Cut(line, " ")
+		n, _ := strconv.ParseUint(value, 10, 64)
+		switch name {
+		case "usage_usec":
+			s[0] = n
+		case "nr_periods":
+			s[1] = n
+		case "nr_throttled":
+			s[2] = n
+		case "throttled_usec":
+			s[3] = n
+		case "throttled_time":
+			s[3] = n / 1000
+		default:
+		}
+	}
+	if !v2 {
+		usage, err := os.ReadFile(dir + "/cpuacct.usage")
+		if err != nil {
+			return [4]uint64{}, err
+		}
+		n, _ := strconv.ParseUint(strings.TrimSpace(string(usage)), 10, 64)
+		s[0] = n / 1000
+	}
+
+	return s, nil
+}

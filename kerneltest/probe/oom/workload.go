@@ -65,11 +65,11 @@ func ownHits() (string, error) {
 
 func newWorkload(o options, g oomori.Guard) (*workload, error) {
 	switch o.workload {
-	case "burst", "steady", "unwritten", "grow", "frag", "drop":
+	case "burst", "steady", "unwritten", "grow", "frag", "drop", "queue", "shed":
 	default:
 		return nil, fmt.Errorf("unknown workload %q", o.workload)
 	}
-	if o.guard != "none" && o.guard != "enforce" && o.guard != "shadow" {
+	if o.guard != "none" && o.guard != "enforce" && o.guard != "shadow" && o.guard != "query" && o.guard != "idle" {
 		return nil, fmt.Errorf("unknown guard %q", o.guard)
 	}
 	if o.keep < 0 || o.keep > 1 {
@@ -102,6 +102,10 @@ func (w *workload) run() error {
 		return w.frag()
 	case "drop":
 		return w.drop()
+	case "queue":
+		return w.queue()
+	case "shed":
+		return w.shed()
 	}
 	if w.o.laterRatio > 0 {
 		time.AfterFunc(w.o.laterAt, func() { setGoLimit(w.o.laterRatio) })
@@ -174,11 +178,21 @@ func (w *workload) pace(start time.Time) {
 func (w *workload) one(size int64) {
 	w.requests.Add(1)
 	w.asked.Add(size)
+	if w.o.guard == "idle" {
+		time.Sleep(w.o.backoff)
+
+		return
+	}
 	var r oomori.Reservation
 	admitted := true
 	if w.g != nil {
 		var err error
-		if r, err = w.g.TryReserve(size); err != nil {
+		if w.o.guard != "query" {
+			r, err = w.g.TryReserve(size)
+		} else if !w.g.CanAllocate(size) {
+			err = oomori.ErrInsufficientMemory
+		}
+		if err != nil {
 			admitted = false
 			w.rejected.Add(1)
 			if errors.Is(err, oomori.ErrStale) {
@@ -186,7 +200,7 @@ func (w *workload) one(size int64) {
 			}
 			w.printReject(size, err)
 			w.freeOnReject()
-			if w.o.guard == "enforce" {
+			if w.o.guard != "shadow" {
 				time.Sleep(w.o.backoff)
 
 				return
