@@ -31,6 +31,8 @@ type workload struct {
 	printed, frees, lastFree                                                   atomic.Int64
 	// asked is the bytes of every request, admitted or not, which -rate paces.
 	asked atomic.Int64
+	// reclaim calls Reclaim after a rejection under -reclaim-on-reject.
+	reclaim reclaimer
 
 	// kept holds the buffers -keep keeps for the whole run, and keptBytes their size.
 	keptMu    sync.Mutex
@@ -200,6 +202,9 @@ func (w *workload) one(size int64) {
 			}
 			w.printReject(size, err)
 			w.freeOnReject()
+			if w.o.reclaimOnReject {
+				w.reclaim.afterReject(w.g, w.o.duration)
+			}
 			if w.o.guard != "shadow" {
 				time.Sleep(w.o.backoff)
 
@@ -322,8 +327,8 @@ func (w *workload) report(what string, elapsed time.Duration) {
 		gc[0].Value.Float64(), gc[1].Value.Uint64(), gc[2].Value.Uint64(), p99*1000, most*1000)
 	if w.g != nil {
 		s := w.g.Stats()
-		line += fmt.Sprintf(" state=%v tightest=%q total=%d free_calls=%d free_helped=%d",
-			s.State, s.Tightest, s.Total, s.FreeCalls, s.FreeCallsHelped)
+		line += fmt.Sprintf(" state=%v tightest=%q total=%d free_calls=%d free_helped=%d reclaims=%d reclaims_collected=%d",
+			s.State, s.Tightest, s.Total, s.FreeCalls, s.FreeCallsHelped, w.reclaim.calls.Load(), w.reclaim.collected.Load())
 	}
 	fmt.Println(line)
 }

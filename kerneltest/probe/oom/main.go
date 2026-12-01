@@ -36,9 +36,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arloliu/oomori"
@@ -74,6 +76,13 @@ type options struct {
 	shedKind           string
 	spawn              string
 	cpuWindow          time.Duration
+	follow             bool
+	followMargin       bool
+	followAllowance    float64
+	followBreaker      float64
+	followCores        float64
+	reclaimOnReject    bool
+	startAfter         time.Duration
 }
 
 func main() {
@@ -112,6 +121,13 @@ func main() {
 	flag.StringVar(&o.shedKind, "shed-kind", "bytes", "in the shed workload, what is dropped: bytes, small or small-interleaved")
 	flag.StringVar(&o.spawn, "spawn", "", "run the probe once for each entry, separated by \";\", each a list of name=value flags")
 	flag.DurationVar(&o.cpuWindow, "cpu-window", 0, "with -spawn, print the cgroup's processor time every this long; 0 never does")
+	flag.BoolVar(&o.follow, "follow", false, "set GOMEMLIMIT at each interval to what the runtime holds plus the room of the cgroup, at most -gomemlimit")
+	flag.BoolVar(&o.followMargin, "follow-margin", true, "with -follow, subtract the guard's margin from the limit")
+	flag.Float64Var(&o.followAllowance, "follow-allowance", 0.1, "with -follow, the share of the live heap the limit stays above it")
+	flag.Float64Var(&o.followBreaker, "follow-breaker", 0.25, "with -follow, the collector's share of -follow-cores over 5 s above which the fixed limit comes back for 5 s; 0 never")
+	flag.Float64Var(&o.followCores, "follow-cores", 1, "with -follow, the processors the cgroup may use, which the breaker measures against")
+	flag.BoolVar(&o.reclaimOnReject, "reclaim-on-reject", false, "after a rejection, call Reclaim, no sooner than it said")
+	flag.DurationVar(&o.startAfter, "start-after", 0, "wait this long before anything else, and run that much shorter")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()
 	if hits != "" {
@@ -130,6 +146,10 @@ func main() {
 func run(o options) error {
 	if o.spawn != "" {
 		return spawn(o)
+	}
+	if o.startAfter > 0 {
+		time.Sleep(o.startAfter)
+		o.duration -= o.startAfter
 	}
 	if err := setGOGC(o.gogc); err != nil {
 		return err
@@ -159,8 +179,20 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("START workload=%s guard=%s workers=%d size=%d live=%d hold=%v duration=%v margin=%v gomemlimit=%d\n",
-		o.workload, o.guard, o.workers, o.size, o.live, o.hold, o.duration, o.margin, debug.SetMemoryLimit(-1))
+	fmt.Printf("START workload=%s guard=%s workers=%d size=%d live=%d hold=%v duration=%v margin=%v gomemlimit=%d gomaxprocs=%d\n",
+		o.workload, o.guard, o.workers, o.size, o.live, o.hold, o.duration, o.margin, debug.SetMemoryLimit(-1), runtime.GOMAXPROCS(0))
+	if o.follow {
+		if g == nil || o.goRatio <= 0 {
+			return errors.New("-follow needs a guard and -gomemlimit")
+		}
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() { w.follow(done) })
+		defer func() {
+			close(done)
+			wg.Wait()
+		}()
+	}
 	if o.gogc != "" {
 		fmt.Printf("GOGC %s keep=%v\n", o.gogc, o.keep)
 	}
