@@ -328,6 +328,7 @@ func cpuWindows(window time.Duration, done <-chan struct{}) {
 
 		return
 	}
+	lastBusy, lastSteal := machineTicks()
 	t := time.NewTicker(window)
 	defer t.Stop()
 	for {
@@ -342,10 +343,12 @@ func cpuWindows(window time.Duration, done <-chan struct{}) {
 
 			return
 		}
-		fmt.Printf("CPUWIN t_ms=%d usage_usec=%d periods=%d throttled=%d throttled_usec=%d system_usec=%d mem_usage=%d limit_hits=%d\n",
+		busy, steal := machineTicks()
+		fmt.Printf("CPUWIN t_ms=%d usage_usec=%d periods=%d throttled=%d throttled_usec=%d system_usec=%d mem_usage=%d limit_hits=%d"+
+			" machine_busy_ms=%d machine_steal_ms=%d\n",
 			time.Since(start).Milliseconds(), now[0]-last[0], now[1]-last[1], now[2]-last[2], now[3]-last[3],
-			now[4]-last[4], now[5], now[6]-last[6])
-		last = now
+			now[4]-last[4], now[5], now[6]-last[6], (busy-lastBusy)*10, (steal-lastSteal)*10)
+		last, lastBusy, lastSteal = now, busy, steal
 	}
 }
 
@@ -399,6 +402,34 @@ func cpuStat() ([7]uint64, error) {
 	}
 
 	return s, nil
+}
+
+// machineTicks returns, from the first line of /proc/stat in ticks of a hundredth of a second,
+// the time the whole machine was busy and the time its hypervisor ran something else, or 0 for both when it cannot be read.
+// A window in which the cgroup used more than the work explains is the machine's doing when these rise with it.
+func machineTicks() (busy, steal uint64) {
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, 0
+	}
+	line, _, _ := strings.Cut(string(data), "\n")
+	// cpu user nice system idle iowait irq softirq steal
+	f := strings.Fields(line)
+	if len(f) < 9 {
+		return 0, 0
+	}
+	for i, v := range f[1:9] {
+		n, _ := strconv.ParseUint(v, 10, 64)
+		switch i {
+		case 3, 4:
+		case 7:
+			steal = n
+		default:
+			busy += n
+		}
+	}
+
+	return busy, steal
 }
 
 // cgroupDirs returns the directories of the process's own cgroup for the processor and, in version 1, for the memory,
