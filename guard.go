@@ -142,6 +142,11 @@ type guard struct {
 	freeing, freeRunning bool
 	// owed is true when a Reclaim was refused a collection, until the next call begins.
 	owed bool
+	// freeAsked is true when a Reclaim waits for the call asked for, until that call begins.
+	freeAsked bool
+	// lastAsked is when the last call a Reclaim waited for ended, and askedCall how long it took.
+	lastAsked time.Time
+	askedCall time.Duration
 	// freeAfter is started as it was when the last call to return memory ended:
 	// a sample numbered above it began after that call.
 	freeAfter uint64
@@ -152,6 +157,10 @@ type guard struct {
 	lastFree time.Time
 	lastCall time.Duration
 	freeGap  time.Duration
+	// netGap is how long the net waits after calls of its own that did not help, and 0 before any.
+	netGap time.Duration
+	// netShare is the part of half the net's wait that is added to it, in [0, 1), drawn for each collection seen.
+	netShare float64
 	// cycles is the count of collections at the last sample, and cycleAt when a sample first saw it.
 	cycles  uint64
 	cycleAt time.Time

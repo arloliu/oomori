@@ -65,6 +65,7 @@ func (g *guard) Reclaim(ctx context.Context) (Reclaimed, error) {
 	if !g.freeing {
 		g.startFree(false)
 	}
+	g.freeAsked = true
 	if err := g.waitCollected(ctx, g.freeCalls.Load()+1); err != nil {
 		return Reclaimed{}, err
 	}
@@ -109,22 +110,29 @@ func (g *guard) waitCollected(ctx context.Context, want uint64) error {
 	return nil
 }
 
-// leastGap is the least time from the end of one call to return memory to a call that was asked for:
-// one interval, and at least callGapFactor times the last call.
+// leastGap is the least time from the end of a call that Reclaim waited for to the next that is asked for:
+// one interval, and at least callGapFactor times that call.
 // The longer gap after calls that did not help spaces the guard's own calls only.
 // The caller holds mu.
 func (g *guard) leastGap() time.Duration {
-	return max(g.cfg.interval, callGapFactor*g.lastCall)
+	return max(g.cfg.interval, callGapFactor*g.askedCall)
 }
 
-// untilFree is how long until leastGap has passed since the last call ended, and 0 when it has.
+// untilFree is how long until a call that is asked for can begin, and 0 when it can:
+// one interval after the last call ended, whoever asked for it, and leastGap after the last that Reclaim waited for.
+// A call the guard made on its own does not hold Reclaim back for longer: what the caller dropped may be newer than it.
 // The caller holds mu.
 func (g *guard) untilFree() time.Duration {
-	if g.lastFree.IsZero() {
-		return 0
+	now := g.seams.clock.now()
+	var wait time.Duration
+	if !g.lastFree.IsZero() {
+		wait = g.cfg.interval - now.Sub(g.lastFree)
+	}
+	if !g.lastAsked.IsZero() {
+		wait = max(wait, g.leastGap()-now.Sub(g.lastAsked))
 	}
 
-	return max(g.leastGap()-g.seams.clock.now().Sub(g.lastFree), 0)
+	return max(wait, 0)
 }
 
 // watchOwed makes the call a Reclaim was refused, once leastGap has passed and no call is asked for.
@@ -132,5 +140,6 @@ func (g *guard) untilFree() time.Duration {
 func (g *guard) watchOwed() {
 	if g.owed && !g.freeing && g.seams.freeOS != nil && g.untilFree() == 0 {
 		g.startFree(false)
+		g.freeAsked = true
 	}
 }

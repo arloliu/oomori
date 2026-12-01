@@ -20,8 +20,9 @@ type seams struct {
 	freeOS func()
 	// freeRuntime reads the Go runtime around a call of freeOS; it is apart from runtime, which only the sampler calls.
 	freeRuntime runtimeReader
-	// jitter delays the call for a room short of every heap object, so the processes of a pod do not call together.
-	jitter time.Duration
+	// jitter draws, in [0, 1), the part of half the net's wait that is added to it,
+	// so the processes of a pod do not call together; nil adds nothing.
+	jitter func() float64
 	// hooks hold a goroutine between two steps in a test, and are nil otherwise.
 	hooks hooks
 }
@@ -75,7 +76,7 @@ func run(hook func()) {
 	}
 }
 
-// newJitter returns a delay of up to a tenth of netAge, drawn once for each guard.
-func newJitter() time.Duration {
-	return rand.N(netAge / 10) //nolint:gosec // a spread of the calls, not a secret
+// newJitter returns the draw of a real guard.
+func newJitter() func() float64 {
+	return rand.Float64 //nolint:gosec // a spread of the calls, not a secret
 }

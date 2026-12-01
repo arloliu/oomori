@@ -268,7 +268,7 @@ func TestFreeOSMemoryOnceNoCollectionCompletedForNetAge(t *testing.T) {
 	h := newHarness(1000)
 	h.reads.set(func(f *fakeReads) {
 		f.available = 50
-		f.rt.objects, f.rt.live, f.rt.cycles = 100, 100, 3
+		f.rt.objects, f.rt.live, f.rt.cycles, f.rt.total = 100, 100, 3, 1000
 	})
 	g := h.guard(t, WithInterval(100*time.Millisecond))
 	g.seams.freeOS = func() {}
@@ -286,13 +286,29 @@ func TestFreeOSMemoryOnceNoCollectionCompletedForNetAge(t *testing.T) {
 	require.True(t, requested(g))
 
 	// The call collects and gives nothing back: the gap goes to maxFreeGap, not to two intervals,
-	// and the next waits for it.
-	h.reads.set(func(f *fakeReads) { f.rt.cycles = 5 })
+	// and the net waits twice netAge, then maxNetGap and no longer.
+	for i, want := range []time.Duration{2 * netAge, maxNetGap, maxNetGap} {
+		h.reads.set(func(f *fakeReads) { f.rt.cycles++ })
+		g.freeOnce()
+		g.mu.Lock()
+		assert.Equal(t, maxFreeGap, g.freeGap, "call %d", i)
+		g.mu.Unlock()
+		require.NoError(t, g.sample())
+		h.clock.advance(want - time.Millisecond)
+		require.NoError(t, g.sample())
+		assert.False(t, requested(g), "call %d, just before %v", i, want)
+		h.clock.advance(time.Millisecond)
+		require.NoError(t, g.sample())
+		require.True(t, requested(g), "call %d, after %v", i, want)
+	}
+
+	// A call that helps brings the net back to netAge.
+	g.seams.freeOS = func() { h.reads.set(func(f *fakeReads) { f.rt.released += 10; f.rt.cycles++ }) }
 	g.freeOnce()
 	require.NoError(t, g.sample())
-	h.clock.advance(maxFreeGap - time.Millisecond)
+	h.clock.advance(netAge - time.Millisecond)
 	require.NoError(t, g.sample())
-	assert.False(t, requested(g))
+	assert.False(t, requested(g), "just before netAge after a call that helped")
 	h.clock.advance(time.Millisecond)
 	require.NoError(t, g.sample())
 	assert.True(t, requested(g))
@@ -358,7 +374,14 @@ func TestFreeOSMemoryNetWaitsForTheJitter(t *testing.T) {
 		f.rt.objects, f.rt.live = 100, 100
 	})
 	s := h.seams()
-	s.jitter = time.Second
+	// Half of the half of netAge that the jitter may add; a second draw would be a different one.
+	draws := []float64{0.5, 0.9}
+	s.jitter = func() float64 {
+		d := draws[0]
+		draws = draws[1:]
+
+		return d
+	}
 	g, err := newGuard(s, "", []Option{WithSafetyMargin(0), WithInterval(100 * time.Millisecond)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = g.Close() })
@@ -366,9 +389,13 @@ func TestFreeOSMemoryNetWaitsForTheJitter(t *testing.T) {
 	h.clock.advance(netAge)
 	require.NoError(t, g.sample())
 	assert.False(t, requested(g))
-	h.clock.advance(time.Second)
+	h.clock.advance(netAge/4 - time.Millisecond)
+	require.NoError(t, g.sample())
+	assert.False(t, requested(g), "drawn once for a collection, not at each sample")
+	h.clock.advance(time.Millisecond)
 	require.NoError(t, g.sample())
 	assert.True(t, requested(g))
+	assert.Len(t, draws, 1)
 }
 
 func TestGarbage(t *testing.T) {

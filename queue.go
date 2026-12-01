@@ -43,8 +43,14 @@ func (g *guard) publish(budget, took int64) {
 }
 
 // maxFreeGap is the most the time between two calls to return memory grows to.
-// It is netAge and no more: memory dropped while the calls did not help is found again within it.
+// It is netAge and no more: memory dropped while the calls did not help is found again within it,
+// once a collection has shown it.
 const maxFreeGap = netAge
+
+// maxNetGap is the most the net waits after calls of its own that did not help.
+// It is the time after which the Go runtime collects by itself when nothing else has (read: forcegcperiod, 2 minutes),
+// so past it the net adds a collection only where the runtime makes none, which is with GOGC off.
+const maxNetGap = 2 * time.Minute
 
 // watchHead counts the publishes the first waiter in line has waited through,
 // and asks for free memory to be returned to the system once it has waited two.
@@ -71,13 +77,17 @@ const netAge = 30 * time.Second
 // watchRoom asks for free memory to be returned to the system when the available amount is less than
 // what a call could give back, and that is at least a hundredth of the total:
 // less than the estimate of the garbage;
-// or, once no collection has completed for netAge, or for the gap when longer, and the guard's jitter,
-// less than every heap object and the free heap.
+// or, once no collection has completed for netWait, less than every heap object and the free heap.
 // The caller holds mu.
 func (g *guard) watchRoom(s sampled) {
 	now := g.seams.clock.now()
 	if s.cycles != g.cycles || g.cycleAt.IsZero() {
 		g.cycles, g.cycleAt = s.cycles, now
+		// Drawn once for each collection seen: drawn at each sample, the earliest draw would win.
+		g.netShare = 0
+		if g.seams.jitter != nil {
+			g.netShare = g.seams.jitter()
+		}
 	}
 	room := g.available.Load()
 	short := func(n uint64) bool {
@@ -85,9 +95,19 @@ func (g *guard) watchRoom(s sampled) {
 	}
 	if short(s.garbage) {
 		g.askFree(false)
-	} else if short(s.reclaimable) && now.Sub(g.cycleAt) >= max(netAge, g.gap())+g.seams.jitter {
+	} else if short(s.reclaimable) && now.Sub(g.cycleAt) >= g.netWait() {
 		g.askFree(true)
 	}
+}
+
+// netWait is how long no collection may complete before the net asks for a call:
+// netAge, or netGap or the gap when longer, and up to half as much again by the share drawn for this collection,
+// so that processes whose collections fell together do not call together.
+// The caller holds mu.
+func (g *guard) netWait() time.Duration {
+	wait := max(netAge, g.netGap, g.gap())
+
+	return wait + time.Duration(g.netShare*float64(wait/2))
 }
 
 // askFree asks for free memory to be returned to the system,
@@ -112,7 +132,8 @@ func (g *guard) startFree(net bool) {
 }
 
 // callGapFactor is how many times the last call's own duration the gap is at least,
-// so that the calls of one guard fill at most about a twentieth of the wall time however long each takes.
+// so that the calls a guard makes on its own fill at most about a twentieth of the wall time however long each takes,
+// and the calls that Reclaim asks for another twentieth.
 // It spaces the calls; it does not bound the processor time of several guards together.
 const callGapFactor = 20
 
