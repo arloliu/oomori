@@ -47,6 +47,10 @@
 # cost       ten processes under 30% of a processor sampling every 500 ms, and three under one processor every 100 ms,
 #            with heaps that are all live, short of room and not: the cgroup's processor time every 10 s,
 #            with guards and with none
+# costlong   the cells of cost that are short of room, for 600 s: past the first calls of the net
+# costguards the same with guards only, for a build whose control was already run
+# reclaimgap Reclaim where a call of the guard's own may have run just before: every other small object dropped,
+#            and 192 MiB dropped beside 512 MiB of pointers held all live for 100 s first
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
 set -euo pipefail
@@ -477,12 +481,14 @@ cost_cell() {
 	local label=$1 quota=$2 n=$3 interval=$4 live=$5 guard spawn i
 	spawn=gogc=100
 	for i in $(seq 2 "$n"); do spawn="$spawn;gogc=100"; done
-	for guard in query idle; do
+	for guard in $cost_guards; do
 		many "cost $label guard=$guard" "$quota" -workload steady -guard "$guard" -gomemlimit 0.9 -interval "$interval" \
-			-live "$live" -live-pointers -workers 1 -size 4294967296 -backoff 100ms -duration 120s \
+			-live "$live" -live-pointers -workers 1 -size 4294967296 -backoff 100ms -duration "$cost_duration" \
 			-spawn "$spawn" -cpu-window 10s
 	done
 }
+cost_guards="query idle"
+cost_duration=120s
 
 # cost: short of room, each guard's net asks for a call every 30 s; with room no guard calls, and the cost is the sampling.
 cost() {
@@ -493,6 +499,38 @@ cost() {
 	cost_cell "normal short" quota:1G:100% 3 100ms 268435456
 	cost_cell "normal room" quota:1G:100% 3 100ms 167772160
 	runs=$saved
+}
+
+# costlong: the net's second call comes a minute after its first and the Go runtime's own collection after two,
+# so 120 s shows neither.
+costlong() {
+	local saved=$runs
+	[ "$runs" -gt 2 ] && runs=2
+	cost_duration=600s
+	cost_cell "stress short" quota:1G:30% 10 500ms 83886080
+	cost_cell "normal short" quota:1G:100% 3 100ms 268435456
+	cost_duration=120s
+	runs=$saved
+}
+
+costguards() {
+	cost_guards=query
+	costlong
+	cost_guards="query idle"
+}
+
+# reclaimgap: the cells of reclaim where Reclaim was refused, and one where the guard's calls for the net come first:
+# 704 MiB all live in 1 GiB leave less room than the heap, so the net calls, and cannot help, until the drop.
+reclaimgap() {
+	local cpu
+	for cpu in 100% 30%; do
+		many "reclaim cpu=$cpu kept=bytes dropped=small-interleaved" "quota:1G:$cpu" -workload shed -guard query -gomemlimit 0.9 \
+			-live 134217728 -shed 201326592 -size 1048576 -shed-kind small-interleaved -duration 120s
+		many "reclaim cpu=$cpu kept=pointers dropped=bytes held=100s" "quota:1G:$cpu" -workload shed -guard query -gomemlimit 0.9 \
+			-live 536870912 -live-pointers -shed 201326592 -size 1048576 -shed-kind bytes -hold-cache 100s -duration 120s
+	done
+	many "reclaim cpu=30% kept=bytes dropped=small-interleaved tight" quota:1G:30% -workload shed -guard query -gomemlimit 0.9 \
+		-live 134217728 -shed 268435456 -size 1048576 -shed-kind small-interleaved -duration 120s
 }
 
 # consumer: the configuration of the first consumer against the same with reservations,
@@ -542,14 +580,14 @@ if [ "${1:-}" = -gate ]; then
 	shift
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,53s/^# \?//p' "$0" >&2
+	sed -n '7,55s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
 for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
-	lead | reclaim | shedding | cost | consumer) ;;
+	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"

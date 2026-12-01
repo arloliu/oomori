@@ -170,7 +170,8 @@ func (w *workload) shed() error {
 	fill()
 	// Everything is live at this collection, so the estimate of the garbage does not see the drop.
 	runtime.GC() //nolint:revive // the live heap the guard's estimate starts from is made by a collection
-	time.Sleep(3 * w.o.interval)
+	// With -hold-cache the heap stays all live for that long first, past the guard's calls that cannot help.
+	time.Sleep(3*w.o.interval + w.o.holdCache)
 	before := w.g.Stats()
 	usageBefore := fragReadings()[3]
 
