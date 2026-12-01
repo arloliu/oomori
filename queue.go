@@ -47,7 +47,7 @@ func (g *guard) publish(budget, took int64) {
 // once a collection has shown it.
 const maxFreeGap = netAge
 
-// maxNetGap is the most the net waits after calls of its own that did not help.
+// maxNetGap is the most the net waits after calls of its own while the room stays short.
 // It is the time after which the Go runtime collects by itself when nothing else has (read: forcegcperiod, 2 minutes),
 // so past it the net adds a collection only where the runtime makes none, which is with GOGC off.
 const maxNetGap = 2 * time.Minute
@@ -95,7 +95,10 @@ func (g *guard) watchRoom(s sampled) {
 	}
 	if short(s.garbage) {
 		g.askFree(false)
-	} else if short(s.reclaimable) && now.Sub(g.cycleAt) >= g.netWait() {
+	} else if !short(s.reclaimable) {
+		// The net backs off for as long as the room stays short, and starts from netAge the next time it is.
+		g.netGap = 0
+	} else if now.Sub(g.cycleAt) >= g.netWait() {
 		g.askFree(true)
 	}
 }

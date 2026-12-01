@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/arloliu/oomori"
@@ -78,13 +79,18 @@ func (w *workload) queue() error {
 		lead = r.refusedAt - r.lowAt
 	}
 	s := w.g.Stats()
+	// The processor time of this process, to tell which one took it and whether the kernel did.
+	var ru syscall.Rusage
+	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
+	forced, cycles := collections()
 	fmt.Printf("QUEUE rate=%v size=%d use_level=%t step=%v elapsed_ms=%d low_ms=%d critical_ms=%d refused_ms=%d lead_ms=%d"+
 		" queued_at_low_mib=%d peak_mib=%d final_mib=%d shed_mib=%d sheds=%d refusals=%d reclaims=%d collected=%d"+
-		" level=%v available=%d budget=%d total=%d free_calls=%d\n",
+		" level=%v available=%d budget=%d total=%d free_calls=%d cpu_user_ms=%d cpu_sys_ms=%d forced_gcs=%d gcs=%d\n",
 		w.o.rate, w.o.size, w.o.useLevel, w.o.shedStep, time.Since(start).Milliseconds(),
 		ms(r.lowAt), ms(r.criticalAt), ms(r.refusedAt), ms(lead),
 		r.lowQueued>>20, r.peak>>20, r.queued>>20, r.shed>>20, r.sheds, r.refusals, r.reclaims, r.got,
-		s.Level, s.Available, s.Budget, s.Total, s.FreeCalls)
+		s.Level, s.Available, s.Budget, s.Total, s.FreeCalls,
+		time.Duration(ru.Utime.Nano()).Milliseconds(), time.Duration(ru.Stime.Nano()).Milliseconds(), forced, cycles)
 	runtime.KeepAlive(r.q)
 
 	return nil

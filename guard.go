@@ -157,7 +157,7 @@ type guard struct {
 	lastFree time.Time
 	lastCall time.Duration
 	freeGap  time.Duration
-	// netGap is how long the net waits after calls of its own that did not help, and 0 before any.
+	// netGap is how long the net waits after calls of its own, and 0 before any and once the room is not short.
 	netGap time.Duration
 	// netShare is the part of half the net's wait that is added to it, in [0, 1), drawn for each collection seen.
 	netShare float64

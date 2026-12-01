@@ -302,14 +302,19 @@ func TestFreeOSMemoryOnceNoCollectionCompletedForNetAge(t *testing.T) {
 		require.True(t, requested(g), "call %d, after %v", i, want)
 	}
 
-	// A call that helps brings the net back to netAge.
+	// A call that helps and leaves the room short does not bring the net back.
 	g.seams.freeOS = func() { h.reads.set(func(f *fakeReads) { f.rt.released += 10; f.rt.cycles++ }) }
 	g.freeOnce()
 	require.NoError(t, g.sample())
-	h.clock.advance(netAge - time.Millisecond)
+	h.clock.advance(maxNetGap - time.Millisecond)
 	require.NoError(t, g.sample())
-	assert.False(t, requested(g), "just before netAge after a call that helped")
-	h.clock.advance(time.Millisecond)
+	assert.False(t, requested(g), "just before maxNetGap after a call that helped")
+
+	// A sample with room for every heap object does: the next time the room is short, netAge is enough.
+	h.reads.set(func(f *fakeReads) { f.available = 500 })
+	require.NoError(t, g.sample())
+	assert.False(t, requested(g), "room for every heap object")
+	h.reads.set(func(f *fakeReads) { f.available = 50 })
 	require.NoError(t, g.sample())
 	assert.True(t, requested(g))
 }
