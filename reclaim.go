@@ -22,7 +22,8 @@ type Reclaimed struct {
 // and the call returns once a sample taken after the collection is published.
 // Callers that ask before the collection begins share it.
 // The guard collects no sooner than one interval after its last collection ended,
-// nor than 20 times as long as that one took.
+// nor than 20 times as long as the last collection a Reclaim waited for took.
+// A collection the guard made on its own holds this call back for one interval and no longer.
 // A call inside that time, or while a collection runs, does not collect:
 // it returns at once with Collected false and the time to wait,
 // and the guard collects once on its own when the time is over.

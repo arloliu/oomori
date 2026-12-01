@@ -154,7 +154,8 @@ func WithLargeThreshold(bytes int64) Option {
 // By default the guard calls it in three cases, on a goroutine of its own, never the sampler's:
 // when the room left is less than the garbage the Go runtime likely holds,
 // that is the heap objects beyond what the last collection marked live, and the free heap;
-// when no collection has completed for 30 seconds and the room left is less than every heap object and the free heap;
+// when no collection has completed for 30 seconds and the room left is less than every heap object and the free heap,
+// a wait that doubles after each such call, up to two minutes, for as long as the room stays short;
 // and when the first Reserve in line has waited through two published samples.
 // Memory a program dropped but the runtime has not collected counts as used,
 // and the guard stops admitting before the heap grows enough for the runtime to collect it,
