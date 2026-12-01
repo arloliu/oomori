@@ -5,9 +5,8 @@ It is kept current: when an experiment or the implementation settles something, 
 
 `TotalMemory` and `AvailableMemory` exist, with the resolution and the arithmetic they rest on.
 The sampler and the guard exist; what the plans have not measured yet is still labelled below.
-The pressure level and the call to reclaim that the specification asks for do not exist yet;
-[plan 009](plans/009-pressure-level-and-reclaim.md) builds them,
-and the questions they raise are under [Open questions](#open-questions).
+The pressure level and the call to reclaim exist, built by [plan 009](plans/009-pressure-level-and-reclaim.md);
+the questions they leave are under [Open questions](#open-questions).
 Each claim about the kernel or about another library carries one of three labels:
 
 - **measured** — run on a real kernel; the report is cited from [research/](research/).
@@ -385,6 +384,13 @@ These follow from the visibility table and go into the user documentation.
   With the free heap alone counted, in 50 runs, 24 and 18 on 5.4 under cgroup v1 and v2, and 3 and 1 on 6.8 under v2 and v1:
   the kernel decides it, not the version of cgroup
   ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
+  Under the present rule, in 20 runs, 1 on 5.4 and none on 6.8;
+  with `GOMEMLIMIT` at 90% of the limit in each process, 4 of 40 on 5.4 and 2 of 40 on 6.8,
+  and 11 and 10 of 40 when both only ask with `CanAllocate`.
+  A pair that lived refused nearly every request:
+  nothing collects a burst that was live at the last collection and dropped after it,
+  and these processes do not call `Reclaim`
+  ([measured](research/2026-11-30-pressure-level-and-reclaim.md)).
   A share of the limit for each process, set as its `GOMEMLIMIT`, bounds each one without coordination,
   because the Go runtime layer counts only the process's own memory:
   what the runtime has mapped, written or not, less what it released.
@@ -667,6 +673,88 @@ A threshold of 0 means off, and that is the default:
 the path runs only for a size at or above a threshold greater than 0.
 Plan 004 measured nothing that calls for one, so it stays off.
 
+## Pressure level
+
+`Level` returns normal, low or critical, by one atomic load: it costs what `Available` costs.
+The sampler computes the level from the budget of each published sample:
+
+- critical when the budget is at or under 0, and left only once the budget is above the hysteresis;
+- low when the budget is under the low threshold, and left only once the budget reaches the threshold plus the hysteresis;
+- normal otherwise.
+
+The threshold is 10% of the total and the hysteresis 2% by default, set by `WithLowLevel` and `WithLevelHysteresis`;
+a threshold of 0 leaves two levels.
+Each is a fraction of the total of the same sample, so a limit that changes moves the thresholds with it.
+One sample can take the level from normal to critical and back.
+
+The level reads the budget, not the available amount:
+what is held in reservations does not move it, so a guard whose whole budget is reserved reads normal while `CanAllocate` refuses.
+A caller that reserves reads both.
+A sample that fails keeps the level, and so do a stale and a closed guard:
+that the guard cannot sample is in the state, which `Stats` reports, and is not a level.
+On a platform without support the level is normal.
+
+The guard does not push the level.
+A process that holds memory it could shed while it makes no query reads the level in a loop of its own.
+
+Processes in one cgroup read the same room, so they turn low together, a small one as soon as a large one.
+A rule that puts a process at low once the budget is under a fifth of what its own runtime uses was measured beside it:
+the largest process shed alone at first and the queues ended equal.
+The owner kept the one threshold on 2026-12-01.
+
+Measured on both target kernels ([report](research/2026-11-30-pressure-level-and-reclaim.md)):
+
+- Under steady growth the level turned low the threshold divided by the rate before the first refusal:
+  in 1 GiB with the defaults, 10 s at 10 MiB a second, 2 s at 50 and 0.5 s at 200.
+  A burst was not measured.
+- Three processes in 1 GiB whose queues grew by 40, 10 and 5 MiB a second,
+  and that dropped a tenth of a queue and called `Reclaim` whenever the level was not normal,
+  were never refused and never read critical.
+  Dropping on a refusal instead, each was refused 650 to 2 150 times in 90 s.
+  Shedding by the level took 7% to 8% more processor time.
+
+## Reclaiming after shedding
+
+Memory a process dropped counts as used until a collection, so a process that has shed goes on reading no room.
+`Reclaim(ctx)` asks the guard for one collection and a return of free memory, `debug.FreeOSMemory`,
+and waits until a sample that began after the collection ended is published.
+It reports the available amount, whether it collected, and how long to wait before a call can collect again.
+It is not a query: it waits, and it makes the runtime collect, so the rules of the query path do not cover it.
+
+- The collection runs on the goroutine that makes the guard's own calls to return memory, never on the caller's.
+  That goroutine runs under `WithoutFreeOSMemory` too, which stops only the calls the guard makes on its own.
+- Callers that arrive before the collection begins share it.
+  A caller that arrives while a collection runs does not: what it dropped may survive a marking that already began.
+  It returns at once, without a collection.
+- A collection that was asked for starts no sooner than one interval after the last call ended,
+  nor than 20 times as long as that call took.
+  A caller inside that time returns at once, without a collection, with the time that is left.
+  The longer gap after calls that did not help spaces the guard's own calls only.
+- A caller that was refused is owed a collection:
+  the guard makes one, once, at the first published sample after the time is over, whether or not the caller asks again.
+- A collection that `Reclaim` asked for is judged like any other:
+  when it lowered what the runtime holds by less than a hundredth of the total, the gap of the guard's own calls doubles.
+- The wait ends with the context, and with `ErrStale` or `ErrClosed` when the guard becomes stale or closed.
+  `Reclaim` returns `ErrStale` on a stale guard under either policy: there is no sample to report the room from.
+  A sample that fails does not end the wait; the next one that succeeds does.
+- On a platform without support it returns the largest `int64` and no error, without a collection.
+
+An object dropped after the collection began can survive it (read), so the caller drops first and calls after.
+
+Measured on both target kernels ([report](research/2026-11-30-pressure-level-and-reclaim.md)), with 192 MiB dropped beside 128 MiB kept in 1 GiB:
+
+- Dropped as buffers of 1 MiB or as one run of objects of 64 bytes, one call reported all of it.
+  It held its caller 2 to 17 ms beside bytes, about 50 ms beside 128 MiB of pointers on one processor,
+  and 107 to 202 ms beside them under 300 millicores.
+- Dropped as every other one of the small objects, it reported no more room:
+  each page still holds a live object, so the runtime returns none.
+  The runtime allocated the same objects again into the freed slots, without growing.
+  A caller cannot learn from the guard that such a drop worked.
+- After a call of the guard's own, `Reclaim` is refused for 20 times as long as that call took.
+  Over a heap of 6 to 8 million small objects under 300 millicores the caller waited 3.5 to 8.5 s for its collection;
+  among the three processes that shed by the level, 9 of 3 227 calls were refused.
+  [Plan 011](plans/011-net-calls-and-reclaim-gap.md) looks at that gap.
+
 ## Total and available memory
 
 ```go
@@ -892,6 +980,19 @@ Measured on both target kernels ([report](research/2026-11-29-calls-to-return-me
 - No enforced run of the burst that does not fit, of retained growth or of the free heap in pieces was killed,
   in 59 runs each.
 
+In the design envelope, with heaps that are all live and every process asking ten times a second
+([measured](research/2026-11-30-pressure-level-and-reclaim.md)):
+
+- With room left no guard calls,
+  and the guards took 1.6% to 2.0% of the CPU limit at the median 10 s with 10 processes under 300 millicores sampling every 500 ms,
+  and 0.7% to 0.8% with 3 processes under one processor sampling every 100 ms.
+- Short of room each guard calls for the net about every 30 s.
+  The processes started together, so their calls fell in the same 10 s,
+  which took 15% to 16% of the limit under 300 millicores and 4.3% to 4.7% under one processor,
+  against aims of 5% and 2%.
+  Over the run the guards took 4.9% to 5.8% and 1.6% to 1.9%.
+  [Plan 011](plans/011-net-calls-and-reclaim-gap.md) looks at the net.
+
 For `Reserve` the calls had brought the widest gap between two admissions from about two minutes to about one second
 ([measured](research/2026-11-27-free-os-memory.md);
 on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
@@ -958,6 +1059,8 @@ type Guard interface {
     CanAllocate(bytes int64) bool
     TryReserve(bytes int64) (Reservation, error)
     Reserve(ctx context.Context, bytes int64) (Reservation, error)
+    Level() Level
+    Reclaim(ctx context.Context) (Reclaimed, error)
     Stats() MemoryStats
     Close() error
 }
@@ -967,6 +1070,14 @@ type Guard interface {
 type Reservation struct{ /* unexported */ }
 
 func (r *Reservation) Release()
+
+type Level int32 // LevelNormal, LevelLow, LevelCritical
+
+type Reclaimed struct {
+    Available  int64         // when the call returned
+    Collected  bool          // a collection that began after the call has ended, and a sample after it is published
+    RetryAfter time.Duration // how long before a call can collect again
+}
 
 var (
     ErrInsufficientMemory error // the request does not fit
@@ -985,12 +1096,14 @@ var (
 | `TryReserve(n)` | Checked in this order. `n < 0`: `ErrInvalidSize`. Closed: `ErrClosed`. Stale: `ErrStale` under the default policy, or a zero `Reservation` and no error under the policy that admits. `n = 0`: a zero `Reservation` and no error. Does not fit: `ErrInsufficientMemory`, counted as one rejection. Otherwise a live reservation. |
 | `Reserve(ctx, n)` | The same checks, with one more after the size, closed and `ErrStale`, and before any admission: a context that is already done returns its error. The threshold is above 0 and `n` reaches it: wait for a fresh sample, then check the state again. When the request does not fit it joins the line described under [Reservations](#reservations), and is decided by a published sample, by a change to stale or closed, or by its context. It returns when admitted, when `ctx` is done, with the context's error, or with the error of the state. A nil error always comes with a reservation that is live, or zero where the table says so. Waking and trying again is not a rejection. A call that ends with the context's error after it waited for room counts as one; a call that only waited for its fresh sample, or whose context was done on arrival, counts as none. A later `Reserve` does not pass an earlier one that waits; `TryReserve` is not held back by the line. Unless `WithoutFreeOSMemory` is given, a line whose first waiter has waited through two published samples makes the guard return free memory to the system, as the [Go runtime layer](#go-runtime-layer) says. |
 | `Release` | Hands the amount to the sampler; see [Reservations](#reservations). A second call on the same variable does nothing. It works in every state, after `Close` too. |
+| `Level` | One atomic load, in every state; see [Pressure level](#pressure-level). |
+| `Reclaim(ctx)` | Checked in this order. Closed: `ErrClosed`. Stale: `ErrStale`, under either policy. A context that is already done: its error. Unsupported, or no call to make: the available amount, without a collection. Otherwise as [Reclaiming after shedding](#reclaiming-after-shedding) says. |
 | `Stats` | Works in every state. Reports, per level, the limit, usage and working set; which term is tightest; whether a cgroup level is visible; the state, the time of the last success, the last error and the failures in a row; what is held, as the budget minus the available amount and never below 0; what is pending; the number of rejections; and the calls to return memory the guard made, with how many of them helped. Its values are read one after another and can be an instant apart. |
 | `Close` | Sets the state to closed, wakes every waiter with `ErrClosed`, stops the sampler and the watchdog and waits for them; it takes no context, so a sample whose read never returns holds it. A second call does nothing; concurrent calls are safe. |
 
 `New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
-the threshold for a large reservation, the caller's bound,
-and `WithoutFreeOSMemory`, which stops the guard from returning free memory to the system.
+the threshold for a large reservation, the caller's bound, the low threshold and the hysteresis of the level,
+and `WithoutFreeOSMemory`, which stops the guard from returning free memory to the system on its own.
 Tests reach the files, the mount IDs, the clock and the host through unexported seams, not through options.
 
 On a platform without support `New` validates its options and the environment as everywhere, then succeeds and starts no sampler.
@@ -1074,7 +1187,8 @@ and plan 003 implements that.
    ([measured](research/2026-11-29-calls-to-return-memory.md)).
    The owner kept 20% and 85% on 2026-11-30:
    retained growth and a free heap in pieces were measured for kills only at 20%, and a larger margin gives the earlier signal.
-   Open: the pair is chosen again once a pressure level has been measured.
+   Open: a pressure level has been measured since ([report](research/2026-11-30-pressure-level-and-reclaim.md)),
+   and the owner has not yet chosen the pair again.
 9. **The threshold for a large reservation.**
    Settled: off by default; plan 004 measured nothing that calls for it.
 10. **Resolution rules not measured on a real kernel.**
@@ -1092,26 +1206,30 @@ and plan 003 implements that.
 12. **Which process sheds first.**
     Processes in one cgroup read the same room, so with one fixed threshold all of them reach the level low together,
     a small one as soon as a large one.
-    The other rule puts a process at low once its own usage exceeds a multiple of the budget that is left,
-    so that the largest sheds first.
-    [Plan 009](plans/009-pressure-level-and-reclaim.md) measures both and the owner chooses the default.
+    Settled: one fixed threshold, by the owner's choice of 2026-12-01; see [Pressure level](#pressure-level).
+    The rule that puts the largest process at low first was measured and is not built in
+    ([measured](research/2026-11-30-pressure-level-and-reclaim.md)).
 13. **Whether a drop of small objects is seen.**
-    The runtime returns whole free pages to the system; a span that still holds one live object returns nothing,
-    and its free slots are not in the free heap the guard counts (unverified).
+    Settled: it is not, when the objects are dropped among live ones;
+    see [Reclaiming after shedding](#reclaiming-after-shedding).
     The largest queue of the first consumer is of this kind: objects of about 64 bytes, linked by pointers.
-    The process can allocate small objects into those slots again, while the guard may go on reporting no room.
-    [Plan 009](plans/009-pressure-level-and-reclaim.md) measures what the guard reports after such a drop.
+    A queue dropped from its oldest end was not measured;
+    it lies between that case and a run dropped whole, which is seen
+    ([measured](research/2026-11-30-pressure-level-and-reclaim.md)).
 14. **`memory.high` as a ceiling for the level low.**
     `memory.high` is not a limit, by the owner's decision, and the budget does not count it.
     Above it the kernel reclaims from the cgroup and slows its tasks down (read),
     which is the load the level exists to give warning of.
-    [Plan 009](plans/009-pressure-level-and-reclaim.md) weighs reading it, where it is set, for the level alone;
-    adopting that takes a decision of the owner.
+    Open: not built.
+    No run of [plan 009](plans/009-pressure-level-and-reclaim.md) set `memory.high`, and nothing it measured calls for it;
+    adopting it takes a decision of the owner.
 15. **The level and the free heap counted as room.**
     The free heap counts as room only where the Go runtime layer binds first.
     When the usage of other processes makes the cgroup bind, the whole of it leaves the budget in one sample (read from the arithmetic),
     and the level can go from normal to critical with nothing in between.
-    [Plan 009](plans/009-pressure-level-and-reclaim.md) measures whether the level should be computed without it.
+    Open: not built.
+    Under the steady growth [plan 009](plans/009-pressure-level-and-reclaim.md) measured, the level never skipped low;
+    a burst, and other processes that fill the cgroup at once, were not measured.
 16. **A `GOMEMLIMIT` that follows the room of the container.**
     With several processes the fixed limits add up to more than the container holds,
     and the collector of one process does not work harder when another fills the container.
@@ -1121,6 +1239,13 @@ and plan 003 implements that.
     so the variant has a floor above the live heap and a breaker on the collector's processor time.
     [Plan 010](plans/010-memory-limit-that-follows-the-container.md) measures it;
     oomori does not set `GOMEMLIMIT`, and adopting this takes a decision of the owner.
+17. **The calls for the net, and the gap before a reclaim.**
+    Short of room over heaps that are all live,
+    the guards miss the aim for their cost in the 10 s where their calls for the net fall together,
+    and `Reclaim` is refused for seconds after a call of the guard's own over a large heap;
+    see [Reclaiming after shedding](#reclaiming-after-shedding).
+    [Plan 011](plans/011-net-calls-and-reclaim-gap.md) measures a longer and a spread net,
+    and a `Reclaim` that the guard's own calls do not hold back.
 
 Plans 004 and 006 changed the rule for the Go runtime layer, and the verification of plan 003 was run again after each
 ([measured](research/2026-11-28-guard-with-spare-memory.md), [again](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).

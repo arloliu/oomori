@@ -1,6 +1,6 @@
 # 009 — A pressure level and a call to reclaim
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -55,11 +55,11 @@ which settles the rule for the guard's own calls.
 
 - [x] The level and its options, with unit tests of the thresholds, the hysteresis and the states.
 - [x] The call to reclaim, with unit tests of the shared operation, the gap, the call made up and the states.
-- [ ] Probe parts: a slowly rising load that reads the level;
+- [x] Probe parts: a slowly rising load that reads the level;
       a drop followed by the call, over heaps of bytes, of pointers and of small objects;
       processes in one cgroup that shed by their level, under both rules for who sheds first.
-- [ ] The runs on 5.4 and 6.8, 20 where a kill rate is judged, and the stress test of the design envelope.
-- [ ] The report; the owner's choice of the rule and the thresholds; the specification, the design, the README and Godoc.
+- [x] The runs on 5.4 and 6.8, 20 where a kill rate is judged, and the stress test of the design envelope.
+- [x] The report; the owner's choice of the rule and the thresholds; the specification, the design, the README and Godoc.
 
 ## Verification
 
@@ -75,4 +75,23 @@ Each is a measurement the report gives, on both target kernels.
 
 ## Outcome
 
-Filled in when the plan is done.
+Built: `Level`, with `WithLowLevel` and `WithLevelHysteresis`, and `Reclaim`, as the scope describes them.
+The owner chose, on 2026-12-01: the one fixed threshold of 10% with a hysteresis of 2%; the level from the budget;
+asking without reserving stays accepted, with a share of the limit for each of several processes;
+and a plan of its own for what the cost runs found,
+[011-net-calls-and-reclaim-gap.md](011-net-calls-and-reclaim-gap.md).
+
+Measured, in [the report](../research/2026-11-30-pressure-level-and-reclaim.md):
+the lead time, the recovery after a drop, three processes that shed under both rules, the cost in the design envelope,
+and the kills of the existing runs and of the first consumer's configuration.
+
+How it differs from the plan:
+
+- The cost was measured in the normal case as well as in the stress test, with room and short of it.
+  Short of room the aim is missed in the costliest 10 s; plan 011 follows.
+- The first consumer's configuration could not be run against `main`, whose probe cannot ask without reserving.
+  It was run beside the same pair with reservations, and beside both with a share of the limit each.
+- The small objects the probe drops are held by a slice, not linked to each other.
+- `memory.high` and a level computed without the free heap were not built, and nothing was measured for them;
+  both stay open in the design.
+- The rule that puts the largest process at low first lives only under the tag `exp/2026-11-30-level-share`.

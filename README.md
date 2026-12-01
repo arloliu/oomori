@@ -114,10 +114,14 @@ Leave part of the limit out of the shares for memory the Go runtime does not cou
 and lower the margin with `WithSafetyMargin`: it is a fraction of the limit, not of the share.
 Two processes with 40% each and a margin of 5% were never killed in the measurements;
 a busy process cannot borrow the share of an idle one.
+The shares matter most to processes that only ask with `CanAllocate`:
+two of them with `GOMEMLIMIT` at 90% of the limit each were killed in about a quarter of the runs.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 Under a CPU limit of 300 millicores, ten guarded processes sampling every 100 ms
 took 7% to 9% of the quota on the target kernels,
 and every 500 ms under 2%.
+Where memory is short and every heap is all live, each guard also asks for a collection about every 30 s:
+with ten processes started together, the 10 s that held those calls took 15% to 16% of the quota.
 With many processes under a small CPU limit, `WithInterval(500 * time.Millisecond)` keeps the cost small;
 the stale age grows with it to 5 s.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
@@ -129,6 +133,45 @@ A pipeline that drops what the guard rejects drops everything while the guard is
 and may prefer `StaleAdmit`.
 `WithMemoryLimit` and `WithMemoryLimitString` give the guard an upper bound beside `OOMORI_MEMORY_LIMIT`;
 the least applies.
+
+## Shedding before a rejection
+
+```go
+if g.Level() != oomori.LevelNormal {
+    queue.DropOldest(step) // the program's own shedding
+    r, err := g.Reclaim(ctx)
+    if err == nil && !r.Collected {
+        retryReclaimAfter(r.RetryAfter)
+    }
+}
+```
+
+`Level` says how close the budget is to nothing: `LevelNormal`, `LevelLow` or `LevelCritical`.
+It loads one atomic value, like `Available`.
+The level is low once the budget of the last sample is under 10% of the total, and critical once it is 0 or less;
+it returns to normal when the budget is back over 12% of the total, so that it does not flap around the line.
+`WithLowLevel` and `WithLevelHysteresis` change the two fractions.
+The level follows the budget, not the available amount: reservations that are held do not move it.
+A sample that fails, a stale guard and a closed guard keep the level they had,
+so read `Stats().State` to tell a stale guard from a healthy one.
+
+A program that sheds when the level leaves normal sheds before a request is rejected.
+The level turns low about a tenth of the total, divided by the rate at which the usage grows, before the first rejection:
+in 1 GiB that was 10 s at 10 MiB a second, 2 s at 50 and half a second at 200.
+
+Shedding alone does not give the room back: what was dropped still counts as used until the runtime collects it.
+`Reclaim` asks the guard for a collection that returns memory to the system,
+waits for it and for a sample taken after it, and reports the available amount then.
+Callers that arrive before the collection begins share it.
+A caller that arrives while one runs, or too soon after the last one, returns at once with `Collected` false
+and `RetryAfter`, the time after which a call collects; the guard also makes one call of its own for it at a later sample.
+The collection runs on the guard's goroutine, but it is a full collection of the process:
+over a live heap of 128 MiB rich in pointers it held the caller about 50 ms on one processor
+and 100 to 200 ms under a CPU limit of 300 millicores.
+Call it after shedding a batch, not after every dropped item.
+`Reclaim` collects under `WithoutFreeOSMemory` too, which stops only the calls the guard makes by itself.
+Small objects dropped here and there among live ones leave their pages in use:
+`Reclaim` then reports no more room than before, although the runtime reuses the freed slots.
 
 ## A limit the process cannot see
 
