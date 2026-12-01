@@ -348,42 +348,27 @@ func cpuWindows(window time.Duration, done <-chan struct{}) {
 
 			return
 		}
-		fmt.Printf("CPUWIN t_ms=%d usage_usec=%d periods=%d throttled=%d throttled_usec=%d\n", time.Since(start).Milliseconds(),
-			now[0]-last[0], now[1]-last[1], now[2]-last[2], now[3]-last[3])
+		fmt.Printf("CPUWIN t_ms=%d usage_usec=%d periods=%d throttled=%d throttled_usec=%d system_usec=%d mem_usage=%d limit_hits=%d\n",
+			time.Since(start).Milliseconds(), now[0]-last[0], now[1]-last[1], now[2]-last[2], now[3]-last[3],
+			now[4]-last[4], now[5], now[6]-last[6])
 		last = now
 	}
 }
 
 // cpuStat returns, for the process's own cgroup, the processor time used in microseconds, the periods of its quota,
-// the periods it was throttled in and the time it was throttled in microseconds.
-func cpuStat() ([4]uint64, error) {
-	data, err := os.ReadFile("/proc/self/cgroup")
-	if err != nil {
-		return [4]uint64{}, err
-	}
-	dir, v2 := "", false
-	for line := range strings.SplitSeq(string(data), "\n") {
-		f := strings.SplitN(line, ":", 3)
-		if len(f) != 3 {
-			continue
-		}
-		if strings.Contains(","+f[1]+",", ",cpuacct,") {
-			dir = "/sys/fs/cgroup/cpu,cpuacct" + f[2]
-
-			break
-		}
-		if f[0] == "0" && f[1] == "" {
-			dir, v2 = "/sys/fs/cgroup"+f[2], true
-		}
-	}
+// the periods it was throttled in and the time it was throttled in microseconds;
+// then the processor time spent in the kernel, the memory charged now and how often a charge met the limit.
+// The last three are 0 where their files cannot be read.
+func cpuStat() ([7]uint64, error) {
+	dir, mem, v2 := cgroupDirs()
 	if dir == "" {
-		return [4]uint64{}, errors.New("no cpu cgroup in /proc/self/cgroup")
+		return [7]uint64{}, errors.New("no cpu cgroup in /proc/self/cgroup")
 	}
 	stat, err := os.ReadFile(dir + "/cpu.stat")
 	if err != nil {
-		return [4]uint64{}, err
+		return [7]uint64{}, err
 	}
-	var s [4]uint64
+	var s [7]uint64
 	for line := range strings.SplitSeq(string(stat), "\n") {
 		name, value, _ := strings.Cut(line, " ")
 		n, _ := strconv.ParseUint(value, 10, 64)
@@ -398,17 +383,75 @@ func cpuStat() ([4]uint64, error) {
 			s[3] = n
 		case "throttled_time":
 			s[3] = n / 1000
+		case "system_usec":
+			s[4] = n
 		default:
 		}
 	}
 	if !v2 {
 		usage, err := os.ReadFile(dir + "/cpuacct.usage")
 		if err != nil {
-			return [4]uint64{}, err
+			return [7]uint64{}, err
 		}
 		n, _ := strconv.ParseUint(strings.TrimSpace(string(usage)), 10, 64)
 		s[0] = n / 1000
+		// In ticks of a hundredth of a second.
+		s[4] = statField(dir+"/cpuacct.stat", "system") * 10000
+	}
+	if mem != "" {
+		s[5], s[6] = statField(mem+"/memory.usage_in_bytes", ""), statField(mem+"/memory.failcnt", "")
+	} else if v2 {
+		s[5], s[6] = statField(dir+"/memory.current", ""), statField(dir+"/memory.events", "max")
 	}
 
 	return s, nil
+}
+
+// cgroupDirs returns the directories of the process's own cgroup for the processor and, in version 1, for the memory,
+// and whether the first is of version 2; the first is empty when there is none.
+func cgroupDirs() (dir, mem string, v2 bool) {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return "", "", false
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		f := strings.SplitN(line, ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		switch {
+		case strings.Contains(","+f[1]+",", ",cpuacct,"):
+			dir, v2 = "/sys/fs/cgroup/cpu,cpuacct"+f[2], false
+		case f[1] == "memory":
+			mem = "/sys/fs/cgroup/memory" + f[2]
+		case f[0] == "0" && f[1] == "" && dir == "":
+			dir, v2 = "/sys/fs/cgroup"+f[2], true
+		default:
+		}
+	}
+
+	return dir, mem, v2
+}
+
+// statField returns the number after name in a file of "name number" lines, the file's one number for an empty name,
+// and 0 when there is none.
+func statField(path, name string) uint64 {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		value := line
+		if name != "" {
+			var found bool
+			if value, found = strings.CutPrefix(line, name+" "); !found {
+				continue
+			}
+		}
+		n, _ := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+
+		return n
+	}
+
+	return 0
 }
