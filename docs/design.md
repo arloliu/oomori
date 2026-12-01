@@ -400,6 +400,9 @@ These follow from the visibility table and go into the user documentation.
   With shares of 40% and a margin of 5%, the same pair was never killed in 80 runs
   ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)),
   nor in 200 more with the free heap alone ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
+  A share has to be chosen before a process starts, so it needs the number of processes to be known.
+  Where processes come and go, as the plugins of the first consumer do, no share can be set;
+  open question 16 is the limit that needs none.
   A busy process cannot use the share of an idle one.
   By the owner's decision there is no coordination across processes: the shares are the remedy.
 - A mount placed after the levels were resolved.

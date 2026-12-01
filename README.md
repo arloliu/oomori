@@ -116,6 +116,8 @@ Two processes with 40% each and a margin of 5% were never killed in the measurem
 a busy process cannot borrow the share of an idle one.
 The shares matter most to processes that only ask with `CanAllocate`:
 two of them with `GOMEMLIMIT` at 90% of the limit each were killed in about a quarter of the runs.
+A share needs the number of processes to be known before they start;
+where it is not, reserve the large allocations with `TryReserve`, which lowered the kills and did not end them.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 Under a CPU limit of 300 millicores, ten guarded processes sampling every 100 ms
 took 7% to 9% of the quota on the target kernels,
