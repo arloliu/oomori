@@ -730,8 +730,11 @@ It is not a query: it waits, and it makes the runtime collect, so the rules of t
   A caller that arrives while a collection runs does not: what it dropped may survive a marking that already began.
   It returns at once, without a collection.
 - A collection that was asked for starts no sooner than one interval after the last call ended,
-  nor than 20 times as long as that call took.
+  whoever asked for that call,
+  nor than 20 times as long as the last call that a `Reclaim` waited for took.
   A caller inside that time returns at once, without a collection, with the time that is left.
+  A call the guard made on its own holds `Reclaim` back for the interval and no longer:
+  what the caller dropped may be newer than that call.
   The longer gap after calls that did not help spaces the guard's own calls only.
 - A caller that was refused is owed a collection:
   the guard makes one, once, at the first published sample after the time is over, whether or not the caller asks again.
@@ -753,10 +756,12 @@ Measured on both target kernels ([report](research/2026-11-30-pressure-level-and
   each page still holds a live object, so the runtime returns none.
   The runtime allocated the same objects again into the freed slots, without growing.
   A caller cannot learn from the guard that such a drop worked.
-- After a call of the guard's own, `Reclaim` is refused for 20 times as long as that call took.
-  Over a heap of 6 to 8 million small objects under 300 millicores the caller waited 3.5 to 8.5 s for its collection;
-  among the three processes that shed by the level, 9 of 3 227 calls were refused.
-  [Plan 011](plans/011-net-calls-and-reclaim-gap.md) looks at that gap.
+- After calls of the guard's own, the first `Reclaim` collected in 50 of 50 runs,
+  28 to 40 ms after the drop beside bytes on one processor,
+  and 0.7 to 0.8 s beside 512 MiB of pointers under 300 millicores
+  ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)).
+  While any call of the guard held `Reclaim` back for 20 times its length, the first call collected in 5 of 50,
+  and the caller waited up to 15 s.
 
 ## Total and available memory
 
@@ -933,8 +938,13 @@ It calls in three cases:
   and that is at least a hundredth of the total;
   the sampler sees this with no help from the query path, so `CanAllocate` and `TryReserve` are covered alike;
 - as a net, when a published sample leaves less available than every heap object and the free heap,
-  that is at least a hundredth of the total, and no collection has completed for 30 s and a jitter of up to 3 s,
-  drawn once for each guard so that the processes of one container do not call together;
+  that is at least a hundredth of the total, and no collection has completed for the net's wait.
+  The wait is 30 s; it doubles after each call the net asked for, up to 2 minutes,
+  and returns to 30 s at a sample that is not short of that room.
+  Up to half the wait is added, by a share drawn for each collection seen,
+  so that the processes of one container do not call together.
+  Two minutes is the time after which the Go runtime collects by itself (read, `forcegcperiod`),
+  so past it the net adds a collection only where the runtime makes none, which is with `GOGC` off;
 - when the first waiter in line has waited through two published samples.
 
 `WithoutFreeOSMemory` turns all three off.
@@ -942,7 +952,8 @@ The estimate can be too low and too high.
 An object that was live at the last collection and dropped since reads as live until the next one,
 so a cache dropped whole is not in the estimate, and only the net or a waiter finds it;
 a program that allocates nothing more is told of the room when the net next asks,
-30 s and the jitter after the last collection, or the gap when that is longer.
+its wait after the last collection, or the gap when that is longer,
+or when the runtime's forced collection shows the cache as free heap.
 An object made since the last collection and still in use reads as garbage,
 so a call for the estimate can find nothing to return.
 The call is a full collection that returns every free page of the process,
@@ -966,7 +977,8 @@ So the calls are spaced, and the three cases share one gap:
   What the runtime released is none either: it also rises when the heap grows into memory not yet backed.
 - An admission does not change the gap.
 
-Measured on both target kernels ([report](research/2026-11-29-calls-to-return-memory.md)):
+Measured on both target kernels while the net called every 30 s ([report](research/2026-11-29-calls-to-return-memory.md));
+what the net that backs off changed is in the list after this one:
 
 - Over a live heap rich in pointers that leaves no room for any request, under 300 millicores,
   the guard made 6 calls in 3 minutes, all for the net.
@@ -989,12 +1001,22 @@ In the design envelope, with heaps that are all live and every process asking te
 - With room left no guard calls,
   and the guards took 1.6% to 2.0% of the CPU limit at the median 10 s with 10 processes under 300 millicores sampling every 500 ms,
   and 0.7% to 0.8% with 3 processes under one processor sampling every 100 ms.
-- Short of room each guard calls for the net about every 30 s.
-  The processes started together, so their calls fell in the same 10 s,
-  which took 15% to 16% of the limit under 300 millicores and 4.3% to 4.7% under one processor,
-  against aims of 5% and 2%.
-  Over the run the guards took 4.9% to 5.8% and 1.6% to 1.9%.
-  [Plan 011](plans/011-net-calls-and-reclaim-gap.md) looks at the net.
+- Short of room, over 600 s ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)),
+  each guard made 2 to 3 calls for the net under 300 millicores.
+  The guards took 1.9% to 2.6% of the limit over the run, beyond the same processes without a guard,
+  and 1.0% to 1.4% under one processor, against aims of 5% and 2%.
+  With a call every 30 s, the rule before, they took 4.9% to 5.5% and 1.6% to 1.8%.
+- The costliest 10 s is not the guards':
+  the runtime's forced collection, every 2 minutes in all the processes at once,
+  took 15% to 16% of the limit under 300 millicores with no guard.
+  With guards the costliest 10 s was within 13 ms of that,
+  and 114 to 139 ms above it under one processor, 1.1 to 1.4 points.
+- Under one processor, sampling every 100 ms, each guard still called 9 to 13 times in 600 s:
+  most of them for the garbage of its own samples, read from their timing; see open question 18.
+- A cache dropped whole was admitted by `TryReserve` 31 to 45 s later,
+  and after 100 s over a heap all live 5 to 33 s later, once 114 s;
+  the rule allows 2 minutes, and 3 with `GOGC` off, which was not run.
+  A waiting `Reserve` returned 0.2 s later, twice in 12 runs 25 to 30 s later.
 
 For `Reserve` the calls had brought the widest gap between two admissions from about two minutes to about one second
 ([measured](research/2026-11-27-free-os-memory.md);
@@ -1243,12 +1265,15 @@ and plan 003 implements that.
     [Plan 010](plans/010-memory-limit-that-follows-the-container.md) measures it;
     oomori does not set `GOMEMLIMIT`, and adopting this takes a decision of the owner.
 17. **The calls for the net, and the gap before a reclaim.**
-    Short of room over heaps that are all live,
-    the guards miss the aim for their cost in the 10 s where their calls for the net fall together,
-    and `Reclaim` is refused for seconds after a call of the guard's own over a large heap;
-    see [Reclaiming after shedding](#reclaiming-after-shedding).
-    [Plan 011](plans/011-net-calls-and-reclaim-gap.md) measures a longer and a spread net,
-    and a `Reclaim` that the guard's own calls do not hold back.
+    Settled: the net backs off to 2 minutes while the room stays short,
+    and `Reclaim` is held for 20 times a call only by a call that a `Reclaim` waited for, by the owner's choice;
+    see [Go runtime layer](#go-runtime-layer) and [Reclaiming after shedding](#reclaiming-after-shedding)
+    ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)).
+18. **What a sample allocates.**
+    One sample of three levels allocates about 25 KiB in 98 allocations (measured on the host, by a benchmark).
+    At an interval of 100 ms that is a hundredth of 1 GiB in about 42 s,
+    so short of room the guard calls `debug.FreeOSMemory` about every 45 s to return its own garbage.
+    [Plan 012](plans/012-what-a-sample-allocates.md) measures a sampler that allocates less.
 
 Plans 004 and 006 changed the rule for the Go runtime layer, and the verification of plan 003 was run again after each
 ([measured](research/2026-11-28-guard-with-spare-memory.md), [again](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).

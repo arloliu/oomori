@@ -1,6 +1,6 @@
 # 011 — The calls for the net, and the gap before a reclaim
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -34,12 +34,12 @@ Depends on [009-pressure-level-and-reclaim.md](009-pressure-level-and-reclaim.md
 
 ## Steps
 
-- [ ] The variants on a branch, tagged as experiments.
-- [ ] The cost cells of plan 009 under each variant, with processes started together and started apart.
-- [ ] The reclaim cells of plan 009 with every other small object dropped, under each variant.
-- [ ] The dropped cache of plan 007 under each variant.
-- [ ] The kill runs, 20 for each change to a rule.
-- [ ] The report; the owner's choice; the specification, the design, the README and Godoc.
+- [x] The variants on a branch, tagged as experiments.
+- [x] The cost cells of plan 009 under each variant, for 600 s, with processes started together.
+- [x] The reclaim cells of plan 009 with every other small object dropped, and one after calls of the net.
+- [x] The dropped cache of plan 007 under each variant.
+- [x] The kill runs, 20 for each enforced cell, at the build that is merged.
+- [x] The report; the owner's choice; the specification, the design, the README and Godoc.
 
 ## Verification
 
@@ -52,4 +52,31 @@ Each is a measurement the report gives, on both target kernels.
 
 ## Outcome
 
-Filled in when the plan is done.
+Built and merged, by the owner's choice of 2026-12-02
+([report](../research/2026-12-01-net-backoff-and-reclaim-gap.md)):
+
+- The net's wait doubles after each call of its own, from 30 s to 2 minutes, for as long as the room stays short,
+  and up to half the wait is added by a share drawn for each collection seen.
+  In the stress test the guards' cost fell from 4.9% to 5.5% of the CPU limit to 1.9% to 2.6%,
+  and in the normal case from 1.6% to 1.8% to 1.0% to 1.4%.
+- `Reclaim` is held for 20 times a call only by a call that a `Reclaim` waited for.
+  Its first call collected in 50 of 50 runs, against 5 of 50.
+- The cost is judged over the run and against the same processes without a guard, no longer over any 10 s:
+  the runtime's forced collection alone takes 15% to 16% of the limit in one 10 s of the stress test.
+- No enforced run of the gate was killed, in 20 runs of each cell on each kernel.
+
+How it differs from the plan:
+
+- Two variants were built, both with a wait that grows; a net with a longer fixed period was not.
+  The first returned to 30 s after a call that helped,
+  and in the normal case calls that returned the guard's own garbage kept it there;
+  the second, the one merged, returns to 30 s when the room is no longer short.
+- Processes started apart were not run.
+- The reclaim cells were run at the first variant only; the second has the same code for `Reclaim`.
+- A cache dropped whole waits longer in a program that only asks:
+  31 to 45 s, and up to 2 minutes after a long time all live.
+- In 9 runs the host took the guest's processors for 20 to 80 s;
+  those runs are left out, and the report says how they were told apart.
+
+Found and left to [plan 012](012-what-a-sample-allocates.md):
+one sample allocates about 25 KiB, and short of room a guard sampling every 100 ms calls about every 45 s to return it.

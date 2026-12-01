@@ -93,10 +93,14 @@ when the room left is less than the garbage it estimates the Go heap to hold,
 when the room is less than the whole heap and the runtime has not collected for 30 seconds,
 and when the first `Reserve` in line has waited two samples.
 The estimate does not see what was dropped since the last collection,
-so after a large cache is dropped a program that allocates nothing more can wait about 30 seconds for the room.
+so after a large cache is dropped a program that allocates nothing more can wait 30 to 45 seconds for the room,
+and up to 2 minutes, 3 with `GOGC` off, where the heap was all live for a long time before.
+A call to `Reclaim` after the drop finds the room in under a second.
 The guard waits at least 20 times as long as a call took before the next one,
 and doubles the wait while the calls do not help, up to 30 seconds.
 A `Reserve` that waits is held by the same wait.
+While the room stays less than the whole heap,
+the 30 seconds of the second case double after each such call, up to 2 minutes.
 The call is a full collection, which over a large live heap rich in pointers takes a second or more;
 `WithoutFreeOSMemory` turns it off, and `Stats` counts the calls and those that helped.
 Each guard keeps its own account:
@@ -122,8 +126,9 @@ Each also runs its own sampler, and the cost of sampling grows with the number o
 Under a CPU limit of 300 millicores, ten guarded processes sampling every 100 ms
 took 7% to 9% of the quota on the target kernels,
 and every 500 ms under 2%.
-Where memory is short and every heap is all live, each guard also asks for a collection about every 30 s:
-with ten processes started together, the 10 s that held those calls took 15% to 16% of the quota.
+Where memory is short and every heap is all live, each guard also asks for a collection,
+after 30 s and then at a wait that doubles to 2 minutes:
+over 10 minutes ten guards sampling every 500 ms took 2% to 3% of the quota, beyond the same processes without a guard.
 With many processes under a small CPU limit, `WithInterval(500 * time.Millisecond)` keeps the cost small;
 the stale age grows with it to 5 s.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.
