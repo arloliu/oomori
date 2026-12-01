@@ -19,13 +19,33 @@ In scope:
 
 - A variant, built to be measured and not to be merged, that at each sample calls `debug.SetMemoryLimit`
   with the process's own usage plus the room of the cgroup, minus the margin.
+  It lives in the probe; the library is not changed.
 - A floor: the limit is never set under the live heap plus a stated allowance.
 - A breaker:
   when the collector's share of the processor time passes a stated bound, the variant puts the fixed limit back.
 - The variant against fixed limits of 90% each and against shares of the limit, with 2 and 3 processes in one cgroup,
   under the normal case of the design envelope and under 300 millicores.
-- What one call to `debug.SetMemoryLimit` costs, and whether it starts a collection at once (unverified).
-- Whether the collector's own limit on its processor time holds when the container is throttled (unverified).
+- What one call to `debug.SetMemoryLimit` costs.
+  It takes the heap lock and does not stop the world, and returns at once when the value is unchanged (read, Go 1.26.8).
+  It moves the trigger and starts no collection (read):
+  a process that allocates nothing does not collect under a lower limit,
+  which is the state of the first consumer's configuration after its first burst.
+- Whether the collector's own limit on its processor time holds when the container is throttled.
+  That limit is half of `GOMAXPROCS`, and under a CPU quota `GOMAXPROCS` is the quota rounded up and at least 2 (read):
+  under 300 millicores the collector may take a whole processor before the runtime stops it, more than the quota.
+  The breaker therefore measures against the quota, and the probe prints `GOMAXPROCS`.
+- What the formula does, before any run.
+  A process's own usage plus the room of the cgroup is the limit of the cgroup less what the others use:
+  a process that holds a large live heap beside one that grows is pushed under its live heap,
+  so the floor and the breaker are its usual path, not an exception.
+  That cell runs first, under 300 millicores; if the holder's collector fails requirement 11 there, the rest is not run.
+- What the variant does to the guard.
+  The guard subtracts its margin from `GOMEMLIMIT` as well, so its Go runtime layer becomes the room of the cgroup less a second margin,
+  the same number in every process.
+  A control with the fixed limit and the margin raised to match tells fewer kills from a larger margin;
+  the probe prints the limit, the tightest layer and what is held.
+- The first consumer's cells with a call to `Reclaim` after a refusal, the case plan 009 left unmeasured,
+  with the requests admitted beside the kills.
 - Whether the limits of the processes chase one another: each one's limit moves with the usage of the others.
 - A number of processes that changes during the run: one that starts while the others are near their limits.
 - The first consumer's configuration under bursts, 90% each asking with `CanAllocate` alone,
