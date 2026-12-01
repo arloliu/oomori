@@ -30,7 +30,8 @@ Out of scope:
 - Adopting the variant.
 - Coordination across processes.
 
-Depends on [009-pressure-level-and-reclaim.md](009-pressure-level-and-reclaim.md).
+Depends on [009-pressure-level-and-reclaim.md](009-pressure-level-and-reclaim.md),
+and comes after [011-net-calls-and-reclaim-gap.md](011-net-calls-and-reclaim-gap.md), which changes a rule of the guard.
 
 ## Steps
 

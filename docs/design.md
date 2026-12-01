@@ -1187,8 +1187,8 @@ and plan 003 implements that.
    ([measured](research/2026-11-29-calls-to-return-memory.md)).
    The owner kept 20% and 85% on 2026-11-30:
    retained growth and a free heap in pieces were measured for kills only at 20%, and a larger margin gives the earlier signal.
-   Open: a pressure level has been measured since ([report](research/2026-11-30-pressure-level-and-reclaim.md)),
-   and the owner has not yet chosen the pair again.
+   A pressure level has been measured since ([report](research/2026-11-30-pressure-level-and-reclaim.md)), at a margin of 20% only,
+   and the owner kept the pair on 2026-12-01.
 9. **The threshold for a large reservation.**
    Settled: off by default; plan 004 measured nothing that calls for it.
 10. **Resolution rules not measured on a real kernel.**
