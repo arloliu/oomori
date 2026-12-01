@@ -51,6 +51,11 @@
 # costguards the same with guards only, for a build whose control was already run
 # reclaimgap Reclaim where a call of the guard's own may have run just before: every other small object dropped,
 #            and 192 MiB dropped beside 512 MiB of pointers held all live for 100 s first
+# followholder   a process that holds 512 MiB of pointers beside one whose queue grows, in 1 GiB, under 30% of a processor
+#                and under one: the fixed GOMEMLIMIT, the same with the margin doubled, and a limit that follows the room
+# followconsumer the consumer's burst with two processes, with three, and with a third that starts 2 s in, under the same
+#                three limits, each with and without a call to Reclaim after a refusal
+# followshed     the three processes of shedding under the fixed limit and under the one that follows
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
 set -euo pipefail
@@ -128,7 +133,7 @@ one() {
 	set -e
 	after=$(oom_kills)
 	last=$(grep -E '^(SUMMARY|PROGRESS) ' <<<"$out" | tail -n 1 || true)
-	grep -E '^(P[0-9]+ )?(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT|QUEUE|SHED|CPUWIN|CHILD|SUMMARY) ' <<<"$out" |
+	grep -E '^(P[0-9]+ )?(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT|QUEUE|SHED|CPUWIN|CHILD|SUMMARY|LIMIT|FOLLOW) ' <<<"$out" |
 		grep -v '^SUMMARY ' | sed 's/^/  /' || true
 	echo "RUN $label exit=$code oom_kills=$((after - before)) killed=$([ "$after" -gt "$before" ] && echo 1 || echo 0) $last"
 	grep -E '^REJECT ' <<<"$out" | head -n 2 | sed 's/^/  /' || true
@@ -533,6 +538,65 @@ reclaimgap() {
 		-live 134217728 -shed 268435456 -size 1048576 -shed-kind small-interleaved -duration 120s
 }
 
+# follow_flags ARM: the flags of one limit of plan 010.
+# wide is the control: the fixed limit with the margin the guard has under follow, where it subtracts its margin twice.
+follow_flags() {
+	case $1 in
+	fixed) ;;
+	wide) echo "-margin 0.4" ;;
+	follow) echo "-follow" ;;
+	esac
+}
+
+# followholder: what the holder has plus the room of the cgroup is the limit less what the grower has,
+# so the limit that follows pushes the holder towards its live heap as the queue grows.
+followholder() {
+	local cpu cores arm saved=$runs
+	[ "$runs" -gt 3 ] && runs=3
+	for cpu in 30% 100%; do
+		cores=1
+		[ "$cpu" = 30% ] && cores=0.3
+		for arm in fixed wide follow; do
+			# shellcheck disable=SC2046 # the flags of the arm are words
+			many "follow holder cpu=$cpu arm=$arm" "quota:1G:$cpu" -guard query -gomemlimit 0.9 -duration 120s -cpu-window 10s \
+				-follow-cores "$cores" $(follow_flags "$arm") \
+				-spawn "workload=steady live=536870912 live-pointers=true workers=1 size=1048576 rate=5;workload=queue size=65536 rate=20 shed-step=0.1 use-level=true"
+		done
+	done
+	runs=$saved
+}
+
+followconsumer() {
+	local kind spawn arm reclaim
+	for kind in two three late; do
+		case $kind in
+		two) spawn="gogc=100;gogc=100" ;;
+		three) spawn="gogc=100;gogc=100;gogc=100" ;;
+		late) spawn="gogc=100;gogc=100;start-after=2s" ;;
+		esac
+		for arm in fixed wide follow; do
+			for reclaim in false true; do
+				# shellcheck disable=SC2046 # the flags of the arm are words
+				many "follow consumer procs=$kind arm=$arm reclaim=$reclaim" 256M -workload burst -guard query -gomemlimit 0.9 \
+					-workers 4 -size 33554432 -hold 100ms -duration 5s -follow-cores 2 -reclaim-on-reject="$reclaim" \
+					$(follow_flags "$arm") -spawn "$spawn"
+			done
+		done
+	done
+}
+
+followshed() {
+	local arm saved=$runs
+	[ "$runs" -gt 3 ] && runs=3
+	for arm in fixed follow; do
+		# shellcheck disable=SC2046 # the flags of the arm are words
+		many "follow shedding arm=$arm" quota:1G:100% -workload queue -guard query -gomemlimit 0.9 \
+			-size 65536 -shed-step 0.1 -duration 90s -use-level=true -follow-cores 1 $(follow_flags "$arm") \
+			-spawn "rate=40;rate=10;rate=5" -cpu-window 10s
+	done
+	runs=$saved
+}
+
 # consumer: the configuration of the first consumer against the same with reservations,
 # then both with the shares that the README advises for several processes.
 consumer() {
@@ -580,7 +644,7 @@ if [ "${1:-}" = -gate ]; then
 	shift
 fi
 [ $# -gt 0 ] || {
-	sed -n '7,55s/^# \?//p' "$0" >&2
+	sed -n '7,60s/^# \?//p' "$0" >&2
 	exit 2
 }
 describe
@@ -588,6 +652,7 @@ for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
+	followholder | followconsumer | followshed) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
