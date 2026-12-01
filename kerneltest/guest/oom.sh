@@ -55,6 +55,7 @@
 #                and under one: the fixed GOMEMLIMIT, the same with the margin doubled, and a limit that follows the room
 # followconsumer the consumer's burst with two processes, with three, and with a third that starts 2 s in, under the same
 #                three limits, each with and without a call to Reclaim after a refusal
+# followreserve the cells of followconsumer at the fixed limit with TryReserve
 # followshed     the three processes of shedding under the fixed limit and under the one that follows
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
@@ -542,7 +543,7 @@ reclaimgap() {
 # wide is the control: the fixed limit with the margin the guard has under follow, where it subtracts its margin twice.
 follow_flags() {
 	case $1 in
-	fixed) ;;
+	fixed | reserve) ;;
 	wide) echo "-margin 0.4" ;;
 	follow) echo "-follow" ;;
 	esac
@@ -566,23 +567,34 @@ followholder() {
 	runs=$saved
 }
 
+follow_arms="fixed wide follow"
+
 followconsumer() {
-	local kind spawn arm reclaim
+	local kind spawn arm reclaim guard
 	for kind in two three late; do
 		case $kind in
 		two) spawn="gogc=100;gogc=100" ;;
 		three) spawn="gogc=100;gogc=100;gogc=100" ;;
 		late) spawn="gogc=100;gogc=100;start-after=2s" ;;
 		esac
-		for arm in fixed wide follow; do
+		for arm in $follow_arms; do
+			guard=query
+			[ "$arm" = reserve ] && guard=enforce
 			for reclaim in false true; do
 				# shellcheck disable=SC2046 # the flags of the arm are words
-				many "follow consumer procs=$kind arm=$arm reclaim=$reclaim" 256M -workload burst -guard query -gomemlimit 0.9 \
+				many "follow consumer procs=$kind arm=$arm reclaim=$reclaim" 256M -workload burst -guard "$guard" -gomemlimit 0.9 \
 					-workers 4 -size 33554432 -hold 100ms -duration 5s -follow-cores 2 -reclaim-on-reject="$reclaim" \
 					$(follow_flags "$arm") -spawn "$spawn"
 			done
 		done
 	done
+}
+
+# followreserve: the cells of followconsumer at the fixed limit with TryReserve, the control for asking alone.
+followreserve() {
+	follow_arms=reserve
+	followconsumer
+	follow_arms="fixed wide follow"
 }
 
 followshed() {
@@ -652,7 +664,7 @@ for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
-	followholder | followconsumer | followshed) ;;
+	followholder | followconsumer | followreserve | followshed) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
