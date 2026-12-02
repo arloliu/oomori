@@ -122,6 +122,8 @@ The shares matter most to processes that only ask with `CanAllocate`:
 two of them with `GOMEMLIMIT` at 90% of the limit each were killed in about a quarter of the runs.
 A share needs the number of processes to be known before they start;
 where it is not, reserve the large allocations with `TryReserve`, which lowered the kills and did not end them.
+No setting of the guard covers requests in flight that add up to more than the container holds:
+bound, in each process, how much it asks for at once.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 Under a CPU limit of 300 millicores, ten guarded processes sampling every 100 ms
 took 7% to 9% of the quota on the target kernels,
@@ -176,6 +178,11 @@ The collection runs on the guard's goroutine, but it is a full collection of the
 over a live heap of 128 MiB rich in pointers it held the caller about 50 ms on one processor
 and 100 to 200 ms under a CPU limit of 300 millicores.
 Call it after shedding a batch, not after every dropped item.
+It is not a way to try a refused request again:
+where several goroutines, or several processes, ask for large amounts at once,
+the room `Reclaim` makes is seen by all of them.
+Two processes in 256 MiB with 4 goroutines each asking for 16 to 32 MiB, calling `Reclaim` after a refusal,
+were killed in every run when they asked with `CanAllocate` alone, and in about half the runs with `TryReserve`.
 `Reclaim` collects under `WithoutFreeOSMemory` too, which stops only the calls the guard makes by itself.
 Small objects dropped here and there among live ones leave their pages in use:
 `Reclaim` then reports no more room than before, although the runtime reuses the freed slots.

@@ -402,9 +402,14 @@ These follow from the visibility table and go into the user documentation.
   nor in 200 more with the free heap alone ([measured](research/2026-11-28-spare-memory-under-retained-growth.md)).
   A share has to be chosen before a process starts, so it needs the number of processes to be known.
   Where processes come and go, as the plugins of the first consumer do, no share can be set;
-  open question 16 is the limit that needs none.
+  a limit that follows the room needs none, and was measured and not adopted, see open question 16.
   A busy process cannot use the share of an idle one.
   By the owner's decision there is no coordination across processes: the shares are the remedy.
+  Where the requests in flight exceed what the margin covers, no setting of one guard helps
+  ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)):
+  three processes of 4 goroutines that each ask for 16 to 32 MiB at once, in 256 MiB,
+  were killed in 19 to 20 of 20 runs with any margin, with reservations and with a limit that follows the room.
+  [Plan 013](plans/013-large-requests-from-several-processes.md) looks at what a guard can still do there.
 - A mount placed after the levels were resolved.
   The mounts are checked when the levels are resolved and not again while the path stays the same.
   A mount over one file of a level is then read by a guard that reopens its files,
@@ -746,6 +751,16 @@ It is not a query: it waits, and it makes the runtime collect, so the rules of t
 - On a platform without support it returns the largest `int64` and no error, without a collection.
 
 An object dropped after the collection began can survive it (read), so the caller drops first and calls after.
+
+`Reclaim` is for a process that has shed, not a way to try a refused request again
+([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)).
+Two processes in 256 MiB whose 4 goroutines each ask for 16 to 32 MiB at once, and call `Reclaim` after a refusal,
+were killed in 20 of 20 runs when they asked with `CanAllocate` alone, and in 8 to 10 of 20 when they reserved:
+the callers that waited may pass together once the collection has made the room,
+which fits the halving by reservations and was not verified;
+what kills the rest is not known.
+Without the call the same processes were killed in 0 to 5 of 20, and admitted nearly nothing after their first requests.
+Three processes that shed by the level and then called `Reclaim` were never killed and never refused.
 
 Measured on both target kernels ([report](research/2026-11-30-pressure-level-and-reclaim.md)), with 192 MiB dropped beside 128 MiB kept in 1 GiB:
 
@@ -1256,14 +1271,13 @@ and plan 003 implements that.
     Under the steady growth [plan 009](plans/009-pressure-level-and-reclaim.md) measured, the level never skipped low;
     a burst, and other processes that fill the cgroup at once, were not measured.
 16. **A `GOMEMLIMIT` that follows the room of the container.**
-    With several processes the fixed limits add up to more than the container holds,
-    and the collector of one process does not work harder when another fills the container.
-    A limit set at each sample to the process's own usage plus the room of the cgroup would tighten only then.
-    A limit under the live heap makes the collector run back to back,
-    up to about half of the processor time, where the runtime stops it (read, the Go guide to the collector);
-    so the variant has a floor above the live heap and a breaker on the collector's processor time.
-    [Plan 010](plans/010-memory-limit-that-follows-the-container.md) measures it;
-    oomori does not set `GOMEMLIMIT`, and adopting this takes a decision of the owner.
+    Settled: not adopted, by the owner's choice ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)).
+    A limit set at each sample to the process's own usage plus the room of the cgroup, with a floor above the live heap
+    and a breaker on the collector's processor time, did not lower the kills of the first consumer's burst.
+    Beside a process that holds a large live heap it left the guard a budget of the room less two margins:
+    under 300 millicores both processes were refused for most of the run,
+    and under one processor the scope took 63% to 72% more processor time.
+    A call to `debug.SetMemoryLimit` itself took under 1 µs.
 17. **The calls for the net, and the gap before a reclaim.**
     Settled: the net backs off to 2 minutes while the room stays short,
     and `Reclaim` is held for 20 times a call only by a call that a `Reclaim` waited for, by the owner's choice;
@@ -1274,6 +1288,13 @@ and plan 003 implements that.
     At an interval of 100 ms that is a hundredth of 1 GiB in about 42 s,
     so short of room the guard calls `debug.FreeOSMemory` about every 45 s to return its own garbage.
     [Plan 012](plans/012-what-a-sample-allocates.md) measures a sampler that allocates less.
+19. **Calls that help and do not grow rarer.**
+    The gap between the guard's calls to return memory grows only while they do not help.
+    Where the room is short of the estimated garbage at nearly every sample and every call returns some,
+    the calls go on at the least gap: 24 to 25 in 120 s beside a holder of 512 MiB of pointers under one processor,
+    about 3.5 s of collector time more than the 8 calls of the same process with more room
+    ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md), under a limit that follows the room).
+    Open: no plan yet; whether it happens under a fixed limit was not measured.
 
 Plans 004 and 006 changed the rule for the Go runtime layer, and the verification of plan 003 was run again after each
 ([measured](research/2026-11-28-guard-with-spare-memory.md), [again](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).

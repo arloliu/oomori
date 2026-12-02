@@ -1,6 +1,6 @@
 # 010 — A Go memory limit that follows the room of the container
 
-- Status: todo
+- Status: done
 
 ## Goal
 
@@ -62,10 +62,10 @@ and comes after [011-net-calls-and-reclaim-gap.md](011-net-calls-and-reclaim-gap
 
 ## Steps
 
-- [ ] The variant on a branch, with its floor and its breaker, tagged as an experiment.
-- [ ] Probe parts: processes in one cgroup that grow in turn, and one that grows while another holds a large live heap.
-- [ ] The runs on 5.4 and 6.8, 20 where a kill rate is judged.
-- [ ] The report, and the owner's decision.
+- [x] The variant on a branch, with its floor and its breaker, tagged as an experiment.
+- [x] Probe parts: processes in one cgroup that grow in turn, and one that grows while another holds a large live heap.
+- [x] The runs on 5.4 and 6.8, 20 where a kill rate is judged.
+- [x] The report, and the owner's decision.
 
 ## Verification
 
@@ -78,4 +78,25 @@ Each is a measurement the report gives, on both target kernels.
 
 ## Outcome
 
-Filled in when the plan is done.
+Measured and not adopted, by the owner's choice of 2026-12-02
+([report](../research/2026-12-02-memory-limit-that-follows-the-container.md)).
+The variant lives in the probe and under its tags; the library is unchanged.
+
+- The limit that follows did not lower the kills of the first consumer's burst:
+  2 to 4 of 20 against 2 to 5 with two processes, and 20 of 20 with three under either limit.
+- Beside a process that holds a large live heap the guard's budget became the room less two margins.
+  Under 300 millicores both processes were refused for most of the run;
+  under one processor the scope took 63% to 72% more processor time, from the guard's own calls to return memory.
+- A call to `debug.SetMemoryLimit` took under 1 µs.
+
+How it differs from the plan:
+
+- The arm with a share of the limit for each process was not run, and the variant was run with its margin subtracted only.
+- Whether the collector's own limit on its processor time holds under a quota is not answered:
+  `GOMAXPROCS` was not kept in the result files.
+- A control that reserves was added to the consumer's cells.
+
+Found and left to [plan 013](013-large-requests-from-several-processes.md):
+a call to `Reclaim` after a refusal does not keep the first consumer's burst alive.
+Asking alone every run was killed, and reserving 8 to 10 of 20 with two processes;
+without the call the burst lives by admitting nearly nothing after its first requests.
