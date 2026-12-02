@@ -149,31 +149,6 @@ func TestReclaimInsideTheGapDoesNotCollectAndIsMadeUpOnce(t *testing.T) {
 	assert.False(t, requested(g), "the call is made up once")
 }
 
-func TestReclaimIsNotHeldByACallOfTheGuardsOwn(t *testing.T) {
-	t.Parallel()
-	h, g := reclaimGuard(t)
-	g.mu.Lock()
-	// The guard's own call took a second and ended now: its own gap is 20 s.
-	g.lastFree, g.lastCall = h.clock.now(), time.Second
-	g.mu.Unlock()
-
-	// Inside one interval of any call nothing is collected.
-	h.clock.advance(40 * time.Millisecond)
-	got, err := g.Reclaim(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, Reclaimed{Available: 100, RetryAfter: 60 * time.Millisecond}, got)
-
-	h.clock.advance(60 * time.Millisecond)
-	require.NoError(t, g.sample())
-	g.seams.freeOS = func() { h.clock.advance(time.Second) }
-	p := reclaim(t, g)
-	call(t, h, g, 0)
-	require.NoError(t, g.sample())
-	got = p.wait(t)
-	assert.True(t, got.Collected)
-	assert.Equal(t, 20*time.Second, got.RetryAfter, "the call it waited for holds the next back")
-}
-
 func TestReclaimDuringACollectionIsOwedAnother(t *testing.T) {
 	t.Parallel()
 	h, g := reclaimGuard(t)

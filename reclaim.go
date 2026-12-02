@@ -22,8 +22,7 @@ type Reclaimed struct {
 // and the call returns once a sample taken after the collection is published.
 // Callers that ask before the collection begins share it.
 // The guard collects no sooner than one interval after its last collection ended,
-// nor than 20 times as long as the last collection a Reclaim waited for took.
-// A collection the guard made on its own holds this call back for one interval and no longer.
+// nor than 20 times as long as that one took.
 // A call inside that time, or while a collection runs, does not collect:
 // it returns at once with Collected false and the time to wait,
 // and the guard collects once on its own when the time is over.
@@ -66,7 +65,6 @@ func (g *guard) Reclaim(ctx context.Context) (Reclaimed, error) {
 	if !g.freeing {
 		g.startFree(false)
 	}
-	g.freeAsked = true
 	if err := g.waitCollected(ctx, g.freeCalls.Load()+1); err != nil {
 		return Reclaimed{}, err
 	}
@@ -111,29 +109,22 @@ func (g *guard) waitCollected(ctx context.Context, want uint64) error {
 	return nil
 }
 
-// leastGap is the least time from the end of a call that Reclaim waited for to the next that is asked for:
-// one interval, and at least callGapFactor times that call.
+// leastGap is the least time from the end of one call to return memory to a call that was asked for:
+// one interval, and at least callGapFactor times the last call.
 // The longer gap after calls that did not help spaces the guard's own calls only.
 // The caller holds mu.
 func (g *guard) leastGap() time.Duration {
-	return max(g.cfg.interval, callGapFactor*g.askedCall)
+	return max(g.cfg.interval, callGapFactor*g.lastCall)
 }
 
-// untilFree is how long until a call that is asked for can begin, and 0 when it can:
-// one interval after the last call ended, whoever asked for it, and leastGap after the last that Reclaim waited for.
-// A call the guard made on its own does not hold Reclaim back for longer: what the caller dropped may be newer than it.
+// untilFree is how long until leastGap has passed since the last call ended, and 0 when it has.
 // The caller holds mu.
 func (g *guard) untilFree() time.Duration {
-	now := g.seams.clock.now()
-	var wait time.Duration
-	if !g.lastFree.IsZero() {
-		wait = g.cfg.interval - now.Sub(g.lastFree)
-	}
-	if !g.lastAsked.IsZero() {
-		wait = max(wait, g.leastGap()-now.Sub(g.lastAsked))
+	if g.lastFree.IsZero() {
+		return 0
 	}
 
-	return max(wait, 0)
+	return max(g.leastGap()-g.seams.clock.now().Sub(g.lastFree), 0)
 }
 
 // watchOwed makes the call a Reclaim was refused, once leastGap has passed and no call is asked for.
@@ -141,6 +132,5 @@ func (g *guard) untilFree() time.Duration {
 func (g *guard) watchOwed() {
 	if g.owed && !g.freeing && g.seams.freeOS != nil && g.untilFree() == 0 {
 		g.startFree(false)
-		g.freeAsked = true
 	}
 }

@@ -60,17 +60,12 @@ func (g *guard) freeLoop() {
 // freeGap returns to 0 then, and the gap doubles, up to maxFreeGap, when not.
 // What the runtime released is no measure: it also rises when the heap grows into memory not yet backed.
 // A call the net asked for that did not help doubles from at least netAge, which takes the gap to maxFreeGap at once.
-// Any call the net asked for doubles netGap, from netAge up to maxNetGap, helped or not:
-// in 1 GiB the garbage of the guard's own samples at an interval of 100 ms reaches a hundredth of the total
-// within a minute (measured), and watchRoom returns netGap to 0 once the room is no longer short.
-// A failed read of the runtime leaves freeGap and netGap as they were.
+// A failed read of the runtime leaves freeGap as it was.
 // A call that Reclaim asked for is judged like any other.
 func (g *guard) freeOnce() {
 	g.mu.Lock()
 	// What is dropped from here on may survive the collection, so a Reclaim from here on is owed another.
 	g.freeRunning, g.owed = true, false
-	asked := g.freeAsked
-	g.freeAsked = false
 	g.mu.Unlock()
 	before, errBefore := g.readFreeRuntime()
 	start := g.seams.clock.now()
@@ -81,13 +76,7 @@ func (g *guard) freeOnce() {
 	g.freeing, g.freeRunning, g.lastFree, g.lastCall = false, false, end, end.Sub(start)
 	g.freeAfter = g.started
 	g.freeCalls.Add(1)
-	if asked {
-		g.lastAsked, g.askedCall = end, end.Sub(start)
-	}
 	if errBefore == nil && errAfter == nil {
-		if g.freeNet {
-			g.netGap = min(2*max(g.netGap, netAge), maxNetGap)
-		}
 		if cgroup.Sub(before.used(), after.used()) >= g.last.total/100 {
 			g.freeGap = 0
 			g.freeHelped.Add(1)
