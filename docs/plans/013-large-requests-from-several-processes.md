@@ -61,6 +61,29 @@ for one that only asks it is what every other caller has, its own process's incl
 Predicted: no kill in 20 runs where the figure is under 1, and kills where it is above.
 A kill in a cell under 1 means the rule of the design, and the advice given to the first consumer from it, is wrong.
 
+### Second round
+
+Written after the cells above ran and before the cells `pairheld` and `pairheldlong`.
+The cells of 1 caller of 32 MiB and of 4 callers of 8 MiB and of 2 MiB were never refused:
+the pair had at most 64 MiB in flight in a cgroup of 256 MiB, so no kill there says nothing of the rule.
+The reserving pair of 2 callers of 32 MiB was refused in every run and killed in none of 40,
+against the prediction; a request is between half its largest size and all of it,
+so that pair is at 1.25 of the margin at the worst and at 0.94 on average.
+
+A third process now keeps 96 MiB live, so that the pair of 4 callers of 8 MiB is refused.
+
+| Cell beside the third process | In flight elsewhere, of the margin: at the worst, on average | Predicted |
+|---|---|---|
+| 4 callers of 8 MiB, reserving | 0.63, 0.47 | no kill in 20 runs of 5 s and none in 5 runs of 180 s |
+| 4 callers of 8 MiB, asking alone | 1.1, 0.82 | not predicted |
+| 2 callers of 32 MiB, either | 1.25 and 1.9, 0.94 and 1.4 | not predicted |
+| 4 callers of 32 MiB, either | 2.5 and 4.4, 1.9 and 3.3 | killed; the control |
+
+The first row counts as a test only where both processes of the pair were refused in a run
+and the least room at an admission was under 70 MiB.
+If the control is not killed the cells test nothing.
+The reserving pair of 2 callers of 32 MiB without the third process also runs for 180 s, 5 times, not predicted.
+
 ## Verification
 
 Each is a measurement the report gives, on both target kernels.
