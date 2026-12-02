@@ -60,6 +60,7 @@
 # reclaimtrace   reclaimpair with a line at each admission and each return of Reclaim
 # pairsizes      the traced pair with 2 and 1 callers in a process, and with requests of a quarter and a sixteenth
 # pairlong       the traced pair without Reclaim for 180 s
+# pairpause      pairlong with the line each process prints every second, which counts its collections and the guard's calls
 # pairheld       the traced pair beside a process that keeps 96 MiB live, with 4 callers of 8 MiB, 2 of 32 MiB and 4 of 32 MiB
 # pairheldlong   for 180 s: the reserving pair of 4 callers of 8 MiB beside that process, and of 2 callers of 32 MiB alone
 # reclaimone     one process with 8 callers that calls Reclaim after a refusal, asking alone and reserving
@@ -141,7 +142,7 @@ one() {
 	set -e
 	after=$(oom_kills)
 	last=$(grep -E '^(SUMMARY|PROGRESS) ' <<<"$out" | tail -n 1 || true)
-	grep -E '^(P[0-9]+ )?(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT|QUEUE|SHED|CPUWIN|CHILD|SUMMARY|LIMIT|FOLLOW|ADMIT|RECLAIM) ' <<<"$out" |
+	grep -E '^(P[0-9]+ )?(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT|QUEUE|SHED|CPUWIN|CHILD|SUMMARY|LIMIT|FOLLOW|ADMIT|RECLAIM'"$keep_more"') ' <<<"$out" |
 		grep -v '^SUMMARY ' | sed 's/^/  /' || true
 	if [ "$after" -gt "$before" ]; then
 		# The kernel's report of the last kill: what the cgroup used, and what the killed task held.
@@ -588,6 +589,8 @@ pair_trace=false
 pair_reclaims="false true"
 pair_label=""
 pair_holder=""
+# keep_more names further lines of the probe to keep, each behind a bar.
+keep_more=""
 
 followconsumer() {
 	local kind spawn arm reclaim guard
@@ -734,6 +737,13 @@ pairheldlong() {
 	runs=$saved
 }
 
+# pairpause: pairlong with the progress lines kept: what a process had collected, and its guard had called, when a pause ended.
+pairpause() {
+	keep_more="|PROGRESS"
+	pairlong
+	keep_more=""
+}
+
 # reclaimone: one process with the callers of the pair, 8 of them, that calls Reclaim after a refusal:
 # whether the kills of the pair need a second process.
 reclaimone() {
@@ -811,7 +821,7 @@ for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
-	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | pairsizes | pairlong | pairheld | pairheldlong | followshed) ;;
+	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | pairsizes | pairlong | pairheld | pairheldlong | pairpause | followshed) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
