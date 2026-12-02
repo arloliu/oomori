@@ -56,6 +56,7 @@
 # followconsumer the consumer's burst with two processes, with three, and with a third that starts 2 s in, under the same
 #                three limits, each with and without a call to Reclaim after a refusal
 # followreserve the cells of followconsumer at the fixed limit with TryReserve
+# reclaimpair    the two processes of followconsumer at the fixed limit, asking alone and reserving
 # followshed     the three processes of shedding under the fixed limit and under the one that follows
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
@@ -568,10 +569,11 @@ followholder() {
 }
 
 follow_arms="fixed wide follow"
+follow_kinds="two three late"
 
 followconsumer() {
 	local kind spawn arm reclaim guard
-	for kind in two three late; do
+	for kind in $follow_kinds; do
 		case $kind in
 		two) spawn="gogc=100;gogc=100" ;;
 		three) spawn="gogc=100;gogc=100;gogc=100" ;;
@@ -595,6 +597,16 @@ followreserve() {
 	follow_arms=reserve
 	followconsumer
 	follow_arms="fixed wide follow"
+}
+
+# reclaimpair: the two processes of followconsumer at the fixed limit, asking alone and reserving,
+# each with and without a call to Reclaim after a refusal.
+reclaimpair() {
+	follow_arms="fixed reserve"
+	follow_kinds=two
+	followconsumer
+	follow_arms="fixed wide follow"
+	follow_kinds="two three late"
 }
 
 followshed() {
@@ -664,7 +676,7 @@ for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
-	followholder | followconsumer | followreserve | followshed) ;;
+	followholder | followconsumer | followreserve | reclaimpair | followshed) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
