@@ -32,6 +32,8 @@ and comes after [010-memory-limit-that-follows-the-container.md](010-memory-limi
 - [ ] A profile of the allocations of one sample, on Linux with three levels.
 - [ ] The sampler with its buffers reused.
 - [ ] The benchmark, and the normal case of the cost cells for 600 s on both target kernels.
+- [ ] The cell `pairpause` of plan 013 with that sampler: how long two processes that are refused everything pause,
+      since a guard's own call ended each pause and the garbage of the samples may be what brought it.
 - [ ] The design and the report.
 
 ## Verification

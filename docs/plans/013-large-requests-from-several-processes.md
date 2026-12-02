@@ -1,6 +1,6 @@
 # 013 — Large requests made at once by several processes
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -33,13 +33,15 @@ Depends on [010-memory-limit-that-follows-the-container.md](010-memory-limit-tha
 
 ## Steps
 
-- [ ] The pair that asks alone and calls `Reclaim`, 20 runs, on the library before plan 011:
+- [x] The pair that asks alone and calls `Reclaim`, 20 runs, on the library before plan 011:
       whether the change to what holds `Reclaim` back matters to these kills.
-- [ ] The probe prints, at each admission and at the end, what a process holds, has reserved and reads of the cgroup.
-- [ ] The pair that reserves and calls `Reclaim`, 20 runs, with those lines.
-- [ ] The burst for 60 s, asking alone and reserving, with and without `Reclaim`.
-- [ ] The burst with requests of a quarter and a sixteenth of the size, and with 1 and 2 callers in a process.
-- [ ] The report; the design and the README.
+- [x] The probe prints, at each admission, what a process has reserved and reads of the cgroup.
+- [x] The pair that reserves and calls `Reclaim`, 20 runs, with those lines.
+- [x] The burst for 180 s, asking alone and reserving, without `Reclaim`;
+      with `Reclaim` the pair is killed inside 5 s, so that arm was not run longer.
+- [x] The burst with requests of a quarter and a sixteenth of the size, and with 1 and 2 callers in a process.
+- [x] The same beside a third process that holds memory, added when the smaller requests were never refused.
+- [x] The report; the design and the README.
 
 ## Predictions
 
@@ -94,4 +96,19 @@ Each is a measurement the report gives, on both target kernels.
 
 ## Outcome
 
-Filled in when the plan is done.
+[Report](../research/2026-12-03-large-requests-from-several-processes.md).
+
+- The reserving pair is killed across processes:
+  each guard keeps its own process within its budget, and both read the same room.
+  One process that reserves, with the same 8 goroutines, was not killed.
+- The rule of the design held where it was tested:
+  with at most 0.63 of the margin in flight in the other process the reserving pair was refused and not killed,
+  in 80 runs of 5 s and 20 of 180 s.
+  Of the first round's predictions, the three cells under the margin were never refused and tested nothing,
+  and the reserving pair at 1.25 of the margin, predicted killed, was not.
+  The second round's prediction held; its control was killed at the start of every run, not in the steady state.
+- The pair at 2.5 of the margin without `Reclaim` was killed in 39 of 40 runs of 180 s,
+  mostly when a guard's own call ended a pause in which both processes were refused everything.
+- The change of plan 011 does not matter to these kills.
+- The design names the bound a program keeps, and open question 20, what is admitted when the room opens;
+  the README gives the bound.

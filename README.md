@@ -121,9 +121,17 @@ a busy process cannot borrow the share of an idle one.
 The shares matter most to processes that only ask with `CanAllocate`:
 two of them with `GOMEMLIMIT` at 90% of the limit each were killed in about a quarter of the runs.
 A share needs the number of processes to be known before they start;
-where it is not, reserve the large allocations with `TryReserve`, which lowered the kills and did not end them.
-No setting of the guard covers requests in flight that add up to more than the container holds:
-bound, in each process, how much it asks for at once.
+where it is not, reserve the large allocations with `TryReserve`,
+and bound, in each process, how much it can admit within one interval of the guard;
+for requests that are written and dropped within that time, that is what it has in flight at once.
+A reservation bounds one process, not the sum:
+two processes that reserve each admit up to their own budget against the same room.
+What the other processes can admit within one interval has to stay under the safety margin;
+by that rule, with N processes, each keeps to the margin divided by N − 1.
+Two reserving processes whose requests in flight came to 0.63 of the margin were refused and never killed,
+over an hour at the margin;
+with 2.5 times the margin 19 of 20 runs of 3 minutes were killed.
+No setting of the guard covers requests in flight above that.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 Under a CPU limit of 300 millicores, ten guarded processes sampling every 100 ms
 took 7% to 9% of the quota on the target kernels,

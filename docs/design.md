@@ -409,7 +409,22 @@ These follow from the visibility table and go into the user documentation.
   ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)):
   three processes of 4 goroutines that each ask for 16 to 32 MiB at once, in 256 MiB,
   were killed in 19 to 20 of 20 runs with any margin, with reservations and with a limit that follows the room.
-  [Plan 013](plans/013-large-requests-from-several-processes.md) looks at what a guard can still do there.
+  Two such processes that reserve are killed across processes
+  ([measured](research/2026-12-03-large-requests-from-several-processes.md)):
+  each guard kept its own process within its budget, and both read the same room.
+  In one kill the two had admitted 74 and 75 MiB within 12 ms, each under a budget of 79 MiB, against a room of 131 MiB.
+  One process that reserves, with the 8 goroutines of the two, was not killed in 40 runs.
+  The rule above held where it was tested.
+  With at most 0.63 of the margin in flight in the other process,
+  the reserving pair was refused in every run and not killed,
+  in 80 runs of 5 s and in 20 of 180 s;
+  with 1.25 at the worst and 0.94 on average, in none of the 120 runs of 5 s in which it went on admitting
+  and in none of 10 of 180 s;
+  with 2.5, in 19 of 20 runs of 180 s.
+  A pair above the margin that does not call `Reclaim` pauses and is killed when the room opens:
+  see open question 20.
+  So the program bounds what each process can admit within an interval:
+  over the other processes it has to add up to less than the margin.
 - A mount placed after the levels were resolved.
   The mounts are checked when the levels are resolved and not again while the path stays the same.
   A mount over one file of a level is then read by a guard that reopens its files,
@@ -755,11 +770,14 @@ An object dropped after the collection began can survive it (read), so the calle
 `Reclaim` is for a process that has shed, not a way to try a refused request again
 ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)).
 Two processes in 256 MiB whose 4 goroutines each ask for 16 to 32 MiB at once, and call `Reclaim` after a refusal,
-were killed in 20 of 20 runs when they asked with `CanAllocate` alone, and in 8 to 10 of 20 when they reserved:
-the callers that waited may pass together once the collection has made the room,
-which fits the halving by reservations and was not verified;
-what kills the rest is not known.
-Without the call the same processes were killed in 0 to 5 of 20, and admitted nearly nothing after their first requests.
+were killed in 20 of 20 runs when they asked with `CanAllocate` alone, and in 5 to 11 of 20 when they reserved.
+Each guard kept its own process within its budget, and the two together admitted more than the room both had read:
+in 14 of 21 kills that shows in the 50 ms before the last admission
+([measured](research/2026-12-03-large-requests-from-several-processes.md)).
+One process that reserves, with the same 8 goroutines, was not killed in 40 runs.
+Without the call the same processes were killed in 0 to 8 of 20 runs of 5 s,
+admitting nearly nothing after their first requests,
+and in 39 of 40 runs of 180 s; see open question 20.
 Three processes that shed by the level and then called `Reclaim` were never killed and never refused.
 
 Measured on both target kernels ([report](research/2026-11-30-pressure-level-and-reclaim.md)), with 192 MiB dropped beside 128 MiB kept in 1 GiB:
@@ -1288,13 +1306,33 @@ and plan 003 implements that.
     At an interval of 100 ms that is a hundredth of 1 GiB in about 42 s,
     so short of room the guard calls `debug.FreeOSMemory` about every 45 s to return its own garbage.
     [Plan 012](plans/012-what-a-sample-allocates.md) measures a sampler that allocates less.
+    Two processes that had filled the cgroup and were refused every request paused for 6 to 33 s,
+    and a guard's own call, which returned the buffers of its process, ended each pause
+    ([measured](research/2026-12-03-large-requests-from-several-processes.md));
+    whether the garbage of the samples is what brought that call was not isolated,
+    so plan 012 measures the length of that pause as well.
 19. **Calls that help and do not grow rarer.**
     The gap between the guard's calls to return memory grows only while they do not help.
     Where the room is short of the estimated garbage at nearly every sample and every call returns some,
     the calls go on at the least gap: 24 to 25 in 120 s beside a holder of 512 MiB of pointers under one processor,
     about 3.5 s of collector time more than the 8 calls of the same process with more room
     ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md), under a limit that follows the room).
-    Open: no plan yet; whether it happens under a fixed limit was not measured.
+    Under the fixed limit, two processes that reserve and are refused at the margin made 760 to 856 calls each in 180 s,
+    4 to 5 a second, every one of which returned memory,
+    for 0.6 to 1.5 s of collector time in a process
+    ([measured](research/2026-12-03-large-requests-from-several-processes.md)).
+    Open: no plan yet.
+20. **What is admitted when the room opens.**
+    Two processes whose requests in flight come to 2.5 times the margin, and that do not call `Reclaim`,
+    fill the cgroup with their first requests, are refused everything for 6 to 33 s, and are then let through together:
+    when a guard's call ended a pause, 3 to 14 requests, 79 to 323 MiB, were admitted within 200 ms.
+    39 of 40 runs of 180 s were killed, 22 of them within 2 s of the end of a pause
+    ([measured](research/2026-12-03-large-requests-from-several-processes.md)).
+    A call to `Reclaim` after a refusal does the same more often.
+    Reservations bound it within one process and not across processes.
+    Open: no plan yet.
+    Admitting only a part of newly opened room at first would need no coordination;
+    it was not tried, and the bound on what a process has in flight covers the case without it.
 
 Plans 004 and 006 changed the rule for the Go runtime layer, and the verification of plan 003 was run again after each
 ([measured](research/2026-11-28-guard-with-spare-memory.md), [again](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).
