@@ -151,7 +151,7 @@ type reclaimer struct {
 }
 
 // afterReject calls Reclaim, unless another worker is in it or the time it gave has not passed.
-func (r *reclaimer) afterReject(g oomori.Guard, limit time.Duration) {
+func (r *reclaimer) afterReject(g oomori.Guard, limit time.Duration, traced bool) {
 	if !r.mu.TryLock() {
 		return
 	}
@@ -169,5 +169,26 @@ func (r *reclaimer) afterReject(g oomori.Guard, limit time.Duration) {
 	if got.Collected {
 		r.collected.Add(1)
 	}
+	if traced {
+		trace(g, "RECLAIM", fmt.Sprintf("collected=%t retry_ms=%d", got.Collected, got.RetryAfter.Milliseconds()))
+	}
 	r.at = time.Now().Add(got.RetryAfter)
+}
+
+// trace prints one line of what the guard reads now: the wall clock, the budget, what is held in reservations,
+// the tightest term, the room of the tightest cgroup level and what the runtime holds from the system.
+// The clock orders the lines of two processes, and gives the time of the last admission before a kill.
+func trace(g oomori.Guard, what, more string) {
+	s := g.Stats()
+	room, used := int64(math.MaxInt64), int64(0)
+	for _, lv := range s.Levels {
+		if r := int64(lv.Limit) - int64(lv.WorkingSet); lv.Limited && r < room { //nolint:gosec // memory sizes
+			room, used = r, int64(lv.WorkingSet) //nolint:gosec // a memory size
+		}
+	}
+	rt := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	metrics.Read(rt)
+	own := int64(rt[0].Value.Uint64() - rt[1].Value.Uint64()) //nolint:gosec // a memory size
+	fmt.Printf("%s unix_ms=%d %s budget=%d held=%d tightest=%q room=%d used=%d own=%d\n",
+		what, time.Now().UnixMilli(), more, s.Budget, s.Held, s.Tightest, room, used, own)
 }

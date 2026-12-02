@@ -82,6 +82,7 @@ type options struct {
 	followBreaker      float64
 	followCores        float64
 	reclaimOnReject    bool
+	trace              bool
 	startAfter         time.Duration
 }
 
@@ -127,6 +128,7 @@ func main() {
 	flag.Float64Var(&o.followBreaker, "follow-breaker", 0.25, "with -follow, the collector's share of -follow-cores over 5 s above which the fixed limit comes back for 5 s; 0 never")
 	flag.Float64Var(&o.followCores, "follow-cores", 1, "with -follow, the processors the cgroup may use, which the breaker measures against")
 	flag.BoolVar(&o.reclaimOnReject, "reclaim-on-reject", false, "after a rejection, call Reclaim, no sooner than it said")
+	flag.BoolVar(&o.trace, "trace", false, "print a line at each admission and each return of Reclaim, with what the guard read")
 	flag.DurationVar(&o.startAfter, "start-after", 0, "wait this long before anything else, and run that much shorter")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()

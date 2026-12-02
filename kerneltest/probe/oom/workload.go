@@ -203,7 +203,7 @@ func (w *workload) one(size int64) {
 			w.printReject(size, err)
 			w.freeOnReject()
 			if w.o.reclaimOnReject {
-				w.reclaim.afterReject(w.g, w.o.duration)
+				w.reclaim.afterReject(w.g, w.o.duration, w.o.trace)
 			}
 			if w.o.guard != "shadow" {
 				time.Sleep(w.o.backoff)
@@ -214,6 +214,9 @@ func (w *workload) one(size int64) {
 	}
 	if admitted {
 		w.admitted.Add(1)
+		if w.o.trace && w.g != nil {
+			trace(w.g, "ADMIT", fmt.Sprintf("size=%d", size))
+		}
 	}
 	judge := w.o.guard == "shadow" && !admitted
 	var before int64

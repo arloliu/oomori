@@ -57,6 +57,8 @@
 #                three limits, each with and without a call to Reclaim after a refusal
 # followreserve the cells of followconsumer at the fixed limit with TryReserve
 # reclaimpair    the two processes of followconsumer at the fixed limit, asking alone and reserving
+# reclaimtrace   reclaimpair with a line at each admission and each return of Reclaim
+# reclaimone     one process with 8 callers that calls Reclaim after a refusal, asking alone and reserving
 # followshed     the three processes of shedding under the fixed limit and under the one that follows
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
@@ -135,8 +137,13 @@ one() {
 	set -e
 	after=$(oom_kills)
 	last=$(grep -E '^(SUMMARY|PROGRESS) ' <<<"$out" | tail -n 1 || true)
-	grep -E '^(P[0-9]+ )?(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT|QUEUE|SHED|CPUWIN|CHILD|SUMMARY|LIMIT|FOLLOW) ' <<<"$out" |
+	grep -E '^(P[0-9]+ )?(CACHE|EXITS|UNWRITTEN|GOMEMLIMIT|FRAG|DROP|CPUSTAT|QUEUE|SHED|CPUWIN|CHILD|SUMMARY|LIMIT|FOLLOW|ADMIT|RECLAIM) ' <<<"$out" |
 		grep -v '^SUMMARY ' | sed 's/^/  /' || true
+	if [ "$after" -gt "$before" ]; then
+		# The kernel's report of the last kill: what the cgroup used, and what the killed task held.
+		dmesg | awk '/invoked oom-killer/ { n = 0 } { l[n++] = $0 } END { for (i = 0; i < n; i++) print l[i] }' |
+			grep -E 'memory: usage|oom-kill:|Killed process|[[:space:]]oom$' | sed 's/^/  KERNEL /' || true
+	fi
 	echo "RUN $label exit=$code oom_kills=$((after - before)) killed=$([ "$after" -gt "$before" ] && echo 1 || echo 0) $last"
 	grep -E '^REJECT ' <<<"$out" | head -n 2 | sed 's/^/  /' || true
 }
@@ -570,6 +577,10 @@ followholder() {
 
 follow_arms="fixed wide follow"
 follow_kinds="two three late"
+pair_workers=4
+pair_size=33554432
+pair_duration=5s
+pair_trace=false
 
 followconsumer() {
 	local kind spawn arm reclaim guard
@@ -585,7 +596,8 @@ followconsumer() {
 			for reclaim in false true; do
 				# shellcheck disable=SC2046 # the flags of the arm are words
 				many "follow consumer procs=$kind arm=$arm reclaim=$reclaim" 256M -workload burst -guard "$guard" -gomemlimit 0.9 \
-					-workers 4 -size 33554432 -hold 100ms -duration 5s -follow-cores 2 -reclaim-on-reject="$reclaim" \
+					-workers "$pair_workers" -size "$pair_size" -hold 100ms -duration "$pair_duration" -follow-cores 2 \
+					-reclaim-on-reject="$reclaim" -trace="$pair_trace" \
 					$(follow_flags "$arm") -spawn "$spawn"
 			done
 		done
@@ -607,6 +619,23 @@ reclaimpair() {
 	followconsumer
 	follow_arms="fixed wide follow"
 	follow_kinds="two three late"
+}
+
+# reclaimtrace: reclaimpair with a line at each admission and each return of Reclaim.
+reclaimtrace() {
+	pair_trace=true
+	reclaimpair
+	pair_trace=false
+}
+
+# reclaimone: one process with the callers of the pair, 8 of them, that calls Reclaim after a refusal:
+# whether the kills of the pair need a second process.
+reclaimone() {
+	local guard
+	for guard in query enforce; do
+		many "reclaim one workers=8 guard=$guard reclaim=true" 256M -workload burst -guard "$guard" -gomemlimit 0.9 \
+			-workers 8 -size 33554432 -hold 100ms -duration 5s -reclaim-on-reject=true -trace=true
+	done
 }
 
 followshed() {
@@ -676,7 +705,7 @@ for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
-	followholder | followconsumer | followreserve | reclaimpair | followshed) ;;
+	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | followshed) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
