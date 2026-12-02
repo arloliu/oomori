@@ -25,7 +25,7 @@ var ErrNotMember = errors.New("the process is not in the cgroup its level was re
 //     or ErrNotMember for cgroup v1 when the process's own level no longer holds the process;
 //     a failed read is never taken as "no limit"
 func (r *Resolution) Read() ([]Reading, error) {
-	var readings []Reading
+	readings := make([]Reading, 0, len(r.Levels))
 	for _, lv := range r.Levels {
 		if !lv.Memory {
 			continue

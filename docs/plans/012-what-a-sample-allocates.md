@@ -1,6 +1,6 @@
 # 012 — What a sample allocates
 
-- Status: todo
+- Status: wip
 
 ## Goal
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"sync"
 )
 
 // The most that is read from each file, in bytes.
@@ -43,6 +44,55 @@ func readBounded(r io.Reader, limit int) (string, error) {
 	}
 
 	return string(data), nil
+}
+
+// scratch holds the buffers that the files of every sample are read into:
+// a sample that allocated what it read left about 25 KiB of garbage, and the guard returns memory by the garbage it estimates.
+var scratch = sync.Pool{New: func() any {
+	b := make([]byte, 0, 4096)
+
+	return &b
+}}
+
+var newline = []byte("\n")
+
+// WithText reads everything r holds into a buffer that is used again and calls parse with it.
+// The text is valid only until parse returns, so parse copies what it keeps.
+//
+// Returns:
+//   - error: a failed read, errTooLarge when r holds more than limit bytes, or what parse returned
+func WithText(r io.Reader, limit int, parse func(text []byte) error) error {
+	p, _ := scratch.Get().(*[]byte)
+	defer scratch.Put(p)
+	b := (*p)[:0]
+	for {
+		if len(b) > limit {
+			*p = b
+
+			return fmt.Errorf("%w of %d bytes", errTooLarge, limit)
+		}
+		if len(b) == cap(b) {
+			b = append(b, 0)[:len(b)]
+		}
+		n, err := r.Read(b[len(b):min(cap(b), limit+1)])
+		b = b[:len(b)+n]
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			*p = b
+
+			return err
+		}
+	}
+	*p = b
+
+	return parse(b)
+}
+
+// number parses a whole number in base 10; a number of the kernel fits the buffer the conversion has on the stack.
+func number(text []byte) (uint64, error) {
+	return strconv.ParseUint(string(text), 10, 64)
 }
 
 // mountID parses a mount ID as mountinfo and fdinfo write it.

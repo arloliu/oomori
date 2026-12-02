@@ -1,13 +1,12 @@
 package oomori
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/arloliu/oomori/internal/cgroup"
 )
@@ -33,43 +32,45 @@ type meminfo struct {
 //   - error: one of the two lines missing or there twice, a value that is not a number,
 //     a unit other than kB, or a file larger than the bound
 func parseMeminfo(r io.Reader) (meminfo, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxMeminfo+1))
+	keys := [2]string{"MemTotal", "MemAvailable"}
+	var values [2]uint64
+	var found [2]bool
+	err := cgroup.WithText(r, maxMeminfo, func(text []byte) error {
+		for line := range bytes.SplitSeq(text, []byte("\n")) {
+			key, rest, _ := bytes.Cut(line, []byte(":"))
+			i := 0
+			for i < len(keys) && keys[i] != string(key) {
+				i++
+			}
+			if i == len(keys) {
+				continue
+			}
+			if found[i] {
+				return fmt.Errorf("%s is there twice", key)
+			}
+			f := bytes.Fields(rest)
+			if len(f) != 2 || string(f[1]) != "kB" {
+				return fmt.Errorf("line %q is not a number of kB", line)
+			}
+			v, err := strconv.ParseUint(string(f[0]), 10, 64)
+			if err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			values[i], found[i] = v, true
+		}
+		for i, ok := range found {
+			if !ok {
+				return errors.New("no " + keys[i])
+			}
+		}
+
+		return nil
+	})
 	if err != nil {
 		return meminfo{}, fmt.Errorf("/proc/meminfo: %w", err)
 	}
-	if len(data) > maxMeminfo {
-		return meminfo{}, fmt.Errorf("/proc/meminfo: larger than the bound of %d bytes", maxMeminfo)
-	}
 
-	var mi meminfo
-	keys := []string{"MemTotal", "MemAvailable"}
-	values := []*uint64{&mi.totalKB, &mi.availableKB}
-	found := make([]bool, len(keys))
-	for line := range strings.SplitSeq(string(data), "\n") {
-		key, rest, _ := strings.Cut(line, ":")
-		i := slices.Index(keys, key)
-		if i < 0 {
-			continue
-		}
-		if found[i] {
-			return meminfo{}, fmt.Errorf("/proc/meminfo: %s is there twice", key)
-		}
-		f := strings.Fields(rest)
-		if len(f) != 2 || f[1] != "kB" {
-			return meminfo{}, fmt.Errorf("/proc/meminfo: line %q is not a number of kB", line)
-		}
-		if *values[i], err = strconv.ParseUint(f[0], 10, 64); err != nil {
-			return meminfo{}, fmt.Errorf("/proc/meminfo: %s: %w", key, err)
-		}
-		found[i] = true
-	}
-	for i, ok := range found {
-		if !ok {
-			return meminfo{}, errors.New("/proc/meminfo: no " + keys[i])
-		}
-	}
-
-	return mi, nil
+	return meminfo{totalKB: values[0], availableKB: values[1]}, nil
 }
 
 // bytes converts the two values to bytes.

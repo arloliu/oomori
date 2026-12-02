@@ -227,7 +227,7 @@ func levelPath(want []string, k int) string {
 func candidates(version int, want []string, mounts []Mount) []walked {
 	var walks []walked
 	for _, m := range mounts {
-		if version == 1 && (m.FSType != "cgroup" || !hasName(m.Options, "memory")) {
+		if version == 1 && (m.FSType != "cgroup" || !hasName([]byte(m.Options), "memory")) {
 			continue
 		}
 		if version == 2 && m.FSType != "cgroup2" {
