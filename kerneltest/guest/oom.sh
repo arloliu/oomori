@@ -58,6 +58,8 @@
 # followreserve the cells of followconsumer at the fixed limit with TryReserve
 # reclaimpair    the two processes of followconsumer at the fixed limit, asking alone and reserving
 # reclaimtrace   reclaimpair with a line at each admission and each return of Reclaim
+# pairsizes      the traced pair with 2 and 1 callers in a process, and with requests of a quarter and a sixteenth
+# pairlong       the traced pair without Reclaim for 180 s
 # reclaimone     one process with 8 callers that calls Reclaim after a refusal, asking alone and reserving
 # followshed     the three processes of shedding under the fixed limit and under the one that follows
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
@@ -581,6 +583,8 @@ pair_workers=4
 pair_size=33554432
 pair_duration=5s
 pair_trace=false
+pair_reclaims="false true"
+pair_label=""
 
 followconsumer() {
 	local kind spawn arm reclaim guard
@@ -593,9 +597,9 @@ followconsumer() {
 		for arm in $follow_arms; do
 			guard=query
 			[ "$arm" = reserve ] && guard=enforce
-			for reclaim in false true; do
+			for reclaim in $pair_reclaims; do
 				# shellcheck disable=SC2046 # the flags of the arm are words
-				many "follow consumer procs=$kind arm=$arm reclaim=$reclaim" 256M -workload burst -guard "$guard" -gomemlimit 0.9 \
+				many "follow consumer procs=$kind arm=$arm reclaim=$reclaim$pair_label" 256M -workload burst -guard "$guard" -gomemlimit 0.9 \
 					-workers "$pair_workers" -size "$pair_size" -hold 100ms -duration "$pair_duration" -follow-cores 2 \
 					-reclaim-on-reject="$reclaim" -trace="$pair_trace" \
 					$(follow_flags "$arm") -spawn "$spawn"
@@ -626,6 +630,47 @@ reclaimtrace() {
 	pair_trace=true
 	reclaimpair
 	pair_trace=false
+}
+
+# pairsizes: the traced pair with fewer callers in a process and with smaller requests.
+# The margin is 51 MiB; what the other process can have in flight is 64, 32, 32 and 8 MiB, against 128 MiB in reclaimpair.
+pairsizes() {
+	local spec
+	follow_arms="fixed reserve"
+	follow_kinds=two
+	pair_trace=true
+	for spec in 2:33554432 1:33554432 4:8388608 4:2097152; do
+		pair_workers=${spec%%:*}
+		pair_size=${spec##*:}
+		pair_label=" workers=$pair_workers size=$pair_size"
+		followconsumer
+	done
+	follow_arms="fixed wide follow"
+	follow_kinds="two three late"
+	pair_trace=false
+	pair_workers=4
+	pair_size=33554432
+	pair_label=""
+}
+
+# pairlong: the traced pair without Reclaim for 180 s, past three calls of the net and the runtime's forced collection.
+pairlong() {
+	local saved=$runs
+	[ "$runs" -gt 5 ] && runs=5
+	follow_arms="fixed reserve"
+	follow_kinds=two
+	pair_trace=true
+	pair_reclaims=false
+	pair_duration=180s
+	pair_label=" duration=180s"
+	followconsumer
+	follow_arms="fixed wide follow"
+	follow_kinds="two three late"
+	pair_trace=false
+	pair_reclaims="false true"
+	pair_duration=5s
+	pair_label=""
+	runs=$saved
 }
 
 # reclaimone: one process with the callers of the pair, 8 of them, that calls Reclaim after a refusal:
@@ -705,7 +750,7 @@ for p in "$@"; do
 	case $p in
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
-	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | followshed) ;;
+	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | pairsizes | pairlong | followshed) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"

@@ -41,6 +41,26 @@ Depends on [010-memory-limit-that-follows-the-container.md](010-memory-limit-tha
 - [ ] The burst with requests of a quarter and a sixteenth of the size, and with 1 and 2 callers in a process.
 - [ ] The report; the design and the README.
 
+## Predictions
+
+Written before the cells of the fourth step ran.
+The margin is 20% of 256 MiB, 51 MiB.
+By the rule of the design a guard is covered
+while what the other processes can admit before its next sample stays under the margin.
+For a process that reserves that is what the other process has in flight;
+for one that only asks it is what every other caller has, its own process's included.
+
+| Callers in a process | Largest request | Reserving: in flight elsewhere, of the margin | Asking alone: of the margin |
+|---|---|---|---|
+| 4 | 32 MiB | 128 MiB, 2.5 | 224 MiB, 4.4 |
+| 2 | 32 MiB | 64 MiB, 1.25 | 96 MiB, 1.9 |
+| 1 | 32 MiB | 32 MiB, 0.63 | 32 MiB, 0.63 |
+| 4 | 8 MiB | 32 MiB, 0.63 | 56 MiB, 1.1 |
+| 4 | 2 MiB | 8 MiB, 0.16 | 14 MiB, 0.27 |
+
+Predicted: no kill in 20 runs where the figure is under 1, and kills where it is above.
+A kill in a cell under 1 means the rule of the design, and the advice given to the first consumer from it, is wrong.
+
 ## Verification
 
 Each is a measurement the report gives, on both target kernels.
