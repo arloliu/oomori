@@ -1,6 +1,6 @@
 # 014 — Calls that help, and the bound in flight, with three and ten processes
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -68,11 +68,11 @@ and [013-large-requests-from-several-processes.md](013-large-requests-from-sever
 - [x] A calibration: each cell once for 60 s on each kernel, with the admissions traced,
       to set the pace of the controls and to check that a cell is refused and that "above" is above.
 - [x] Predictions, written before the runs.
-- [ ] `herd`: the cells within the bound, 20 runs of 180 s on each kernel;
+- [x] `herd`: the cells within the bound, 20 runs of 180 s on each kernel;
       the first 5 runs of each alternate with the control and with the processes under their shares.
-- [ ] `herdabove`, 5 runs, and `herdpaced`, 3 runs and 3 of its control.
-- [ ] The host's load logged beside every run.
-- [ ] The report, and the design brought up to date.
+- [x] `herdabove`, 5 runs, and `herdpaced`, 3 runs and 3 of its control.
+- [x] The host's load logged beside every run.
+- [x] The report, and the design brought up to date.
 
 ## Calibration
 
@@ -133,3 +133,22 @@ Read by the owner's rule of 2026-12-03, in the [specification](../spec.md):
   is marked and left out of the cost.
 
 ## Outcome
+
+Measured as planned; the [report](../research/2026-12-04-calls-that-help-under-stress.md) has the figures.
+
+- **Open question 19 stays open: the aim is not met.**
+  With 3 processes, every call helping, the guards cost 12.8% to 17.3% of the CPU limit against an aim of 2%.
+  By the owner's rule a plan of its own measures a cap; it is not yet written.
+- The cells with 10 processes do not count for the cost by the rule above:
+  0.79 to 0.92 of the calls of a run helped, under 9 in 10 in 39 of 40 runs.
+  As measured they cost 21.9% to 29.7% against an aim of 5%.
+- The bound held with 3 and with 10 processes: no kill in 20 runs of each on either kernel, every process refused.
+- Above the bound 17 of 20 runs were killed, which meets the control's condition,
+  but 16 of them at the start, when every process admits against an empty container.
+  Past the start 1 of 4 runs was killed, at the end of a pause of 63 s, as in plan 013;
+  the three others outlived pauses of 32 s and more.
+- Predictions that were wrong: 9 calls in 10 helping with 10 processes;
+  the pace of the calls with 10 processes on 5.4, as often as once in 1.9 s;
+  one pair with 3 processes on 6.8 cost 17.3%, above the 16% predicted.
+- Not planned and done: the threshold for steal time, 100 ms in 10 s, was chosen after the runs; no run reached it.
+- The design and the README carry the result.

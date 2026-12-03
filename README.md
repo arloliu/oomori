@@ -131,6 +131,7 @@ by that rule, with N processes, each keeps to the margin divided by N − 1.
 Two reserving processes whose requests in flight came to 0.63 of the margin were refused and never killed,
 over an hour at the margin;
 with 2.5 times the margin 19 of 20 runs of 3 minutes were killed.
+Three processes and ten kept to the same rule were not killed either, in 20 runs of 3 minutes of each.
 No setting of the guard covers requests in flight above that.
 Each also runs its own sampler, and the cost of sampling grows with the number of processes.
 Under a CPU limit of 300 millicores, ten guarded processes sampling every 100 ms
@@ -139,6 +140,11 @@ and every 500 ms under 2%.
 Where memory is short and every heap is all live, each guard also asks for a collection,
 after 30 s and then at a wait that doubles to 2 minutes:
 over 10 minutes ten guards sampling every 500 ms took 2% to 3% of the quota, beyond the same processes without a guard.
+Where the processes instead allocate and drop as fast as the guards admit, held at the margin,
+nearly every call helps and the wait does not grow:
+the guards of three such processes took 13% to 17% of one processor,
+and those of ten 22% to 30% of 300 millicores, beyond the same work done with twice the memory.
+The same work without guards, each process under its share of the limit, took more.
 With many processes under a small CPU limit, `WithInterval(500 * time.Millisecond)` keeps the cost small;
 the stale age grows with it to 5 s.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.

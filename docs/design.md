@@ -421,6 +421,12 @@ These follow from the visibility table and go into the user documentation.
   with 1.25 at the worst and 0.94 on average, in none of the 120 runs of 5 s in which it went on admitting
   and in none of 10 of 180 s;
   with 2.5, in 19 of 20 runs of 180 s.
+  It held with more processes as well
+  ([measured](research/2026-12-04-calls-that-help-under-stress.md)):
+  3 processes and 10, in 1 GiB, with 0.62 to 0.63 of the margin for the others of a process to admit in an interval,
+  were refused thousands of times each and not killed in 20 runs of 180 s of either, on both kernels;
+  with 2.5 times the margin 17 of 20 runs were killed, 16 of them as the processes started together
+  and one at the end of a pause of 63 s.
   A pair above the margin that does not call `Reclaim` pauses and is killed when the room opens:
   see open question 20.
   So the program bounds what each process can admit within an interval:
@@ -1039,6 +1045,7 @@ In the design envelope, with heaps that are all live and every process asking te
   they are read as the net's, since no counter tells its calls from the others.
   The guards took 2.0% to 2.4% of the limit over the run under 300 millicores, beyond the same processes without a guard,
   and 0.7% to 0.9% under one processor, against aims of 5% and 2%.
+  Processes that allocate and drop at the margin, whose calls help, are over both aims: see open question 19.
   With a call every 30 s, the rule before, they took 4.9% to 5.5% and 1.6% to 1.8%
   ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)).
 - The costliest 10 s is not the guards':
@@ -1332,8 +1339,18 @@ and plan 003 implements that.
     4 to 5 a second, every one of which returned memory,
     for 0.6 to 1.5 s of collector time in a process
     ([measured](research/2026-12-03-large-requests-from-several-processes.md)).
-    Open: [plan 014](plans/014-calls-that-help-under-stress.md) measures it in the stress test of the design envelope,
-    against the aims for the guard's cost.
+    Against the aims for the guard's cost the calls are too many
+    ([measured](research/2026-12-04-calls-that-help-under-stress.md)):
+    3 processes held at the margin in 1 GiB under one processor, each with a live heap of 160 MiB of nodes,
+    called once in 1.4 to 1.9 s each, every call forcing a collection, at 76 to 88 ms of processor time for a call,
+    and their guards cost 12.8% to 17.3% of the CPU limit where the aim is 2%;
+    10 processes under 300 millicores cost 21.9% to 29.7% where the aim is 5%,
+    with 8% to 21% of their calls not helping.
+    Read from that, and not measured apart:
+    the rule bounds one guard, to about a twentieth of the time, and the aims are for the container.
+    The same volume without a guard, each process under its share of the limit, took more processor time, not less,
+    and at a quarter of the pace the ten cost 3.6% to 5.9%.
+    Open: by the owner's rule of 2026-12-03 a plan of its own measures a cap on these calls; it is not yet written.
 20. **What is admitted when the room opens.**
     Two processes whose requests in flight come to 2.5 times the margin, and that do not call `Reclaim`,
     fill the cgroup with their first requests, are refused everything until a guard's call returns their buffers,
