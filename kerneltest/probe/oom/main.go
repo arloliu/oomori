@@ -6,7 +6,8 @@
 // Workloads:
 //
 //	burst      -workers goroutines each allocate a buffer of -size bytes or less, write every page, hold it -hold, and drop it;
-//	           with -keep, that share of the allocated buffers is kept for the whole run instead
+//	           with -keep, that share of the allocated buffers is kept for the whole run instead;
+//	           with -live, that many bytes are kept beside them for the whole run, as in steady
 //	steady     -live bytes kept live for the whole run, and -workers goroutines that allocate buffers and drop them at once
 //	unwritten  one reservation of -size bytes allocated, left unwritten and released; a sample later a second one;
 //	           then both buffers written. With -write-first the first is written before its release, as a control
@@ -93,8 +94,8 @@ func main() {
 	flag.StringVar(&o.guard, "guard", "none", "none, enforce or shadow")
 	flag.IntVar(&o.workers, "workers", 8, "goroutines that allocate")
 	flag.Int64Var(&o.size, "size", 32<<20, "the largest buffer, in bytes; each is between half of it and all of it")
-	flag.Int64Var(&o.live, "live", 0, "bytes kept live for the whole run in the steady workload")
-	flag.BoolVar(&o.livePointers, "live-pointers", false, "in the steady workload, keep -live as a list of 64-byte nodes the collector must walk")
+	flag.Int64Var(&o.live, "live", 0, "bytes kept live for the whole run in the steady and burst workloads")
+	flag.BoolVar(&o.livePointers, "live-pointers", false, "keep -live as a list of 64-byte nodes the collector must walk")
 	flag.DurationVar(&o.hold, "hold", 100*time.Millisecond, "how long a buffer of the burst workload is kept")
 	flag.DurationVar(&o.backoff, "backoff", 10*time.Millisecond, "the wait after a rejection under enforce")
 	flag.DurationVar(&o.duration, "duration", 5*time.Second, "how long to run")

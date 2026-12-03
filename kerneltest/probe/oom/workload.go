@@ -119,7 +119,7 @@ func (w *workload) run() error {
 	}
 	var live []byte
 	var chain *node
-	if w.o.workload == "steady" && w.o.live > 0 {
+	if w.o.live > 0 {
 		if w.o.livePointers {
 			chain = newChain(w.o.live)
 		} else {

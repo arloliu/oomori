@@ -65,6 +65,15 @@
 # pairheldlong   for 180 s: the reserving pair of 4 callers of 8 MiB beside that process, and of 2 callers of 32 MiB alone
 # reclaimone     one process with 8 callers that calls Reclaim after a refusal, asking alone and reserving
 # followshed     the three processes of shedding under the fixed limit and under the one that follows
+# herd           3 processes under one processor and 10 under 30% of one, in 1 GiB, each with a live heap of nodes,
+#                that reserve buffers, hold each one interval and ask again 10 ms after a refusal:
+#                what one other process can admit in an interval is within the margin divided by the others;
+#                the first 5 runs of each alternate with the same processes without a guard in 2 GiB,
+#                paced to what the guard admitted, once that rate is given,
+#                and with them in 1 GiB, without a guard, each under its share of 80% of the limit as GOMEMLIMIT
+# herdabove      the same with requests that come to 2.5 times the margin over the other processes
+# herdpaced      the 10 processes of herd asking at a quarter of what they were admitted, and their control
+# A word NAME=VALUE among the parts sets a variable of this script, such as a rate of a control.
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
 set -euo pipefail
@@ -766,6 +775,76 @@ followshed() {
 	runs=$saved
 }
 
+# herd_run LABEL QUOTA N INTERVAL LIVE WORKERS SIZE GUARD RATE: one run of N processes that each keep LIVE bytes as a list of nodes
+# and whose WORKERS callers each reserve a buffer of up to SIZE, write it, hold it one interval and drop it;
+# RATE is the most MiB a second a process asks for, 0 for no bound.
+herd_run() {
+	local label=$1 quota=$2 n=$3 interval=$4 live=$5 workers=$6 size=$7 guard=$8 rate=$9 spawn i
+	spawn=gogc=100
+	for i in $(seq 2 "$n"); do spawn="$spawn;gogc=100"; done
+	one "herd $label guard=$guard" "$quota" -workload burst -guard "$guard" -gomemlimit "$herd_gomemlimit" -interval "$interval" \
+		-live "$live" -live-pointers -workers "$workers" -size "$size" -hold "$interval" -rate "$rate" \
+		-duration "$herd_duration" -trace="$herd_trace" -spawn "$spawn" -cpu-window 10s
+}
+herd_duration=180s
+herd_trace=false
+herd_gomemlimit=0.9
+# What a process of the guarded cell was admitted, in MiB a second, which paces its control; set from a run made before.
+rate3=0
+rate10=0
+
+# herd: a share is 80% of the limit over the processes, 273 MiB of 3 and 82 MiB of 10. The margin is 205 MiB. With 3 processes the two others can admit 2 callers of 32 MiB each in an interval, 128 MiB;
+# with 10, the nine others one caller of 14 MiB each, 126 MiB.
+herd() {
+	local i
+	keep_more="|PROGRESS"
+	for i in $(seq "$runs"); do
+		herd_run "n=3 within i=$i" quota:1G:100% 3 100ms 167772160 2 33554432 enforce 0
+		if [ "$i" -le 5 ] && [ "$rate3" != 0 ]; then
+			herd_run "n=3 within i=$i" quota:2G:100% 3 100ms 167772160 2 33554432 none "$rate3"
+			herd_gomemlimit=0.267
+			herd_run "n=3 share i=$i" quota:1G:100% 3 100ms 167772160 2 33554432 none "$rate3"
+			herd_gomemlimit=0.9
+		fi
+		herd_run "n=10 within i=$i" quota:1G:30% 10 500ms 50331648 1 14680064 enforce 0
+		if [ "$i" -le 5 ] && [ "$rate10" != 0 ]; then
+			herd_run "n=10 within i=$i" quota:2G:30% 10 500ms 50331648 1 14680064 none "$rate10"
+			herd_gomemlimit=0.08
+			herd_run "n=10 share i=$i" quota:1G:30% 10 500ms 50331648 1 14680064 none "$rate10"
+			herd_gomemlimit=0.9
+		fi
+	done
+	keep_more=""
+}
+
+# herdabove: 8 callers of 32 MiB in each of 3 processes, 512 MiB over the two others,
+# and 2 callers of 28 MiB in each of 10, 504 MiB over the nine others. The control that must be killed.
+herdabove() {
+	local i saved=$runs
+	[ "$runs" -gt 5 ] && runs=5
+	keep_more="|PROGRESS"
+	for i in $(seq "$runs"); do
+		herd_run "n=3 above i=$i" quota:1G:100% 3 100ms 167772160 8 33554432 enforce 0
+		herd_run "n=10 above i=$i" quota:1G:30% 10 500ms 50331648 2 29360128 enforce 0
+	done
+	keep_more=""
+	runs=$saved
+}
+
+# herdpaced: the 10 processes of herd asking at a quarter of rate10, and the same without a guard in 2 GiB.
+herdpaced() {
+	local i saved=$runs quarter
+	[ "$runs" -gt 3 ] && runs=3
+	quarter=$(awk -v r="$rate10" 'BEGIN { printf "%.2f", r / 4 }')
+	keep_more="|PROGRESS"
+	for i in $(seq "$runs"); do
+		herd_run "n=10 paced i=$i" quota:1G:30% 10 500ms 50331648 1 14680064 enforce "$quarter"
+		herd_run "n=10 paced i=$i" quota:2G:30% 10 500ms 50331648 1 14680064 none "$quarter"
+	done
+	keep_more=""
+	runs=$saved
+}
+
 # consumer: the configuration of the first consumer against the same with reservations,
 # then both with the shares that the README advises for several processes.
 consumer() {
@@ -819,6 +898,11 @@ fi
 describe
 for p in "$@"; do
 	case $p in
+	rate3=* | rate10=* | herd_trace=* | herd_duration=*)
+		declare "$p"
+		continue
+		;;
+	herd | herdabove | herdpaced) ;;
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
 	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | pairsizes | pairlong | pairheld | pairheldlong | pairpause | followshed) ;;
