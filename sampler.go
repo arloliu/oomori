@@ -61,8 +61,10 @@ func (g *guard) freeLoop() {
 // What the runtime released is no measure: it also rises when the heap grows into memory not yet backed.
 // A call the net asked for that did not help doubles from at least netAge, which takes the gap to maxFreeGap at once.
 // Any call the net asked for doubles netGap, from netAge up to maxNetGap, helped or not:
-// in 1 GiB the garbage of the guard's own samples at an interval of 100 ms reaches a hundredth of the total
-// within a minute (measured), and watchRoom returns netGap to 0 once the room is no longer short.
+// a call that returns what the process dropped since the call before helps every time,
+// and a wait that returned to netAge after each call that helped stayed there
+// (measured, with the garbage of the guard's own samples, before a sample allocated a thirteenth of it).
+// watchRoom returns netGap to 0 once the room is no longer short.
 // A failed read of the runtime leaves freeGap and netGap as they were.
 // A call that Reclaim asked for is judged like any other.
 func (g *guard) freeOnce() {
