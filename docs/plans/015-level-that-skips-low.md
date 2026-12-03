@@ -1,6 +1,6 @@
 # 015 — A level that skips low
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -51,8 +51,8 @@ Comes after [014-calls-that-help-under-stress.md](014-calls-that-help-under-stre
 - [x] The probe's workload `fill` and its watcher; the cells `cliff`, `speedcal` and `speed` of the guest script.
 - [x] A calibration: each cell once on each kernel.
 - [x] Predictions, written before the runs.
-- [ ] `cliff`, 5 runs of each of its 4 cells, and `speed`, 10 runs of each of its 8 cells, on both target kernels.
-- [ ] The report, and the design brought up to date.
+- [x] `cliff`, 5 runs of each of its 4 cells, and `speed`, 10 runs of each of its 8 cells, on both target kernels.
+- [x] The report, and the design brought up to date.
 
 ## Calibration
 
@@ -110,3 +110,25 @@ Read by the owner's rule of 2026-12-03, in the [specification](../spec.md):
 - The time from the first sample at low to the first at critical is reported for every cell.
 
 ## Outcome
+
+Measured as planned; the [report](../research/2026-12-04-level-that-skips-low.md) has the figures.
+All 200 runs count: no process was killed and no change of level was unobserved.
+
+- **Open question 15 stays open: a level skips low.**
+  By the owner's rule a plan of its own measures a remedy; it is not yet written.
+- The cliff: with `WithoutFreeOSMemory` the process that held the free heap skipped low in 20 of 20 runs.
+  With the guard's calls, the default, the free heap was returned before the others filled,
+  and no process skipped low in 20.
+- The speed: at two bands in an interval and flat out, a process skipped low in 80 of 80 runs;
+  at one band and at half of one, in none of 80.
+- Predictions that were wrong: 3 to 7 processes in 10 at two bands, where 10 in 10 skipped with 3 processes
+  and 7.8 and 9.8 in 10 with 10;
+  every process flat out, where 86 and 90 of 100 did with 10 processes;
+  two samples at low at half a band, where 5 of 30 processes on 5.4 had one.
+- Not foreseen: the samples of every paced run fell at one place in the interval,
+  since the processes start together and the filling starts a whole number of intervals in.
+  The counts at one band and at two are what that place gives, not how often a level skips at those rates.
+- Read from the code and not measured: a free heap a little smaller than the budget is returned by the net alone,
+  once no collection has completed for 30 s or more, and until then leaves a band as narrow as the difference.
+- The filling of `speed` left the budgets 41 to 47 MiB under 0, not about 24 as the scope says.
+- The design and the README carry the result.

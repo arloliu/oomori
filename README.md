@@ -103,6 +103,9 @@ While the room stays less than the whole heap,
 the 30 seconds of the second case double after each such call, up to 2 minutes.
 The call is a full collection, which over a large live heap rich in pointers takes a second or more;
 `WithoutFreeOSMemory` turns it off, and `Stats` counts the calls and those that helped.
+With it off,
+a process that holds more free memory in its heap than its budget reads a normal level until the container fills,
+and a critical one in the next sample.
 Each guard keeps its own account:
 two guards in one process do not see each other's reservations and can admit against the same room,
 so create one guard and share it.
@@ -173,6 +176,9 @@ if g.Level() != oomori.LevelNormal {
 It loads one atomic value, like `Available`.
 The level is low once the budget of the last sample is under 10% of the total, and critical once it is 0 or less;
 it returns to normal when the budget is back over 12% of the total, so that it does not flap around the line.
+The level is read at each sample,
+so usage that grows by more than those 10% between two samples can take it from normal to critical with no low between:
+do at critical what you do at low, and more.
 `WithLowLevel` and `WithLevelHysteresis` change the two fractions.
 The level follows the budget, not the available amount: reservations that are held do not move it.
 A sample that fails, a stale guard and a closed guard keep the level they had,

@@ -735,7 +735,10 @@ Measured on both target kernels ([report](research/2026-11-30-pressure-level-and
 
 - Under steady growth the level turned low the threshold divided by the rate before the first refusal:
   in 1 GiB with the defaults, 10 s at 10 MiB a second, 2 s at 50 and 0.5 s at 200.
-  A burst was not measured.
+  Usage that crosses the band of low between two samples leaves no sample at low:
+  the level went from normal to critical at 2 GiB a second sampling every 100 ms,
+  and at 410 MiB a second sampling every 500 ms
+  ([report](research/2026-12-04-level-that-skips-low.md)); open question 15 has it.
 - Three processes in 1 GiB whose queues grew by 40, 10 and 5 MiB a second,
   and that dropped a tenth of a queue and called `Reclaim` whenever the level was not normal,
   were never refused and never read critical.
@@ -1297,12 +1300,20 @@ and plan 003 implements that.
     No run of [plan 009](plans/009-pressure-level-and-reclaim.md) set `memory.high`, and nothing it measured calls for it.
 15. **The level and the free heap counted as room.**
     The free heap counts as room only where the Go runtime layer binds first.
-    When the usage of other processes makes the cgroup bind, the whole of it leaves the budget in one sample (read from the arithmetic),
+    When the usage of other processes makes the cgroup bind, the whole of it leaves the budget in one sample,
     and the level can go from normal to critical with nothing in between.
-    Open: not built.
-    Under the steady growth [plan 009](plans/009-pressure-level-and-reclaim.md) measured, the level never skipped low;
-    a burst, and other processes that fill the cgroup at once, were not measured.
-    [Plan 015](plans/015-level-that-skips-low.md) measures them.
+    Measured on both target kernels ([report](research/2026-12-04-level-that-skips-low.md)),
+    with 3 processes sampling every 100 ms and 10 sampling every 500 ms:
+    a process that held a free heap larger than its budget under `WithoutFreeOSMemory` skipped low in 20 of 20 runs;
+    with the guard's own calls the free heap was returned before the cgroup bound, and no process skipped low in 20.
+    Apart from the free heap, a level skips low when the usage crosses the band of low between two samples:
+    in 80 of 80 runs at two bands in an interval and as fast as a process could write,
+    and in none of 80 at one band or half of one, where the samples of every run fell at one place in the interval.
+    Under the steady growth [plan 009](plans/009-pressure-level-and-reclaim.md) measured, the level never skipped low.
+    Not measured: how often a level skips low at a rate,
+    and a free heap a little smaller than the budget, which by the code only the net returns,
+    once no collection has completed for 30 s or more.
+    Open: by the owner's rule of 2026-12-03 a plan of its own measures a remedy; it is not yet written.
 16. **A `GOMEMLIMIT` that follows the room of the container.**
     Settled: not adopted, by the owner's choice ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)).
     A limit set at each sample to the process's own usage plus the room of the cgroup, with a floor above the live heap
