@@ -1,6 +1,6 @@
 # 014 — Calls that help, and the bound in flight, with three and ten processes
 
-- Status: todo
+- Status: wip
 
 ## Goal
 
@@ -17,36 +17,119 @@ The second was measured with two processes only.
 
 In scope:
 
-- Processes that reserve and are refused at the margin, as in plan 013:
-  3 in the normal case of the design envelope and 10 in the stress test.
-- For each number, what is in flight within the bound, the margin divided by the other processes, and above it.
+- Processes that reserve and are refused at the margin,
+  3 in the normal case of the design envelope and 10 in the stress test,
+  in 1 GiB with the default margin, 205 MiB, and `GOMEMLIMIT` at 90% of the limit.
+- The load.
+  Each process keeps a live heap as a list of nodes of 64 bytes.
+  Each of its callers reserves a buffer of between half the largest size and all of it,
+  writes it, holds it for one interval and drops it;
+  a refused request is asked again 10 ms later, and nothing else paces the callers.
+  What the processes drop fills the room until the margin refuses them, and a guard's call returns it,
+  so no other process is needed to hold them at the margin.
+- For each number of processes, what the others can admit in one interval within the bound,
+  the margin divided by the other processes, and above it:
+
+  | Cell | Processes | CPU limit | Interval | Live heap of each | Callers × largest request | The others in one interval | Share of the margin |
+  |---|---|---|---|---|---|---|---|
+  | within | 3 | one processor | 100 ms | 160 MiB | 2 × 32 MiB | 128 MiB | 0.63 |
+  | above | 3 | one processor | 100 ms | 160 MiB | 8 × 32 MiB | 512 MiB | 2.5 |
+  | within | 10 | 300 millicores | 500 ms | 48 MiB | 1 × 14 MiB | 126 MiB | 0.62 |
+  | above | 10 | 300 millicores | 500 ms | 48 MiB | 2 × 28 MiB | 504 MiB | 2.5 |
+
+- The control for the cost.
+  The guard shapes this load, so the same processes without one do not do the same work in 1 GiB: they are killed.
+  The control is the same processes without a guard in 2 GiB, each paced to what a guarded process was admitted:
+  the same volume allocated, collected by the runtime alone.
+  The cost is the processor time of the scope with guards less that of the control,
+  the control's scaled by the volume when the two differ.
+- Beside it, not judged: the same volume without a guard in 1 GiB,
+  each process under a `GOMEMLIMIT` of its share of 80% of the limit, 273 MiB of 3 and 82 MiB of 10.
+  It says what living in that memory costs when the runtime does the collecting.
+- Beside it, not judged: the ten processes asking at a quarter of what they were admitted flat out, and their control.
+
+The aims of the [specification](../spec.md) are stated for heaps that are all live.
+They are applied here to processes that allocate as fast as the guards admit, at the margin,
+which is the most calls the rule for the gap allows; the verdict is read there.
 
 Out of scope:
 
 - A cap on calls that help; if the aims are not met, a plan of its own measures one.
 - Coordination among processes.
+- Live heaps of bytes, which a collection does not walk.
 
 Depends on [012-what-a-sample-allocates.md](012-what-a-sample-allocates.md)
 and [013-large-requests-from-several-processes.md](013-large-requests-from-several-processes.md).
 
 ## Steps
 
-- [ ] The memory limit of the stress test, the sizes of the requests and the control for the cost,
-      chosen and written down:
-      the guard shapes this load, so the same processes without one do not do the same work.
-- [ ] Predictions, written before the runs.
-- [ ] The cells with 3 and with 10 processes, for 180 s, on both target kernels, with the host's load logged beside them.
+- [x] The load, the cells and the control, chosen and written down above.
+      The probe's workload `burst` keeps a live heap; the cells are `herd`, `herdabove` and `herdpaced` of the guest script.
+- [x] A calibration: each cell once for 60 s on each kernel, with the admissions traced,
+      to set the pace of the controls and to check that a cell is refused and that "above" is above.
+- [x] Predictions, written before the runs.
+- [ ] `herd`: the cells within the bound, 20 runs of 180 s on each kernel;
+      the first 5 runs of each alternate with the control and with the processes under their shares.
+- [ ] `herdabove`, 5 runs, and `herdpaced`, 3 runs and 3 of its control.
+- [ ] The host's load logged beside every run.
 - [ ] The report, and the design brought up to date.
+
+## Calibration
+
+One run of 60 s of each cell, on 5.4 and on 6.8; none of it is a result.
+
+- Within the bound no run was killed, and every process was refused 2 700 to 10 000 times and admitted 25 to 200.
+  A guard called 31 to 38 times with 3 processes and 6 to 27 times with 10, and 9 calls in 10 helped.
+- Above the bound every run was killed, on 6.8 within 1 s.
+- Summed over all processes in windows of one interval of the wall clock, on 6.8:
+  within the bound at most 169 MiB with 3 processes and 109 MiB with 10, under the margin;
+  above it 338 MiB and 323 MiB.
+- A guarded process was admitted 67 to 82 MiB a second with 3 processes and 5.4 to 8.0 with 10.
+  The controls are paced at 71 MiB a second on 5.4 and 75 on 6.8, and at 8.0 and 6.0.
+- The scope with guards took 2 100 to 2 700 ms of processor time in 10 s with 3 processes, the control 1 000 to 1 200;
+  with 10, 1 000 to 1 400 against 320 to 470.
+  Under their shares the processes took 2 700 to 3 000 ms, and 1 300 to 1 700.
+
+## Predictions
+
+Written after the calibration and before the runs.
+
+- **Kills within the bound.**
+  None in 20 runs, for 3 and for 10 processes, on both kernels.
+  The rule of the design holds for more than two processes:
+  what the others admit in an interval stays under the margin.
+- **Kills above the bound.**
+  At least 4 of 5 runs, for 3 and for 10 processes, on both kernels.
+- **The case of open question 19.**
+  Every process is refused in every run within the bound,
+  at least 9 calls in 10 help, and a guard calls about once in 2 s with 3 processes and once in 3 to 8 s with 10:
+  the gap of 20 times a call, not the interval, sets the pace.
+- **Cost.**
+  Over the aims in both cases:
+  9% to 16% of the CPU limit with 3 processes, where the aim is 2%, and 20% to 32% with 10, where it is 5%.
+  The costliest 10 s is over its aim as well.
+- **Under their shares** the processes take at least as much processor time as with guards, for the same volume.
+  If so, most of what the guards cost here is the price of living in 1 GiB,
+  which a cap on the calls cannot take away without admitting less.
+- **Paced at a quarter**, the ten processes are refused in less than a tenth of their requests,
+  and the guards cost 3% to 7% of the CPU limit.
 
 ## Verification
 
 Read by the owner's rule of 2026-12-03, in the [specification](../spec.md):
 
 - The guards' processor time as a share of the CPU limit is at most 5% over the run in the stress test
-  and 2% in the normal case, and the costliest 10 s no more than the aim above the costliest 10 s of the control:
+  and 2% in the normal case,
+  and the costliest 10 s no more than the aim above the costliest 10 s of the control:
   open question 19 is settled as accepted.
   Above either aim, a plan of its own measures a cap.
+  The verdict is read in the cells within the bound, flat out.
+- A cell within the bound counts for the cost only where every process was refused and at least 9 calls in 10 helped.
 - The kills within the bound and above it are reported for each number of processes.
-  A cell counts only where its processes were refused.
+  No kill in 20 runs shows a rate under 14%, at 95%.
+  The cells above the bound are the control:
+  unless at least 4 of 5 runs are killed there, the cells within it show nothing.
+- A run in which the host's load took the guest's processors, read from the steal time,
+  is marked and left out of the cost.
 
 ## Outcome
