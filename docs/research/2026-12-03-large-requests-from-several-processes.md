@@ -8,6 +8,9 @@
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revisions: the library of `1df71bc`; the probe and the cells of the tags in the table under Method
 
+Superseded in part: the length of a pause, and what brings the call that ends it,
+by [2026-12-03-what-a-sample-allocates.md](2026-12-03-what-a-sample-allocates.md).
+
 ## Question
 
 [Plan 010](../plans/010-memory-limit-that-follows-the-container.md) left the first consumer's burst unexplained
