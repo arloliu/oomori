@@ -789,6 +789,8 @@ herd_run() {
 herd_duration=180s
 herd_trace=false
 herd_gomemlimit=0.9
+# The first run of herd, so that a long cell can be made in parts: the runs go from it to the number of runs.
+herd_first=1
 # What a process of the guarded cell was admitted, in MiB a second, which paces its control; set from a run made before.
 rate3=0
 rate10=0
@@ -798,7 +800,7 @@ rate10=0
 herd() {
 	local i
 	keep_more="|PROGRESS"
-	for i in $(seq "$runs"); do
+	for i in $(seq "$herd_first" "$runs"); do
 		herd_run "n=3 within i=$i" quota:1G:100% 3 100ms 167772160 2 33554432 enforce 0
 		if [ "$i" -le 5 ] && [ "$rate3" != 0 ]; then
 			herd_run "n=3 within i=$i" quota:2G:100% 3 100ms 167772160 2 33554432 none "$rate3"
@@ -898,7 +900,7 @@ fi
 describe
 for p in "$@"; do
 	case $p in
-	rate3=* | rate10=* | herd_trace=* | herd_duration=*)
+	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=*)
 		declare "$p"
 		continue
 		;;
