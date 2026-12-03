@@ -154,7 +154,8 @@ func FuzzParseTasks(f *testing.F) {
 		}
 		if found {
 			require.NoError(t, err)
-			require.Contains(t, "\n"+string(data), "\n7")
+			// strconv.Atoi takes a sign and leading zeros, which the kernel does not write.
+			require.Regexp(t, `(?m)^\+?0*7$`, string(data))
 		}
 	})
 }
