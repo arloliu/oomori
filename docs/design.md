@@ -1220,7 +1220,10 @@ and plan 003 implements that.
    Whether the file can stay open and be re-read with `pread` is measured in
    [plans/003-sampler-and-guard.md](plans/003-sampler-and-guard.md).
    On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
-   ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)); what a read costs on a large hierarchy is still open.
+   ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)).
+   Settled: left as a limit, by the owner's choice of 2026-12-03.
+   What a read costs on a level with a large number of descendants was not measured;
+   the design envelope is one container in a pod.
 6. **Reclaimable garbage counted as used.**
    Reopened by [plan 006](plans/006-spare-memory-under-retained-growth.md).
    The owner chose to count the free heap and, under `GOMEMLIMIT`, the objects since the last collection as room:
@@ -1230,7 +1233,9 @@ and plan 003 implements that.
    ([measured](research/2026-11-28-sweep-steady-and-spare-memory.md)).
    The objects since the last collection can still be reachable, and a growing heap was killed under that rule,
    so the guard counts the free heap alone, and only where the Go runtime layer binds first,
-   since a free heap in pieces does not hold a large allocation; until the owner decides again.
+   since a free heap in pieces does not hold a large allocation.
+   Settled: the rule stays, by the owner's choice of 2026-12-03;
+   plans 007 to 013 were measured under it.
 7. **Fairness among callers blocked in `Reserve`.**
    Settled: they wait in one line, by the owner's choice; see [Reservations](#reservations).
 8. **The safety margin's base.**
@@ -1276,13 +1281,13 @@ and plan 003 implements that.
     A queue dropped from its oldest end was not measured;
     it lies between that case and a run dropped whole, which is seen
     ([measured](research/2026-11-30-pressure-level-and-reclaim.md)).
+    [Plan 016](plans/016-what-is-seen-after-a-drop.md) measures it.
 14. **`memory.high` as a ceiling for the level low.**
     `memory.high` is not a limit, by the owner's decision, and the budget does not count it.
     Above it the kernel reclaims from the cgroup and slows its tasks down (read),
     which is the load the level exists to give warning of.
-    Open: not built.
-    No run of [plan 009](plans/009-pressure-level-and-reclaim.md) set `memory.high`, and nothing it measured calls for it;
-    adopting it takes a decision of the owner.
+    Settled: not built, by the owner's choice of 2026-12-03, until a consumer sets `memory.high`.
+    No run of [plan 009](plans/009-pressure-level-and-reclaim.md) set `memory.high`, and nothing it measured calls for it.
 15. **The level and the free heap counted as room.**
     The free heap counts as room only where the Go runtime layer binds first.
     When the usage of other processes makes the cgroup bind, the whole of it leaves the budget in one sample (read from the arithmetic),
@@ -1290,6 +1295,7 @@ and plan 003 implements that.
     Open: not built.
     Under the steady growth [plan 009](plans/009-pressure-level-and-reclaim.md) measured, the level never skipped low;
     a burst, and other processes that fill the cgroup at once, were not measured.
+    [Plan 015](plans/015-level-that-skips-low.md) measures them.
 16. **A `GOMEMLIMIT` that follows the room of the container.**
     Settled: not adopted, by the owner's choice ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)).
     A limit set at each sample to the process's own usage plus the room of the cgroup, with a floor above the live heap
@@ -1326,7 +1332,8 @@ and plan 003 implements that.
     4 to 5 a second, every one of which returned memory,
     for 0.6 to 1.5 s of collector time in a process
     ([measured](research/2026-12-03-large-requests-from-several-processes.md)).
-    Open: no plan yet.
+    Open: [plan 014](plans/014-calls-that-help-under-stress.md) measures it in the stress test of the design envelope,
+    against the aims for the guard's cost.
 20. **What is admitted when the room opens.**
     Two processes whose requests in flight come to 2.5 times the margin, and that do not call `Reclaim`,
     fill the cgroup with their first requests, are refused everything until a guard's call returns their buffers,
@@ -1338,9 +1345,10 @@ and plan 003 implements that.
     ([measured](research/2026-12-03-what-a-sample-allocates.md)).
     A call to `Reclaim` after a refusal does the same more often.
     Reservations bound it within one process and not across processes.
-    Open: no plan yet.
+    Settled: not built, by the owner's choice of 2026-12-03.
     Admitting only a part of newly opened room at first would need no coordination;
-    it was not tried, and the bound on what a process has in flight covers the case without it.
+    it was not tried: the bound on what a process has in flight covers the case without it,
+    and the kill rate is the last of the priorities.
 
 Plans 004 and 006 changed the rule for the Go runtime layer, and the verification of plan 003 was run again after each
 ([measured](research/2026-11-28-guard-with-spare-memory.md), [again](research/2026-11-29-guard-with-bound-spare.md) on 5.4 and 6.8).
