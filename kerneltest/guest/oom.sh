@@ -73,6 +73,11 @@
 #                and with them in 1 GiB, without a guard, each under its share of 80% of the limit as GOMEMLIMIT
 # herdabove      the same with requests that come to 2.5 times the margin over the other processes
 # herdpaced      the 10 processes of herd asking at a quarter of what they were admitted, and their control
+# cliff          a process that holds a free heap larger than its budget beside processes that fill the container slowly,
+#                3 under one processor and 10 under 30% of one: the level of each, sample by sample,
+#                with the guard's own calls to return memory and without them
+# speedcal       how much one process writes to take the budget of 3 and of 10 processes under 0
+# speed          one process that writes that much at half a band of the level low in an interval, at one, at two, and flat out
 # A word NAME=VALUE among the parts sets a variable of this script, such as a rate of a control.
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
@@ -847,6 +852,78 @@ herdpaced() {
 	runs=$saved
 }
 
+# level_run LABEL QUOTA INTERVAL DURATION SPAWN: the processes of SPAWN in 1 GiB, each the fill workload with a guard that refuses nothing,
+# and the level of each printed sample by sample.
+level_run() {
+	keep_more="|LEVEL|LEVELSEC|LEVELS|FILL_READY|FILL_DONE"
+	one "$1" "$2" -workload fill -guard shadow -gomemlimit 0.9 -interval "$3" -size 1048576 -workers 1 -duration "$4" -spawn "$5"
+	keep_more=""
+}
+
+# times N ENTRY: ENTRY N times, as -spawn wants them.
+times() {
+	local i out=$2
+	for i in $(seq 2 "$1"); do out="$out;$2"; done
+	echo "$out"
+}
+
+# cliff: a process that keeps 128 MiB and holds a free heap of 600 MiB, which is more than its budget,
+# beside processes that ask nothing and fill the container slowly until their budget is 32 MiB under 0;
+# with the guard's own calls to return memory, and without them.
+cliff() {
+	local i free saved=$runs holder
+	[ "$runs" -gt 5 ] && runs=5
+	for i in $(seq "$runs"); do
+		for free in true false; do
+			holder="live=134217728 shed=629145600 guard-free=$free"
+			level_run "cliff n=3 guard_free=$free i=$i" quota:1G:100% 100ms 30s \
+				"$holder;$(times 2 "fill=419430400 fill-at=4s fill-past=33554432 rate=20")"
+			level_run "cliff n=10 guard_free=$free i=$i" quota:1G:30% 500ms 50s \
+				"$holder;$(times 9 "fill=419430400 fill-at=8s fill-past=33554432 rate=2.5")"
+		done
+	done
+	runs=$saved
+}
+
+# The bytes one process writes in the cell speed, which speedcal measures: fill3=N fill10=N on the command line set them.
+fill3=0
+fill10=0
+
+# speed_run LABEL N RATE FILL PAST DURATION: N processes that keep 250 MiB in one and 200 MiB in the others together;
+# the one then writes FILL bytes at RATE MiB a second, 0 for as fast as it can, or stops PAST bytes under a budget of 0.
+speed_run() {
+	local label=$1 n=$2 rate=$3 fill=$4 past=$5 duration=$6 quota=quota:1G:100% interval=100ms at=3s others=104857600
+	if [ "$n" = 10 ]; then
+		quota=quota:1G:30% interval=500ms at=5s others=23068672
+	fi
+	level_run "$label" "$quota" "$interval" "$duration" \
+		"live=262144000 fill=$fill fill-at=$at fill-past=$past rate=$rate size=4194304 workers=4;$(times $((n - 1)) "live=$others")"
+}
+
+# speedcal: how much the one process writes, slowly, to take the budget 24 MiB under 0; its FILL_DONE line says.
+speedcal() {
+	speed_run "speedcal n=3" 3 50 629145600 25165824 20s
+	speed_run "speedcal n=10" 10 20 629145600 25165824 40s
+}
+
+# speed: the growth of one process against the band of the level low, a tenth of the total, 102 MiB:
+# half a band in an interval of the guard, a whole band, two, and as fast as the process can write.
+speed() {
+	local i rate
+	if [ "$fill3" = 0 ] || [ "$fill10" = 0 ]; then
+		echo "speed needs fill3= and fill10=, from speedcal" >&2
+		exit 2
+	fi
+	for i in $(seq "$runs"); do
+		for rate in 512 1024 2048 0; do
+			speed_run "speed n=3 rate=$rate i=$i" 3 "$rate" "$fill3" -1 10s
+		done
+		for rate in 102 205 410 0; do
+			speed_run "speed n=10 rate=$rate i=$i" 10 "$rate" "$fill10" -1 15s
+		done
+	done
+}
+
 # consumer: the configuration of the first consumer against the same with reservations,
 # then both with the shares that the README advises for several processes.
 consumer() {
@@ -900,11 +977,12 @@ fi
 describe
 for p in "$@"; do
 	case $p in
-	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=*)
+	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=* | fill3=* | fill10=*)
 		declare "$p"
 		continue
 		;;
 	herd | herdabove | herdpaced) ;;
+	cliff | speedcal | speed) ;;
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
 	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | pairsizes | pairlong | pairheld | pairheldlong | pairpause | followshed) ;;

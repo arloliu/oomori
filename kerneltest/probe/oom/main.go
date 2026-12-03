@@ -17,6 +17,8 @@
 //	queue      a queue of buffers of -size bytes that grows at -rate, asking by CanAllocate and reading the level;
 //	           it sheds the oldest -shed-step of the queue on a refusal, and with -use-level when the level is not normal
 //	shed       -live bytes kept and -shed bytes dropped, then Reclaim: how long it took and the room it reported
+//	fill       -live bytes kept, a free heap of -shed bytes, and from -fill-at on -fill bytes written and kept at -rate;
+//	           it asks nothing and prints the level of every sample that changes it
 //
 // With -spawn the probe runs itself once for each entry, all in its own cgroup, and prints each child's lines.
 //
@@ -85,6 +87,8 @@ type options struct {
 	reclaimOnReject    bool
 	trace              bool
 	startAfter         time.Duration
+	fill, fillPast     int64
+	fillAt             time.Duration
 }
 
 func main() {
@@ -130,6 +134,9 @@ func main() {
 	flag.Float64Var(&o.followCores, "follow-cores", 1, "with -follow, the processors the cgroup may use, which the breaker measures against")
 	flag.BoolVar(&o.reclaimOnReject, "reclaim-on-reject", false, "after a rejection, call Reclaim, no sooner than it said")
 	flag.BoolVar(&o.trace, "trace", false, "print a line at each admission and each return of Reclaim, with what the guard read")
+	flag.Int64Var(&o.fill, "fill", 0, "in the fill workload, the bytes written and kept from -fill-at on; 0 writes none")
+	flag.DurationVar(&o.fillAt, "fill-at", 0, "in the fill workload, when into the run the writing starts")
+	flag.Int64Var(&o.fillPast, "fill-past", -1, "in the fill workload, stop writing once the budget is this many bytes under 0; below 0 never does")
 	flag.DurationVar(&o.startAfter, "start-after", 0, "wait this long before anything else, and run that much shorter")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()

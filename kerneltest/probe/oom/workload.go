@@ -67,7 +67,7 @@ func ownHits() (string, error) {
 
 func newWorkload(o options, g oomori.Guard) (*workload, error) {
 	switch o.workload {
-	case "burst", "steady", "unwritten", "grow", "frag", "drop", "queue", "shed":
+	case "burst", "steady", "unwritten", "grow", "frag", "drop", "queue", "shed", "fill":
 	default:
 		return nil, fmt.Errorf("unknown workload %q", o.workload)
 	}
@@ -108,6 +108,8 @@ func (w *workload) run() error {
 		return w.queue()
 	case "shed":
 		return w.shed()
+	case "fill":
+		return w.fill()
 	}
 	if w.o.laterRatio > 0 {
 		time.AfterFunc(w.o.laterAt, func() { setGoLimit(w.o.laterRatio) })
