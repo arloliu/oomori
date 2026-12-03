@@ -1034,20 +1034,22 @@ In the design envelope, with heaps that are all live and every process asking te
 - With room left no guard calls,
   and the guards took 1.6% to 2.0% of the CPU limit at the median 10 s with 10 processes under 300 millicores sampling every 500 ms,
   and 0.7% to 0.8% with 3 processes under one processor sampling every 100 ms.
-- Short of room, over 600 s ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)),
-  each guard made 2 to 3 calls for the net under 300 millicores.
-  The guards took 1.9% to 2.6% of the limit over the run, beyond the same processes without a guard,
-  and 1.0% to 1.4% under one processor, against aims of 5% and 2%.
-  With a call every 30 s, the rule before, they took 4.9% to 5.5% and 1.6% to 1.8%.
+- Short of room, over 600 s, each guard made 2 to 3 calls, none of which helped
+  ([measured](research/2026-12-03-what-a-sample-allocates.md));
+  they are read as the net's, since no counter tells its calls from the others.
+  The guards took 2.0% to 2.4% of the limit over the run under 300 millicores, beyond the same processes without a guard,
+  and 0.7% to 0.9% under one processor, against aims of 5% and 2%.
+  With a call every 30 s, the rule before, they took 4.9% to 5.5% and 1.6% to 1.8%
+  ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)).
 - The costliest 10 s is not the guards':
   the runtime's forced collection, every 2 minutes in all the processes at once,
   took 15% to 16% of the limit under 300 millicores with no guard.
   With guards the costliest 10 s was within 13 ms of that,
   and 114 to 139 ms above it under one processor, 1.1 to 1.4 points.
-- Under one processor, sampling every 100 ms, each guard still called 9 to 13 times in 600 s:
-  most of them for the garbage of its own samples, read from their timing; see open question 18.
-- A cache dropped whole was admitted by `TryReserve` 31 to 45 s later,
-  and after 100 s over a heap all live 5 to 33 s later, once 114 s;
+- A cache dropped whole was admitted by `TryReserve` 30 to 45 s later,
+  and after 100 s over a heap all live 5 to 33 s later, twice about 115 s
+  (measured, [before](research/2026-12-01-net-backoff-and-reclaim-gap.md) a sample allocated less
+  and [after](research/2026-12-03-what-a-sample-allocates.md), alike);
   the rule allows 2 minutes, and 3 with `GOGC` off, which was not run.
   A waiting `Reserve` returned 0.2 s later, twice in 12 runs 25 to 30 s later.
 
@@ -1302,15 +1304,18 @@ and plan 003 implements that.
     see [Go runtime layer](#go-runtime-layer) and [Reclaiming after shedding](#reclaiming-after-shedding)
     ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)).
 18. **What a sample allocates.**
-    One sample of three levels allocates about 25 KiB in 98 allocations (measured on the host, by a benchmark).
-    At an interval of 100 ms that is a hundredth of 1 GiB in about 42 s,
-    so short of room the guard calls `debug.FreeOSMemory` about every 45 s to return its own garbage.
-    [Plan 012](plans/012-what-a-sample-allocates.md) measures a sampler that allocates less.
-    Two processes that had filled the cgroup and were refused every request paused for 6 to 33 s,
-    and a guard's own call, which returned the buffers of its process, ended each pause
-    ([measured](research/2026-12-03-large-requests-from-several-processes.md));
-    whether the garbage of the samples is what brought that call was not isolated,
-    so plan 012 measures the length of that pause as well.
+    Settled ([measured](research/2026-12-03-what-a-sample-allocates.md)):
+    a sample reads each file into a buffer that is used again and parses the bytes.
+    One sample of three levels allocates about 2 KiB in 45 allocations, where it allocated 25 KiB in 98
+    (measured on a workstation, by a benchmark); most of what is left is the opening of the files.
+    At an interval of 100 ms the earlier figure was a hundredth of 1 GiB in about 42 s,
+    and a guard with less available than that garbage called `debug.FreeOSMemory` to return it:
+    9 to 13 times in 600 s in the normal case, against 2 to 3 now.
+    By arithmetic, between two forced collections of the runtime,
+    what is left reaches a hundredth of the total only where the total is under about 230 MiB.
+    That garbage is also what had ended the pause of open question 20 sooner than the net.
+    With next to nothing available, what a program drops without a call to `Reclaim` is now found by the net
+    or by the runtime's forced collection, and no sooner by a collection for the guard's own garbage.
 19. **Calls that help and do not grow rarer.**
     The gap between the guard's calls to return memory grows only while they do not help.
     Where the room is short of the estimated garbage at nearly every sample and every call returns some,
@@ -1324,10 +1329,13 @@ and plan 003 implements that.
     Open: no plan yet.
 20. **What is admitted when the room opens.**
     Two processes whose requests in flight come to 2.5 times the margin, and that do not call `Reclaim`,
-    fill the cgroup with their first requests, are refused everything for 6 to 33 s, and are then let through together:
-    when a guard's call ended a pause, 3 to 14 requests, 79 to 323 MiB, were admitted within 200 ms.
+    fill the cgroup with their first requests, are refused everything until a guard's call returns their buffers,
+    and are then let through together:
+    when a call ended a pause, 3 to 14 requests, 79 to 323 MiB, were admitted within 200 ms.
     39 of 40 runs of 180 s were killed, 22 of them within 2 s of the end of a pause
-    ([measured](research/2026-12-03-large-requests-from-several-processes.md)).
+    ([measured](research/2026-12-03-large-requests-from-several-processes.md), with pauses of 6 to 33 s).
+    A pause now lasts as long as the net waits, 30 to 41 s in 19 of 21, and ends the same way, with as many kills
+    ([measured](research/2026-12-03-what-a-sample-allocates.md)).
     A call to `Reclaim` after a refusal does the same more often.
     Reservations bound it within one process and not across processes.
     Open: no plan yet.
