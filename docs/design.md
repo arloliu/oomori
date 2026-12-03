@@ -798,6 +798,17 @@ Measured on both target kernels ([report](research/2026-11-30-pressure-level-and
   each page still holds a live object, so the runtime returns none.
   The runtime allocated the same objects again into the freed slots, without growing.
   A caller cannot learn from the guard that such a drop worked.
+- Which end of a queue is dropped does not decide it; what was allocated between its objects does
+  ([measured](research/2026-12-04-what-is-seen-after-a-drop.md)).
+  The oldest tenth and the oldest half of a queue of 192 MiB of such objects, allocated alone,
+  were reported in full, and the usage of the container fell by as much.
+  With an object that stays live allocated after each of the queue's, neither was reported and the usage did not fall;
+  as many objects allocated again did not raise it.
+  The call held its caller 51 to 130 ms under one processor and 191 to 499 ms under 300 millicores,
+  with 320 to 512 MiB live before the drop.
+  Fewer live objects between were not measured:
+  the runtime keeps objects of 64 bytes 128 or fewer to a span of 8 KiB (read),
+  and a span with one live object is not returned.
 - After calls of the guard's own, the first `Reclaim` collected in 50 of 50 runs,
   28 to 40 ms after the drop beside bytes on one processor,
   and 0.7 to 0.8 s beside 512 MiB of pointers under 300 millicores
@@ -1061,6 +1072,10 @@ In the design envelope, with heaps that are all live and every process asking te
   (measured, [before](research/2026-12-01-net-backoff-and-reclaim-gap.md) a sample allocated less
   and [after](research/2026-12-03-what-a-sample-allocates.md), alike);
   the rule allows 2 minutes, and 3 with `GOGC` off, which was not run.
+  After 240 s over a heap all live, when the net had called twice and backed off to 2 minutes,
+  it was admitted 3 to 119 s later in 12 runs, 120.1 to 120.3 s after the last collection:
+  the runtime's own collection found the cache and one call of the guard, by its estimate of the garbage (read), returned it;
+  the net found none ([measured](research/2026-12-04-what-is-seen-after-a-drop.md)).
   A waiting `Reserve` returned 0.2 s later, twice in 12 runs 25 to 30 s later.
 
 For `Reserve` the calls had brought the widest gap between two admissions from about two minutes to about one second
@@ -1286,12 +1301,15 @@ and plan 003 implements that.
     ([measured](research/2026-11-30-pressure-level-and-reclaim.md)).
 13. **Whether a drop of small objects is seen.**
     Settled: it is not, when the objects are dropped among live ones;
-    see [Reclaiming after shedding](#reclaiming-after-shedding).
-    The largest queue of the first consumer is of this kind: objects of about 64 bytes, linked by pointers.
-    A queue dropped from its oldest end was not measured;
-    it lies between that case and a run dropped whole, which is seen
+    see [Reclaiming after shedding](#reclaiming-after-shedding)
     ([measured](research/2026-11-30-pressure-level-and-reclaim.md)).
-    [Plan 016](plans/016-what-is-seen-after-a-drop.md) measures it.
+    The largest queue of the first consumer is of this kind: objects of about 64 bytes, linked by pointers.
+    A queue dropped from its oldest end is seen in full where it was allocated alone,
+    and not at all where an object that stays live was allocated after each of its own:
+    what was allocated between its objects decides it, not the end that is dropped
+    ([measured](research/2026-12-04-what-is-seen-after-a-drop.md)).
+    Which of the two a program's queue is nearer to was not measured for any program,
+    nor a queue with fewer live objects between.
 14. **`memory.high` as a ceiling for the level low.**
     `memory.high` is not a limit, by the owner's decision, and the budget does not count it.
     Above it the kernel reclaims from the cgroup and slows its tasks down (read),

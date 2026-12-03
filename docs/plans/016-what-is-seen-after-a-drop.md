@@ -1,6 +1,6 @@
 # 016 — What is seen after a drop
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -43,9 +43,9 @@ Comes after [015-level-that-skips-low.md](015-level-that-skips-low.md) by the ow
       the cells `queuedrop` and `droplate` of the guest script.
 - [x] A calibration: each cell once on each kernel.
 - [x] Predictions, written before the runs.
-- [ ] The four cells of the queue, under both CPU limits, 5 runs of each, on both target kernels.
-- [ ] The drop after the net has backed off, 6 runs, on both target kernels.
-- [ ] The report, and the design and the README brought up to date.
+- [x] The four cells of the queue, under both CPU limits, 5 runs of each, on both target kernels.
+- [x] The drop after the net has backed off, 6 runs, on both target kernels.
+- [x] The report, and the design and the README brought up to date.
 
 ## Calibration
 
@@ -121,3 +121,22 @@ Written after the calibration and before the runs.
   there the net alone finds such a drop, and the report says so under its limits.
 
 ## Outcome
+
+Measured as planned; the [report](../research/2026-12-04-what-is-seen-after-a-drop.md) has the figures.
+All 80 runs of the queue and all 12 of the drop count, and no process was killed.
+Every prediction held.
+
+- **Open question 13 is settled.**
+  A queue dropped from its oldest end is seen in full where it was allocated alone,
+  and not at all where a node that stays live was allocated after each of its own.
+  What was allocated between its nodes decides it, not the end that is dropped.
+- The room that is not reported is there for nodes of the same size: allocated again, they did not raise the usage.
+- **The drop with no call to `Reclaim` is accepted.**
+  Every request was admitted 3 to 119 s after the drop, against the 185 s allowed,
+  and 120.1 to 120.3 s after the last collection before it.
+  The runtime's own collection found the cache and one call of the guard returned it; the net found none.
+- `Reclaim` held its caller 51 to 130 ms under one processor and 191 to 499 ms under 300 millicores;
+  4 of 80 runs, all mixed under 300 millicores, needed more than one call.
+- Not measured: fewer live nodes between the queue's than one for each; the queue of a real program;
+  the drop under `GOGC=off`, where the net alone finds it, and with `WithoutFreeOSMemory`.
+- The design and the README carry the result.

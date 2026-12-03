@@ -94,7 +94,9 @@ when the room is less than the whole heap and the runtime has not collected for 
 and when the first `Reserve` in line has waited two samples.
 The estimate does not see what was dropped since the last collection,
 so after a large cache is dropped a program that allocates nothing more can wait 30 to 45 seconds for the room,
-and up to 2 minutes, 3 with `GOGC` off, where the heap was all live for a long time before.
+and up to 2 minutes where the heap was all live for a long time before,
+when the runtime's own collection, 2 minutes after its last, is what finds the drop;
+up to 3 with `GOGC` off, when only the guard does.
 A call to `Reclaim` after the drop finds the room in under a second.
 The guard waits at least 20 times as long as a call took before the next one,
 and doubles the wait while the calls do not help, up to 30 seconds.
@@ -196,7 +198,8 @@ A caller that arrives while one runs, or too soon after the last one, returns at
 and `RetryAfter`, the time after which a call collects; the guard also makes one call of its own for it at a later sample.
 The collection runs on the guard's goroutine, but it is a full collection of the process:
 over a live heap of 128 MiB rich in pointers it held the caller about 50 ms on one processor
-and 100 to 200 ms under a CPU limit of 300 millicores.
+and 100 to 200 ms under a CPU limit of 300 millicores;
+over 416 to 493 MiB, 54 to 130 ms and 308 to 499 ms.
 Call it after shedding a batch, not after every dropped item.
 It is not a way to try a refused request again:
 where several goroutines, or several processes, ask for large amounts at once,
@@ -205,7 +208,11 @@ Two processes in 256 MiB with 4 goroutines each asking for 16 to 32 MiB, calling
 were killed in every run when they asked with `CanAllocate` alone, and in about half the runs with `TryReserve`.
 `Reclaim` collects under `WithoutFreeOSMemory` too, which stops only the calls the guard makes by itself.
 Small objects dropped here and there among live ones leave their pages in use:
-`Reclaim` then reports no more room than before, although the runtime reuses the freed slots.
+`Reclaim` then reports no more room than before, and the available amount does not rise,
+although the runtime reuses the freed slots for objects of the same size.
+Dropping a queue from its oldest end does not change that:
+a queue of 64-byte objects was reported in full where it had been allocated alone,
+and not at all where an object that stays live had been allocated after each of its own.
 
 ## A limit the process cannot see
 
