@@ -135,6 +135,8 @@ func (r *queueRun) drop(step float64) {
 
 // shed keeps -live bytes for the whole run, as bytes or as a list of nodes, and beside them -shed bytes that it drops:
 // buffers of -size (bytes), or nodes of 64 bytes of which it drops the oldest run (small) or every other one (small-interleaved).
+// With oldest the -shed bytes are a queue of nodes of which it drops the oldest -shed-step;
+// with -interleave a node that stays live was made after each node of the queue.
 // Everything is live at a collection; then it drops and calls Reclaim, again after the time Reclaim says
 // while it did not collect, and prints how long the calls held it, how long after the drop one collected,
 // and the available amount, the level and the cgroup's usage before and after.
@@ -153,13 +155,29 @@ func (w *workload) shed() error {
 		touch(live)
 	}
 	var cache [][]byte
-	var nodes []*node
+	var nodes, beside []*node
 	fill := func() {
 		if w.o.shedKind == "bytes" {
 			for range w.o.shed / w.o.size {
 				b := make([]byte, w.o.size)
 				touch(b)
 				cache = append(cache, b)
+			}
+
+			return
+		}
+		if w.o.shedKind == "oldest" {
+			// A queue of -shed bytes; with -interleave a node that stays live is made after each of its nodes.
+			// The slices are made whole, so that no slice that grew is garbage beside what is dropped.
+			nodes = make([]*node, 0, w.o.shed/64)
+			if w.o.interleave {
+				beside = make([]*node, 0, w.o.shed/64)
+			}
+			for range w.o.shed / 64 {
+				nodes = append(nodes, written())
+				if w.o.interleave {
+					beside = append(beside, written())
+				}
 			}
 
 			return
@@ -180,6 +198,7 @@ func (w *workload) shed() error {
 	time.Sleep(3*w.o.interval + w.o.holdCache)
 	before := w.g.Stats()
 	usageBefore := fragReadings()[3]
+	dropped := 0
 
 	switch w.o.shedKind {
 	case "bytes":
@@ -190,6 +209,9 @@ func (w *workload) shed() error {
 		for i := 0; i < len(nodes); i += 2 {
 			nodes[i] = nil
 		}
+	case "oldest":
+		dropped = int(float64(len(nodes)) * w.o.shedStep)
+		clear(nodes[:dropped])
 	default:
 		return fmt.Errorf("unknown -shed-kind %q", w.o.shedKind)
 	}
@@ -220,20 +242,25 @@ func (w *workload) shed() error {
 
 	// The same amount again, in the same kind: into the slots that were freed, when the runtime kept them.
 	kept := nodes
-	if w.o.shedKind == "small-interleaved" {
+	switch w.o.shedKind {
+	case "small-interleaved":
 		for i := 0; i < len(kept); i += 2 {
 			kept[i] = written()
 		}
-	} else {
+	case "oldest":
+		for i := range dropped {
+			nodes[i] = written()
+		}
+	default:
 		nodes = nil
 		fill()
 	}
 	time.Sleep(3 * w.o.interval)
 	refilled := w.g.Stats()
-	fmt.Printf("SHED kind=%s pointers=%t live=%d shed=%d calls=%d held_ms=%d after_ms=%d collected=%t err=%v retry_ms=%d"+
+	fmt.Printf("SHED kind=%s interleave=%t step=%v dropped=%d pointers=%t live=%d shed=%d calls=%d held_ms=%d after_ms=%d collected=%t err=%v retry_ms=%d"+
 		" available_before=%d available_after=%d gained=%d level_before=%v level_after=%v"+
 		" usage_before=%d usage_after=%d usage_refilled=%d available_refilled=%d free_calls=%d total=%d\n",
-		w.o.shedKind, w.o.livePointers, w.o.live, w.o.shed, calls, held.Milliseconds(), took.Milliseconds(),
+		w.o.shedKind, w.o.interleave, w.o.shedStep, int64(dropped)*64, w.o.livePointers, w.o.live, w.o.shed, calls, held.Milliseconds(), took.Milliseconds(),
 		r.Collected, err, r.RetryAfter.Milliseconds(),
 		before.Available, r.Available, r.Available-before.Available, before.Level, after.Level,
 		usageBefore, usageAfter, fragReadings()[3], refilled.Available, after.FreeCalls, after.Total)
@@ -242,6 +269,7 @@ func (w *workload) shed() error {
 	runtime.KeepAlive(cache)
 	runtime.KeepAlive(kept)
 	runtime.KeepAlive(nodes)
+	runtime.KeepAlive(beside)
 
 	return nil
 }

@@ -78,6 +78,9 @@
 #                with the guard's own calls to return memory and without them
 # speedcal       how much one process writes to take the budget of 3 and of 10 processes under 0
 # speed          one process that writes that much at half a band of the level low in an interval, at one, at two, and flat out
+# queuedrop      a queue of small objects dropped from its oldest end, a tenth and a half of it, then Reclaim:
+#                allocated alone and among objects that stay live, under one processor and under 30% of one
+# droplate       the cell drop with the cache held 240 s first, so that the net has backed off to 2 minutes
 # A word NAME=VALUE among the parts sets a variable of this script, such as a rate of a control.
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
@@ -924,6 +927,28 @@ speed() {
 	done
 }
 
+# queuedrop: a queue of 192 MiB of nodes of 64 bytes beside 128 MiB of nodes that stay live, in 1 GiB:
+# allocated alone, and with a node that stays live made after each of its nodes;
+# the oldest tenth and the oldest half dropped, then Reclaim.
+queuedrop() {
+	local cpu mixed step
+	for cpu in 100% 30%; do
+		for mixed in false true; do
+			for step in 0.1 0.5; do
+				many "queuedrop cpu=$cpu mixed=$mixed step=$step" "quota:1G:$cpu" -workload shed -guard query -gomemlimit 0.9 \
+					-live 134217728 -live-pointers -shed 201326592 -shed-kind oldest -shed-step "$step" -interleave="$mixed" -duration 120s
+			done
+		done
+	done
+}
+
+# droplate: the cell drop in 1 GiB with TryReserve, the cache held 240 s first:
+# past the second call of the net, which then waits 2 minutes or more for the next.
+droplate() {
+	many "droplate gogc=100 wait=try hold=240s" 1G -workload drop -live 671088640 -size 1048576 -request 536870912 \
+		-duration 300s -guard enforce -margin 0.05 -gogc 100 -wait try -hold-cache 240s
+}
+
 # consumer: the configuration of the first consumer against the same with reservations,
 # then both with the shares that the README advises for several processes.
 consumer() {
@@ -983,6 +1008,7 @@ for p in "$@"; do
 		;;
 	herd | herdabove | herdpaced) ;;
 	cliff | speedcal | speed) ;;
+	queuedrop | droplate) ;;
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
 	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | pairsizes | pairlong | pairheld | pairheldlong | pairpause | followshed) ;;

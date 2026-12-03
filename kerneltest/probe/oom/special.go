@@ -192,7 +192,8 @@ func fragReadings() [4]uint64 {
 
 // drop holds -live as a cache, in pieces of -size or as a list of nodes, live through a collection and for -hold-cache;
 // then drops it and asks for -request, by TryReserve every interval or by one Reserve, for at most -duration.
-// It prints how long after the drop the request was admitted, and the collections since.
+// It prints how long after the drop the request was admitted, the collections by then and by the end,
+// the guard's calls before the drop and after, and how long before the drop the last collection ended.
 func (w *workload) drop() error {
 	if w.g == nil {
 		return errors.New("the drop workload needs a guard")
@@ -211,10 +212,15 @@ func (w *workload) drop() error {
 	// The cache is live at this collection, so it is in the live heap until the next.
 	runtime.GC() //nolint:revive // the live heap the guard's estimate starts from is made by a collection
 	time.Sleep(3*w.o.interval + w.o.holdCache)
-	held := w.g.Stats().FreeCalls
+	atDrop := w.g.Stats()
+	held := atDrop.FreeCalls
 	runtime.KeepAlive(cache)
 	runtime.KeepAlive(chain)
 	forced, cycles := collections()
+	// How long before the drop the last collection ended: the runtime starts one of its own 2 minutes after.
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	quiet := time.Since(time.Unix(0, int64(ms.LastGC))) //nolint:gosec // nanoseconds since 1970
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), w.o.duration)
 	defer cancel()
@@ -231,6 +237,9 @@ func (w *workload) drop() error {
 		}
 	}
 	after := time.Since(start)
+	// Read before the request is allocated, which may start a collection of its own:
+	// an unforced collection by now is the runtime's, since the guard's calls are forced ones.
+	forcedAt, cyclesAt := collections()
 	if err == nil {
 		big := make([]byte, w.o.request)
 		touch(big)
@@ -240,9 +249,10 @@ func (w *workload) drop() error {
 	forcedAfter, cyclesAfter := collections()
 	s := w.g.Stats()
 	fmt.Printf("DROP wait=%s hold=%s pointers=%t live=%d request=%d admitted=%t after_ms=%d forced_gcs=%d gcs=%d"+
-		" calls_held=%d calls_after=%d helped=%d\n",
+		" calls_held=%d helped_held=%d calls_after=%d helped=%d quiet_ms=%d forced_at=%d gcs_at=%d\n",
 		w.o.wait, w.o.holdCache, w.o.livePointers, w.o.live, w.o.request, err == nil, after.Milliseconds(),
-		forcedAfter-forced, cyclesAfter-cycles, held, s.FreeCalls-held, s.FreeCallsHelped)
+		forcedAfter-forced, cyclesAfter-cycles, held, atDrop.FreeCallsHelped, s.FreeCalls-held, s.FreeCallsHelped, quiet.Milliseconds(),
+		forcedAt-forced, cyclesAt-cycles)
 
 	return nil
 }
