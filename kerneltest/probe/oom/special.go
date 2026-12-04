@@ -224,18 +224,7 @@ func (w *workload) drop() error {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), w.o.duration)
 	defer cancel()
-	var r oomori.Reservation
-	var err error
-	if w.o.wait == "reserve" {
-		r, err = w.g.Reserve(ctx, w.o.request)
-	} else {
-		for {
-			if r, err = w.g.TryReserve(w.o.request); err == nil || ctx.Err() != nil {
-				break
-			}
-			time.Sleep(w.o.interval)
-		}
-	}
+	r, err := w.ask(ctx)
 	after := time.Since(start)
 	// Read before the request is allocated, which may start a collection of its own:
 	// an unforced collection by now is the runtime's, since the guard's calls are forced ones.

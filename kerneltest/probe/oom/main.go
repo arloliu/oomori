@@ -7,7 +7,8 @@
 //
 //	burst      -workers goroutines each allocate a buffer of -size bytes or less, write every page, hold it -hold, and drop it;
 //	           with -keep, that share of the allocated buffers is kept for the whole run instead;
-//	           with -live, that many bytes are kept beside them for the whole run, as in steady
+//	           with -live, that many bytes are kept beside them for the whole run, as in steady;
+//	           with -quiet-for, nothing is asked for that long from -quiet-at on
 //	steady     -live bytes kept live for the whole run, and -workers goroutines that allocate buffers and drop them at once
 //	unwritten  one reservation of -size bytes allocated, left unwritten and released; a sample later a second one;
 //	           then both buffers written. With -write-first the first is written before its release, as a control
@@ -19,6 +20,7 @@
 //	shed       -live bytes kept and -shed bytes dropped, then Reclaim: how long it took and the room it reported
 //	fill       -live bytes kept, a free heap of -shed bytes, and from -fill-at on -fill bytes written and kept at -rate;
 //	           it asks nothing and prints the level of every sample that changes it
+//	waiters    -live bytes kept as a list, and one caller that asks by Reserve for -size bytes, writes them and drops them, again and again
 //
 // With -spawn the probe runs itself once for each entry, all in its own cgroup, and prints each child's lines.
 //
@@ -89,6 +91,9 @@ type options struct {
 	startAfter         time.Duration
 	fill, fillPast     int64
 	fillAt             time.Duration
+	quietAt, quietFor  time.Duration
+	quietDrop, calls   bool
+	paceWaits          bool
 }
 
 func main() {
@@ -138,6 +143,11 @@ func main() {
 	flag.DurationVar(&o.fillAt, "fill-at", 0, "in the fill workload, when into the run the writing starts")
 	flag.Int64Var(&o.fillPast, "fill-past", -1, "in the fill workload, stop writing once the budget is this many bytes under 0; below 0 never does")
 	flag.DurationVar(&o.startAfter, "start-after", 0, "wait this long before anything else, and run that much shorter")
+	flag.DurationVar(&o.quietAt, "quiet-at", 0, "in the burst and waiters workloads, when into the run nothing more is asked for")
+	flag.DurationVar(&o.quietFor, "quiet-for", 0, "in the burst and waiters workloads, how long nothing is asked for from -quiet-at on; 0 never")
+	flag.BoolVar(&o.paceWaits, "pace-waits", false, "under -rate, wait in sleeps of -backoff, as a worker refused under enforce does")
+	flag.BoolVar(&o.quietDrop, "quiet-drop", false, "in the burst workload, at -quiet-at drop the list of -live-pointers and ask for -request by -wait")
+	flag.BoolVar(&o.calls, "calls", false, "in the burst workload, print a line at each call of the guard to return memory")
 	flag.StringVar(&hits, "hits", "", "comma-separated files that count hits of a limit: memory.events (its max line) or memory.failcnt; own names the process's own cgroup")
 	flag.Parse()
 	if hits != "" {

@@ -81,6 +81,17 @@
 # queuedrop      a queue of small objects dropped from its oldest end, a tenth and a half of it, then Reclaim:
 #                allocated alone and among objects that stay live, under one processor and under 30% of one
 # droplate       the cell drop with the cache held 240 s first, so that the net has backed off to 2 minutes
+# herdgap        the processes of herd within the bound for 300 s, under today's rule and under each ceiling of the gap
+#                between the guard's own calls that a build of plan 017 reads from OOMORI_EXP_OWN_GAP;
+#                each run is followed by the same processes without a guard in 2 GiB, paced to what its own wrote
+# herdidle       the processes of herd without a guard, which allocate nothing and wait 10 ms where a refused caller would,
+#                for 300 s: what asking again every 10 ms costs by itself
+# gapwaiters     one process whose calls to Reserve follow one another and each wait for a call of the guard,
+#                with a quiet time of 200 s in the middle
+# gapbursts      one process at the margin for 100 s, quiet for 15 s and for 90 s, then at the margin again: when the guard calls
+# gapdrop        the same process, which at the quiet time drops what it keeps and asks for more than fits without it,
+#                by TryReserve and by Reserve
+# A word ceiling=DURATION sets that variable for every part after it, and ceiling=0 unsets it.
 # A word NAME=VALUE among the parts sets a variable of this script, such as a rate of a control.
 # consumer   two processes in 256 MiB, each with GOMEMLIMIT at 90% of the limit, that ask by CanAllocate alone
 #            or by TryReserve: the kill rate of the burst; then the same with a share of 40% each and a margin of 5%
@@ -783,16 +794,161 @@ followshed() {
 	runs=$saved
 }
 
-# herd_run LABEL QUOTA N INTERVAL LIVE WORKERS SIZE GUARD RATE: one run of N processes that each keep LIVE bytes as a list of nodes
+# herd_run LABEL QUOTA N INTERVAL LIVE WORKERS SIZE GUARD RATE [waits]: one run of N processes that each keep LIVE bytes as a list of nodes
 # and whose WORKERS callers each reserve a buffer of up to SIZE, write it, hold it one interval and drop it;
-# RATE is the most MiB a second a process asks for, 0 for no bound.
+# RATE is the most MiB a second a process asks for, 0 for no bound; with waits a process ahead of RATE waits 10 ms at a time,
+# as a refused caller does, where otherwise it sleeps once.
 herd_run() {
-	local label=$1 quota=$2 n=$3 interval=$4 live=$5 workers=$6 size=$7 guard=$8 rate=$9 spawn i
+	local label=$1 quota=$2 n=$3 interval=$4 live=$5 workers=$6 size=$7 guard=$8 rate=$9 waits=${10:-} spawn i
 	spawn=gogc=100
 	for i in $(seq 2 "$n"); do spawn="$spawn;gogc=100"; done
-	one "herd $label guard=$guard" "$quota" -workload burst -guard "$guard" -gomemlimit "$herd_gomemlimit" -interval "$interval" \
+	one "herd $label guard=$guard$waits" "$quota" -workload burst -guard "$guard" ${waits:+-pace-waits} -gomemlimit "$herd_gomemlimit" -interval "$interval" \
 		-live "$live" -live-pointers -workers "$workers" -size "$size" -hold "$interval" -rate "$rate" \
 		-duration "$herd_duration" -trace="$herd_trace" -spawn "$spawn" -cpu-window 10s
+}
+
+# own_gap CEILING: the runs that follow get CEILING as the most the gap between the guard's own calls doubles to,
+# in a build of plan 017; 0 leaves today's rule. A build that does not read the variable runs today's rule either way.
+own_gap() {
+	if [ "$1" = 0 ]; then
+		unset OOMORI_EXP_OWN_GAP
+	else
+		export OOMORI_EXP_OWN_GAP=$1
+	fi
+}
+
+# admitted_rate OUTPUT: the mean over the processes of a run of what each wrote, in MiB a second,
+# from their SUMMARY lines; 0 where there is none.
+admitted_rate() {
+	awk '/^ *P[0-9]+ SUMMARY / { for (i = 1; i <= NF; i++) if ($i ~ /^mib_per_s=/) { s += substr($i, 11); n++ } }
+		END { if (n) printf "%.2f", s / n; else print 0 }' <<<"$1"
+}
+
+# rotate I WORDS...: the words, begun I - 1 places further on, so that the order of the builds changes from run to run.
+rotate() {
+	local i=$1
+	shift
+	[ $# -gt 0 ] || return 0
+	i=$(((i - 1) % $#))
+	echo "${@:i+1}" "${@:1:i}"
+}
+
+# gap_pair LABEL CEILING CPU N INTERVAL LIVE WORKERS SIZE: one run of herd under CEILING,
+# then the same processes without a guard in 2 GiB, paced to what the processes of that run wrote,
+# and those once more with the waits of a refused caller.
+gap_pair() {
+	local label=$1 c=$2 cpu=$3 out rate
+	shift 3
+	own_gap "$c"
+	out=$(herd_run "$label" "quota:1G:$cpu" "$@" enforce 0)
+	own_gap 0
+	echo "$out"
+	rate=$(admitted_rate "$out")
+	[ "$rate" != 0 ] || return 0
+	herd_run "$label" "quota:2G:$cpu" "$@" none "$rate"
+	herd_run "$label" "quota:2G:$cpu" "$@" none "$rate" waits
+}
+
+# The ceilings of herdgap with 3 processes and with 10, and of gapwaiters; 0 is today's rule, and an empty list leaves the size out.
+gap3="0 30s"
+gap10="0 30s 60s"
+gapw="0 30s 60s"
+
+herdgap() {
+	local i c saved=$herd_duration
+	herd_duration=300s
+	keep_more="|PROGRESS"
+	for i in $(seq "$herd_first" "$runs"); do
+		# shellcheck disable=SC2086 # a list of ceilings
+		for c in $(rotate "$i" $gap3); do
+			gap_pair "n=3 gap=$c i=$i" "$c" 100% 3 100ms 167772160 2 33554432
+		done
+		# shellcheck disable=SC2086 # a list of ceilings
+		for c in $(rotate "$i" $gap10); do
+			gap_pair "n=10 gap=$c i=$i" "$c" 30% 10 500ms 50331648 1 14680064
+		done
+	done
+	keep_more=""
+	herd_duration=$saved
+}
+
+herdidle() {
+	local i saved=$herd_duration saved_runs=$runs
+	herd_duration=300s
+	[ "$runs" -gt 3 ] && runs=3
+	keep_more="|PROGRESS"
+	for i in $(seq "$runs"); do
+		herd_run "n=3 gap=idle i=$i" quota:2G:100% 3 100ms 167772160 2 33554432 idle 0
+		herd_run "n=10 gap=idle i=$i" quota:2G:30% 10 500ms 50331648 1 14680064 idle 0
+	done
+	keep_more=""
+	herd_duration=$saved
+	runs=$saved_runs
+}
+
+# gapwaiters: the process keeps 160 MiB in 512 MiB and asks for 150 MiB at a time; two such buffers do not fit in its budget,
+# so every call after the first waits until a call of the guard has collected the buffer before.
+# From 120 s on it asks nothing for 200 s, then asks again for 60 s. That is more than three times the longest ceiling:
+# a call that waits when the quiet time begins may wait one ceiling, the buffer it then drops is collected one ceiling later,
+# and the gap returns one ceiling after that.
+gapwaiters() {
+	local i c saved=$runs
+	[ "$runs" -gt 5 ] && runs=5
+	keep_more="|WAIT"
+	for i in $(seq "$runs"); do
+		# shellcheck disable=SC2086 # a list of ceilings
+		for c in $(rotate "$i" $gapw); do
+			own_gap "$c"
+			one "gapwaiters gap=$c i=$i" quota:512M:100% -workload waiters -guard enforce -gomemlimit 0.9 -interval 100ms \
+				-live 167772160 -size 157286400 -duration 380s -quiet-at 120s -quiet-for 200s
+			own_gap 0
+		done
+	done
+	keep_more=""
+	runs=$saved
+}
+
+# gap_one LABEL CEILING DURATION ARGS...: one process in 512 MiB that keeps 160 MiB as a list
+# and whose 2 callers reserve buffers of up to 32 MiB, hold each one interval and ask again 10 ms after a refusal,
+# quiet from 100 s on; a line at each call of the guard.
+gap_one() {
+	local label=$1 c=$2 duration=$3
+	shift 3
+	own_gap "$c"
+	one "$label gap=$c" quota:512M:100% -workload burst -guard enforce -gomemlimit 0.9 -interval 100ms \
+		-live 167772160 -live-pointers -workers 2 -size 33554432 -hold 100ms -duration "$duration" -quiet-at 100s -calls "$@"
+	own_gap 0
+}
+
+# gapbursts: quiet for 15 s, less than the ceiling, and for 90 s, more than twice the ceiling, then 60 s at the margin again.
+gapbursts() {
+	local i c saved=$runs
+	[ "$runs" -gt 5 ] && runs=5
+	keep_more="|CALL"
+	for i in $(seq "$runs"); do
+		for c in $(rotate "$i" 0 30s); do
+			gap_one "gapbursts quiet=15s i=$i" "$c" 175s -quiet-for 15s
+			gap_one "gapbursts quiet=90s i=$i" "$c" 250s -quiet-for 90s
+		done
+	done
+	keep_more=""
+	runs=$saved
+}
+
+# gapdrop: at 100 s the process drops its 160 MiB and asks for 300 MiB, which fits only once they are collected, for 90 s at most.
+gapdrop() {
+	local i c wait saved=$runs
+	[ "$runs" -gt 5 ] && runs=5
+	keep_more="|CALL|QDROP"
+	for i in $(seq "$runs"); do
+		for c in $(rotate "$i" 0 30s); do
+			for wait in try reserve; do
+				gap_one "gapdrop wait=$wait i=$i" "$c" 200s -quiet-for 90s -quiet-drop -request 314572800 -wait "$wait"
+			done
+		done
+	done
+	keep_more=""
+	runs=$saved
 }
 herd_duration=180s
 herd_trace=false
@@ -1002,13 +1158,18 @@ fi
 describe
 for p in "$@"; do
 	case $p in
-	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=* | fill3=* | fill10=*)
+	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=* | fill3=* | fill10=* | gap3=* | gap10=* | gapw=*)
 		declare "$p"
+		continue
+		;;
+	ceiling=*)
+		own_gap "${p#*=}"
 		continue
 		;;
 	herd | herdabove | herdpaced) ;;
 	cliff | speedcal | speed) ;;
 	queuedrop | droplate) ;;
+	herdgap | herdidle | gapwaiters | gapbursts | gapdrop) ;;
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;
 	lead | reclaim | shedding | cost | costlong | costguards | reclaimgap | consumer) ;;
 	followholder | followconsumer | followreserve | reclaimpair | reclaimtrace | reclaimone | pairsizes | pairlong | pairheld | pairheldlong | pairpause | followshed) ;;

@@ -31,6 +31,9 @@ type workload struct {
 	printed, frees, lastFree                                                   atomic.Int64
 	// asked is the bytes of every request, admitted or not, which -rate paces.
 	asked atomic.Int64
+	// lastAdmit is when the last request was admitted, in nanoseconds since 1970, and longest the longest time between two.
+	lastAdmit, longest atomic.Int64
+	waits              atomic.Int64 // sleeps of pace under -pace-waits
 	// reclaim calls Reclaim after a rejection under -reclaim-on-reject.
 	reclaim reclaimer
 
@@ -67,7 +70,7 @@ func ownHits() (string, error) {
 
 func newWorkload(o options, g oomori.Guard) (*workload, error) {
 	switch o.workload {
-	case "burst", "steady", "unwritten", "grow", "frag", "drop", "queue", "shed", "fill":
+	case "burst", "steady", "unwritten", "grow", "frag", "drop", "queue", "shed", "fill", "waiters":
 	default:
 		return nil, fmt.Errorf("unknown workload %q", o.workload)
 	}
@@ -110,6 +113,8 @@ func (w *workload) run() error {
 		return w.shed()
 	case "fill":
 		return w.fill()
+	case "waiters":
+		return w.waiters()
 	}
 	if w.o.laterRatio > 0 {
 		time.AfterFunc(w.o.laterAt, func() { setGoLimit(w.o.laterRatio) })
@@ -120,16 +125,17 @@ func (w *workload) run() error {
 		}
 	}
 	var live []byte
-	var chain *node
+	var chain atomic.Pointer[node]
 	if w.o.live > 0 {
 		if w.o.livePointers {
-			chain = newChain(w.o.live)
+			chain.Store(newChain(w.o.live))
 		} else {
 			live = make([]byte, w.o.live)
 			touch(live)
 		}
 	}
 	start := time.Now()
+	w.lastAdmit.Store(start.UnixNano())
 	stop := start.Add(w.o.duration)
 	done := make(chan struct{})
 	// A killed run leaves its last progress line.
@@ -149,10 +155,17 @@ func (w *workload) run() error {
 	if w.o.watch && w.g != nil {
 		go w.watchTotal(done)
 	}
+	if w.o.calls && w.g != nil {
+		go w.watchCalls(start, done)
+	}
 	var wg sync.WaitGroup
+	if w.o.quietDrop && w.g != nil {
+		wg.Go(func() { w.quietDrop(start, func() { chain.Store(nil) }) })
+	}
 	for range w.o.workers {
 		wg.Go(func() {
 			for time.Now().Before(stop) {
+				w.quiet(start)
 				w.one(w.o.size/2 + rand.Int64N(w.o.size/2+1)) //nolint:gosec // a workload, not a secret
 				w.pace(start)
 			}
@@ -161,20 +174,31 @@ func (w *workload) run() error {
 	wg.Wait()
 	close(done)
 	runtime.KeepAlive(live)
-	runtime.KeepAlive(chain)
+	runtime.KeepAlive(chain.Load())
 	w.report("SUMMARY", time.Since(start))
 
 	return nil
 }
 
-// pace waits while the workers together have asked for more than -rate allows since start.
+// pace waits while the workers together have asked for more than -rate allows since start:
+// in one sleep, or under -pace-waits in sleeps of -backoff, as often as a refused worker wakes to ask again.
 func (w *workload) pace(start time.Time) {
 	if w.o.rate <= 0 {
 		return
 	}
-	asked := float64(w.asked.Load()) / (1 << 20)
-	if ahead := time.Duration((asked/w.o.rate - time.Since(start).Seconds()) * float64(time.Second)); ahead > 0 {
-		time.Sleep(ahead)
+	for {
+		asked := float64(w.asked.Load()) / (1 << 20)
+		ahead := time.Duration((asked/w.o.rate - time.Since(start).Seconds()) * float64(time.Second))
+		if ahead <= 0 {
+			return
+		}
+		if !w.o.paceWaits {
+			time.Sleep(ahead)
+
+			return
+		}
+		w.waits.Add(1)
+		time.Sleep(min(ahead, w.o.backoff))
 	}
 }
 
@@ -216,6 +240,7 @@ func (w *workload) one(size int64) {
 	}
 	if admitted {
 		w.admitted.Add(1)
+		w.admission(time.Now())
 		if w.o.trace && w.g != nil {
 			trace(w.g, "ADMIT", fmt.Sprintf("size=%d", size))
 		}
@@ -325,15 +350,20 @@ func (w *workload) report(what string, elapsed time.Duration) {
 	}
 	metrics.Read(gc)
 	p99, most := pauses(gc[3].Value.Float64Histogram())
+	// The time since the last admission counts too: a process that is never admitted again has the longest of all.
+	longest := max(w.longest.Load(), time.Now().UnixNano()-w.lastAdmit.Load())
 	line := fmt.Sprintf("%s elapsed=%v requests=%d admitted=%d rejected=%d stale=%d false_rejections=%d hit_errors=%d frees=%d allocated_mib=%.0f kept_mib=%.0f mib_per_s=%.1f"+
-		" gc_cpu_s=%.3f forced_gcs=%d gcs=%d pause_p99_ms=%.3f pause_max_ms=%.3f",
+		" gc_cpu_s=%.3f forced_gcs=%d gcs=%d pause_p99_ms=%.3f pause_max_ms=%.3f no_admit_max_ms=%d waits=%d",
 		what, elapsed.Round(time.Millisecond), w.requests.Load(), w.admitted.Load(), w.rejected.Load(), w.stale.Load(),
 		w.falseRejections.Load(), w.hitErrors.Load(), w.frees.Load(), mib, float64(w.keptBytes.Load())/(1<<20), mib/elapsed.Seconds(),
-		gc[0].Value.Float64(), gc[1].Value.Uint64(), gc[2].Value.Uint64(), p99*1000, most*1000)
+		gc[0].Value.Float64(), gc[1].Value.Uint64(), gc[2].Value.Uint64(), p99*1000, most*1000, longest/int64(time.Millisecond), w.waits.Load())
 	if w.g != nil {
 		s := w.g.Stats()
 		line += fmt.Sprintf(" state=%v tightest=%q total=%d free_calls=%d free_helped=%d reclaims=%d reclaims_collected=%d",
 			s.State, s.Tightest, s.Total, s.FreeCalls, s.FreeCallsHelped, w.reclaim.calls.Load(), w.reclaim.collected.Load())
+		if what == "SUMMARY" {
+			line += fmt.Sprintf(" own_gap=%q", ownGap())
+		}
 	}
 	fmt.Println(line)
 }
