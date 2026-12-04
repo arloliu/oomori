@@ -1,6 +1,6 @@
 # 017 — A gap between the guard's calls that doubles while the room stays short
 
-- Status: todo
+- Status: in progress
 
 ## Goal
 
@@ -80,16 +80,145 @@ Out of scope:
 
 ## Steps
 
-- [ ] The variant, in a worktree, with unit tests for the doubling and for what returns it; tagged `exp/<date>-gap`.
-- [ ] The cells: `herd` in runs of 300 s with a control paced for each build;
+- [x] The variant, in a worktree, with unit tests for the doubling and for what returns it; tagged `exp/2026-12-04-gap`.
+- [x] The cells: `herd` in runs of 300 s with a control paced for each build;
       a cell of waiters that follow one another; a cell of two bursts with a quiet time between.
-- [ ] A calibration: each cell once on each kernel, on both builds.
-- [ ] Predictions, written before the runs.
-- [ ] The cost: with 3 processes, 6 runs of today's build, of the ceiling of 30 s and of the control of each;
-      with 10, 4 runs of today's build, of each ceiling and of the control of each;
+      Added on the calibration: a second control that waits as a refused caller does, a cell `herdidle` of that wait alone,
+      and a cell `gapdrop` of a cache dropped while the gap is at its ceiling.
+- [x] A calibration: each cell once on each kernel, on both builds.
+- [x] Predictions, written before the runs.
+- [ ] The cost: with 3 processes, 3 runs of today's build, of the ceiling of 30 s and of the two controls of each;
+      with 10, 2 runs of today's build, of each ceiling and of the two controls of each; `herdidle` once;
       on both target kernels, the host's load logged beside every run.
-- [ ] What must not get worse: the cells above, on both builds, on both target kernels.
+      The runs are fewer than the 6 and 4 first planned, by the owner's choice of 2026-12-04, for the time they take.
+- [ ] What must not get worse, on both target kernels:
+      the cells of this plan in 2 runs on both builds;
+      the cells of earlier plans once on the variant under a ceiling of 30 s, read against their reports.
 - [ ] The report, and the design brought up to date.
+
+## Calibration
+
+Each cell once on each kernel, with the rule off and under each ceiling.
+These are not results.
+
+- **The rule as built.**
+  The gap of the guard's own calls is kept beside today's gap,
+  and a call of the guard's own waits for the longer of the two.
+  The net's call is not under it and does not double it, and neither does a call that `Reclaim` asked for.
+  The ceiling is read from an environment variable;
+  without it the rule is off, and the tests of today's rule pass unchanged.
+  So today's build, in every run of this plan, is the variant's binary with the rule off.
+  Each process prints the ceiling its guard read.
+- **What the arithmetic of the scope missed.**
+  A worker of the probe that is refused asks again 10 ms later.
+  The 76 to 88 ms for a call, from plan 014, was the cost of a run over its calls, with that loop in it.
+  Under a ceiling the processes are refused for nearly all of a run:
+  57,300 times each with 3 processes, against 48,000 on today's build.
+  The cell `herdidle` was added:
+  the processes with no guard, which allocate nothing and wait 10 ms where a refused caller would.
+  They took 3.6% of the CPU limit on 6.8 and 4.9% on 5.4 with 3 processes, and 15.5% and 21.7% with 10.
+- **The cost against the control**, one pair for each.
+  No process was killed.
+  The pair marked with a star had 130 ms of steal time in one 10 s and would not count.
+
+  | Kernel | Processes | Ceiling | Cost, % of the limit | Costliest 10 s | Calls by a process | MiB written | Longest without an admission |
+  |--------|-----------|---------|----------------------|----------------|--------------------|-------------|------------------------------|
+  | 6.8 | 3 | none | 14.1 | +20.8 | 185 to 188 | 68,887 | 2.9 to 3.5 s |
+  | 6.8 | 3 | 30 s | 4.7 | +5.6 | 12 to 13 | 5,631 | 18 to 24 s |
+  | 6.8 | 10 | none | 24.0 | +30.2 | 64 to 91 | 23,116 | 11 to 14 s |
+  | 6.8 | 10 | 30 s | 17.8 | +23.0 | 11 to 26 | 5,139 | 21 to 29 s |
+  | 6.8 | 10 | 60 s | 16.3 | +13.1 | 6 to 26 | 3,837 | 30 to 44 s |
+  | 5.4 | 3 | none | 15.1 | +16.9 | 178 to 186 | 66,688 | 3.5 to 3.7 s |
+  | 5.4 | 3 | 30 s | 4.8* | +7.2 | 13 to 14 | 6,051 | 19 to 23 s |
+  | 5.4 | 10 | none | 27.6 | +34.2 | 61 to 130 | 23,577 | 7.7 to 10 s |
+  | 5.4 | 10 | 30 s | 21.7 | +22.9 | 10 to 51 | 6,948 | 13 to 21 s |
+  | 5.4 | 10 | 60 s | 21.7 | +28.5 | 7 to 26 | 4,050 | 45 to 58 s |
+
+- **A control that waits**, added: the control once more, which waits 10 ms at a time where the control sleeps once.
+  One pair on 6.8 under a ceiling of 30 s.
+  It counted 175,800 waits for the 171,600 refusals of the guarded run with 3 processes, and 273,500 for 266,000 with 10,
+  and wrote within 1% of what the guarded run wrote.
+  A wait took 42 to 44 µs of processor time, where `herdidle` gives 62 and 47.
+  The loop was 2.4% of the CPU limit with 3 processes and 12.9% with 10.
+  Net of it the guards took 1.9% and 4.1%, against 4.4% and 17.0% with it,
+  and the costliest 10 s was 2.0% and 6.0% above that of the control that waits.
+  It was not run on 5.4, nor beside today's build, before the runs.
+- **Two bursts**, one process in 512 MiB that is at the margin for 100 s, quiet for 15 s or 90 s, and at the margin again.
+  Today's build called every 1.4 to 1.8 s through a burst.
+  Under a ceiling of 30 s the calls of the first burst came 0.5, 1.8, 4.4, 9.5, 19.5 and 39.3 s into it,
+  then 30.1 s apart,
+  and the process wrote 2,600 to 3,700 MiB against 19,900 to 24,600.
+  After 15 s of quiet, today's build called 0.3 s into the second burst,
+  and the variant 14.6 s into it, 30.1 s after its last call.
+  After 90 s, both builds called 0.1 to 0.2 s into the second burst, by the net, and the call did not help;
+  neither called again for 30.1 s.
+  Then today's build called every 1.7 s, and the variant after 1.7, 3.3, 6.5 and 12.9 s: its gap had returned.
+  The 30 s without a call is today's rule: a call of the net that did not help takes the gap to 30 s at once.
+- **A cache dropped at the ceiling**, the cell `gapdrop`, added:
+  the process of the two bursts drops its live list after 100 s at the margin and asks for 300 MiB,
+  with no call to `Reclaim`.
+  On today's build the request was admitted 0.04 to 1.0 s after the drop;
+  under a ceiling of 30 s, 29.1 to 29.9 s after it, asked by `TryReserve` or by a `Reserve` that waits.
+- **Waiters that follow one another.**
+  The first two requests of a run or after the quiet time fit and do not wait.
+  On today's build each waiter after them waited 1.4 to 2.0 s, and one 2.9 s on 5.4.
+  Under a ceiling of 30 s the waits began at 2.8 s on 5.4 and at 4.2 s twice on 6.8, then twice the last, up to 30.1 s;
+  under 60 s the same up to 60.1 s, with one waiter returned by a call of the net after 33 to 41 s.
+  Where the first waits were 4.2 s, one call of the run was judged not to have helped, and today's rule doubled the gap:
+  a waiter granted while a call still runs allocates during it.
+  After a quiet time of 150 s the gap under 60 s had not returned on 6.8:
+  the waiter after it waited 17 s, where it waited 1.5 to 1.7 s on the other builds.
+  The quiet time was made 200 s, and on 5.4 the waiter after it waited 1.7 to 3.3 s on every build.
+  The cell was not run again on 6.8 before the runs.
+
+## Predictions
+
+Written after the calibration and before the runs.
+
+- **The cost against the control, which the verdict is on.**
+  Today's build takes 12% to 18% of the CPU limit with 3 processes and 21% to 31% with 10, as in plan 014.
+  Under a ceiling of 30 s the guards take 3.5% to 6.5% with 3 processes and 15% to 25% with 10; under 60 s, 14% to 25%.
+  Every cell is over its aim, and the costliest 10 s is over it in every cell.
+  So by this reading the plan does not pass, and the ceilings are not told apart.
+- **The loop of a refused caller is most of that under a ceiling.**
+  A wait takes 35 to 60 µs of processor time.
+  Under a ceiling the loop is 2% to 4% of the limit with 3 processes and 11% to 20% with 10;
+  on today's build, 1.5% to 3.5% and 6% to 12%.
+- **Net of the loop.**
+  Today's build takes 10% to 15% with 3 processes and 13% to 21% with 10: over the aims by this reading too.
+  Under a ceiling of 30 s the mean of a kernel is 1.2% to 2.8% with 3 processes, either side of the aim of 2%,
+  and 3% to 5.5% with 10, either side of 5%; under 60 s it is 2% to 4.5%, within the aim.
+  The costliest 10 s is 1% to 5% above that of the control that waits with 3 processes and 3% to 10% with 10,
+  over the aim in most pairs: the calls of a run come close together at its start, while the gap is still short.
+- A process calls 170 to 195 times in a run of 300 s on today's build with 3 processes and 50 to 140 times with 10;
+  under a ceiling of 30 s, 11 to 16 times and 9 to 55; under 60 s, 5 to 30.
+- No process is killed in any run.
+- **What the variant takes away.**
+  Under a ceiling of 30 s the processes write 7% to 11% of what they write on today's build with 3 processes,
+  and 18% to 34% with 10; under 60 s, 13% to 21%.
+  On today's build the longest time a process goes without an admission is 2.5 to 4.5 s with 3 processes
+  and 6 to 15 s with 10;
+  under 30 s it is 16 to 27 s and 12 to 32 s, and under 60 s, 27 to 63 s.
+- **Waiters that follow one another.**
+  On today's build each waits 1.2 to 2.2 s, and up to 4.5 s where a call was judged not to have helped.
+  Under a ceiling the waits double from 1.3 to 4.5 s up to the ceiling;
+  none is longer than 30.5 s under 30 s or 60.5 s under 60 s,
+  and under 60 s one waiter in a run is returned by the net's call before the gap is over.
+  After the quiet time of 200 s the first waiter that waits does so for under 4.5 s on every build: the gap has returned.
+- **Two bursts.**
+  After 15 s of quiet, today's build calls within 0.5 s of the second burst,
+  and the variant 13 to 16 s into it, 30 s after its last call and no sooner.
+  After 90 s, both builds call within 0.5 s, by the net, and the call does not help; neither calls again for 30 s.
+  Then today's build calls every 1.4 to 1.9 s, and the variant at gaps that double from under 2 s.
+  So the variant's first call comes as soon as today's; the 30 s that follow are today's rule and not the variant's.
+- **A cache dropped at the ceiling.**
+  On today's build the request is admitted within 2 s of the drop; under a ceiling of 30 s, 28 to 31 s after it.
+  That is within the 45 s of the rule of 2026-12-02, and later than on today's build: the report says so.
+- **The cells of earlier plans, under a ceiling of 30 s**, read as in their reports:
+  a cache dropped whole is found by the net 31 to 45 s later, and a late drop within 185 s;
+  `Reclaim` after a shed collects at its first call in every run;
+  no process skips low in `cliff`.
+  The guard's own calls are few in these cells, so the rule has little to hold.
 
 ## Verification
 
@@ -101,6 +230,18 @@ Out of scope:
   The cost is also read from 120 s into the run on, once the gap has grown, and both are reported;
   the verdict is on the whole run.
 - A run counts where no process was killed and the host took under 100 ms of steal time in 10 s.
+- **The loop of a refused caller**, a second reading beside the verdict, by a formula fixed before the runs.
+  The control that waits is the control once more, paced by waits of 10 ms where the control sleeps once.
+  The processor time of one wait is what it took more than the control, both scaled to the volume of the guarded run,
+  over the waits it counted.
+  The loop in a guarded run is that time for each of its refusals, and the cost net of the loop is the cost less it.
+  The costliest 10 s is also read against the costliest of the control that waits.
+  Both builds are read the same way.
+  `herdidle` gives the time of a wait a second way, as a check.
+  The probe's wait of 10 ms is the probe's and not a consumer's;
+  which reading judges the aims is the owner's to say on the report.
+- A pair that does not count is run once more after the other runs of its kernel; lost again, it is reported as lost.
+  The reading net of the loop counts where the control that waits counts as well.
 - **What the variant takes away** is reported, not judged by a number:
   the volume admitted against today's build, and the longest time without an admission.
   The priorities put the guard's load before the recovery and the recovery before the throughput;
