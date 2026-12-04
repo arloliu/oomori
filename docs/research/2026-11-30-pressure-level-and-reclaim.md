@@ -8,6 +8,11 @@
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revisions: the builds in the table under Method
 
+Superseded in part: a queue dropped from its oldest end does not lie between the two cases under Limits.
+`Reclaim` reported all of it where the queue had been allocated alone,
+and none of it where an object that stays live had been allocated after each of its nodes,
+as [2026-12-04-what-is-seen-after-a-drop.md](2026-12-04-what-is-seen-after-a-drop.md) measures.
+
 ## Question
 
 Plan 009 builds a pressure level and a call to reclaim, requirements 12 and 13 of the specification.
