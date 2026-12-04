@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"time"
 
 	"github.com/arloliu/oomori/internal/cgroup"
@@ -51,6 +52,9 @@ type config struct {
 	threshold int64
 	// bound is the least bound of the options and the environment, and 0 when there is none.
 	bound uint64
+	// ownCeil is the most ownGap doubles to, and 0 for no such gap.
+	// Experiment of plan 017, not for merging: it is read from the environment variable ownGapEnv.
+	ownCeil time.Duration
 	// freeOS is true, unless WithoutFreeOSMemory turned it off,
 	// when the guard returns free memory to the system for a Reserve that waits or when the room runs short.
 	// Reclaim does not look at it.
@@ -218,6 +222,11 @@ func configure(env string, opts []Option) (config, error) {
 		}
 		if err := opt(&c); err != nil {
 			return config{}, err
+		}
+	}
+	if v := os.Getenv(ownGapEnv); v != "" {
+		if c.ownCeil, err = time.ParseDuration(v); err != nil || c.ownCeil < 0 {
+			return config{}, fmt.Errorf("%s: %q is not a duration of 0 or more", ownGapEnv, v)
 		}
 	}
 	if c.staleAge == 0 {

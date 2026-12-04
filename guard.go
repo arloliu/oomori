@@ -157,6 +157,14 @@ type guard struct {
 	lastFree time.Time
 	lastCall time.Duration
 	freeGap  time.Duration
+	// ownGap is the least time after a call before the guard asks for one on its own, for its estimate of the garbage
+	// or for the first waiter in line: it doubles after each such call, helped or not, up to cfg.ownCeil,
+	// and returns to 0 once no sample has been short, as lastShort says, for as long as it is.
+	// It is 0 while cfg.ownCeil is. Experiment of plan 017.
+	ownGap time.Duration
+	// lastShort is when the last sample was published that found the room short of the estimate of the garbage,
+	// or the first waiter in line two publishes there.
+	lastShort time.Time
 	// netGap is how long the net waits after calls of its own, and 0 before any and once the room is not short.
 	netGap time.Duration
 	// netShare is the part of half the net's wait that is added to it, in [0, 1), drawn for each collection seen.

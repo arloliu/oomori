@@ -85,6 +85,8 @@ func (g *guard) freeOnce() {
 	g.freeCalls.Add(1)
 	if asked {
 		g.lastAsked, g.askedCall = end, end.Sub(start)
+	} else if !g.freeNet {
+		g.growOwnGap()
 	}
 	if errBefore == nil && errAfter == nil {
 		if g.freeNet {

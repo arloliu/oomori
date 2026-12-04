@@ -93,6 +93,7 @@ func (g *guard) watchRoom(s sampled) {
 	short := func(n uint64) bool {
 		return n >= s.total/100 && room < int64(min(n, cgroup.MaxBytes)) //nolint:gosec // at most 2^60
 	}
+	g.watchShort(now, short(s.garbage))
 	if short(s.garbage) {
 		g.askFree(false)
 	} else if !short(s.reclaimable) {
@@ -121,10 +122,38 @@ func (g *guard) askFree(net bool) {
 	if !g.cfg.freeOS || g.freeing {
 		return
 	}
-	if !g.lastFree.IsZero() && g.seams.clock.now().Sub(g.lastFree) < g.gap() {
+	gap := g.gap()
+	// The net is not under ownGap: it is what finds memory dropped where nothing else looks.
+	if !net {
+		gap = max(gap, g.ownGap)
+	}
+	if !g.lastFree.IsZero() && g.seams.clock.now().Sub(g.lastFree) < gap {
 		return
 	}
 	g.startFree(net)
+}
+
+// ownGapEnv names the environment variable that holds the ceiling of ownGap, as a duration. Experiment of plan 017.
+const ownGapEnv = "OOMORI_EXP_OWN_GAP"
+
+// watchShort records a sample that is short, of the estimate of the garbage as garbage says or with a waiter two publishes in line,
+// and returns ownGap to 0 once no sample has been short for as long as ownGap is.
+// One sample that is not short does not return it: after a call that helped the estimate is next to nothing.
+// The caller holds mu.
+func (g *guard) watchShort(now time.Time, garbage bool) {
+	if garbage || g.headWaits >= 2 {
+		g.lastShort = now
+	} else if now.Sub(g.lastShort) >= g.ownGap {
+		g.ownGap = 0
+	}
+}
+
+// growOwnGap doubles ownGap after a call the guard made on its own, from the gap that follows a call today,
+// up to cfg.ownCeil. The caller holds mu.
+func (g *guard) growOwnGap() {
+	if g.cfg.ownCeil > 0 {
+		g.ownGap = min(max(2*g.ownGap, callGapFactor*g.lastCall, g.cfg.interval), g.cfg.ownCeil)
+	}
 }
 
 // startFree asks freeLoop for one call; the caller holds mu and has seen that none is asked for.
