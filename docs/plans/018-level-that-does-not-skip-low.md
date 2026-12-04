@@ -1,0 +1,108 @@
+# 018 — Remedies for a level that skips low
+
+- Status: todo
+
+## Goal
+
+Measure remedies for a level that goes from normal to critical with no sample at low between,
+open question 15 of the [design](../design.md#open-questions).
+[Plan 015](015-level-that-skips-low.md) found two ways and read a third from the code:
+
+- **The speed.**
+  The usage crosses the band of low between two samples.
+- **The cliff.**
+  A free heap larger than the budget leaves the budget in one sample, under `WithoutFreeOSMemory`.
+- **A free heap a little smaller than the budget**, not measured:
+  it leaves a band as narrow as the difference.
+
+The rule of the budget was settled on 2026-12-03 and is not changed.
+A remedy is in the documentation or in how the level is read, by the owner's choices of 2026-12-04:
+
+- for the speed, no change to the code:
+  the advice to do at critical what is done at low, and a band of low set by `WithLowLevel` to fit the growth;
+- for the free heap, a variant in which the level is read without the free heap, measured and not adopted by this plan.
+
+## Scope
+
+In scope:
+
+- **The speed, at any place in the interval.**
+  The samples of plan 015 fell at one place in the interval, so its counts are not rates.
+  Here each process starts after a time drawn from 0 to one interval, by `-start-after`,
+  and the filling starts a time drawn the same way later:
+  the guard of a process is made after its wait, so a start drawn alone leaves the process that writes at one place.
+  By the arithmetic a level skips low in a share of the runs of 1 less the band divided by the growth in one interval,
+  and in none where the band is at least that growth, unless a sample is late.
+  The cells of `speed` of plan 015, with 3 processes sampling every 100 ms and 10 sampling every 500 ms:
+
+  | Band of low | Growth in an interval | Band over growth | Skips, by the arithmetic |
+  |---|---|---|---|
+  | 10%, the default | two bands | 0.5 | half the runs |
+  | 10% | one band | 1 | none but by a late sample |
+  | 10% | half a band | 2 | none |
+  | 20%, by `WithLowLevel` | two default bands | 1 | none but by a late sample |
+
+- **A free heap a little smaller than the budget, as it is today.**
+  The cell `cliff` of plan 015 with a free heap 22 MiB and 82 MiB under the holder's budget,
+  the others filling at half a band in an interval, which alone skipped no level in plan 015;
+  with the guard's calls and with `WithoutFreeOSMemory`.
+  Read from the code, to be checked:
+  the budget falls to the difference in one sample, and at 22 MiB the others cross what is left within the next;
+  with the calls on, the guard then asks for a call, and the level comes back when the free heap is returned.
+- **The level read without the free heap**, in a variant built only to be measured.
+  The budget and what the guard admits stay as they are.
+  The level is read from the budget as it would be with no free heap counted as room,
+  so it does not fall by the free heap in one sample.
+  Cells: `cliff` of plan 015, a free heap larger than the budget, and the two smaller ones above,
+  each with the guard's calls and with `WithoutFreeOSMemory`.
+- **What the variant costs**: the time a process reads low or critical while its budget is above the band.
+  Read from the code, to be checked:
+  under the variant a process reads critical for as long as it holds a large free heap in a container that is nearly full.
+  With the guard's calls on that is until the estimate or the net asks for a call, 30 s or more for the net.
+
+Out of scope:
+
+- Sampling faster near the band: it adds load where memory is short, against the first priority.
+- A change to the rule of the budget.
+- A guard that returns the free heap before the cgroup binds:
+  more calls, against [plan 017](017-gap-that-doubles-while-the-room-stays-short.md).
+
+Comes after plan 017.
+Where the owner adopts its variant, the cells here run on it:
+the cliff with the guard's calls on rests on how soon the guard calls.
+
+## Steps
+
+- [ ] The probe's cells: `speed` with a start drawn for each process and for the filling;
+      `cliff` with a free heap of a given size.
+- [ ] The variant, in a worktree, with unit tests for the level beside a free heap; tagged `exp/<date>-level`.
+- [ ] A calibration: each cell once on each kernel.
+- [ ] Predictions, written before the runs.
+- [ ] The speed: 60 runs of each row of the table, with 3 processes and with 10, on both target kernels.
+- [ ] The smaller free heaps on today's build, 10 runs of each cell, on both target kernels.
+- [ ] The variant: 10 runs of each cell, on both target kernels.
+- [ ] The report; the design and the README brought up to date with the advice on the band.
+
+## Verification
+
+- A process skips low as in plan 015: a sample reads critical and the sample before it read normal.
+  A run counts where no process was killed, every process reached critical, and no change of level was unobserved.
+- **The speed.**
+  No sampling removes a skip at every rate, so the remedy is not that no run skips.
+  It is remedied where the documentation can name a band that does not skip:
+  no run of 60 skips where the band is at least twice the growth in an interval,
+  which puts the rate under 5% with 95% confidence.
+  The rows at a band of once the growth and of half are read against the arithmetic and reported as rates.
+  The row with `WithLowLevel` says whether a wider band does what a slower growth does.
+- **The smaller free heap** is a baseline: how many runs skip low, with the calls and without,
+  and with the calls on, how long the level stays under normal before the free heap is returned.
+- **The variant** removes the cliff where no process skips low in the 10 runs of each of its cells,
+  where today's build skipped.
+  Its cost is the time read at low or critical with a budget above the band, in each cell, reported beside.
+- The plan does not adopt the variant.
+  The report puts what it removes beside what it costs, with the guard's calls and without,
+  and the owner decides: adopt it, adopt it under `WithoutFreeOSMemory` alone, or leave the cliff to the documentation.
+  The godoc of the level says it is read from the budget; adopting the variant changes that sentence.
+- Open question 15 is settled where the speed has its advice and the owner has decided on the variant.
+
+## Outcome

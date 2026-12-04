@@ -1331,7 +1331,9 @@ and plan 003 implements that.
     Not measured: how often a level skips low at a rate,
     and a free heap a little smaller than the budget, which by the code only the net returns,
     once no collection has completed for 30 s or more.
-    Open: by the owner's rule of 2026-12-03 a plan of its own measures a remedy; it is not yet written.
+    Open: [plan 018](plans/018-level-that-does-not-skip-low.md) measures the remedies, by the owner's choices of 2026-12-04:
+    for the speed, a band of low that fits the growth, with no change to the code;
+    for the free heap, a level read without it, in a variant that the plan does not adopt.
 16. **A `GOMEMLIMIT` that follows the room of the container.**
     Settled: not adopted, by the owner's choice ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)).
     A limit set at each sample to the process's own usage plus the room of the cgroup, with a floor above the live heap
@@ -1379,7 +1381,9 @@ and plan 003 implements that.
     the rule bounds one guard, to about a twentieth of the time, and the aims are for the container.
     The same volume without a guard, each process under its share of the limit, took more processor time, not less,
     and at a quarter of the pace the ten cost 3.6% to 5.9%.
-    Open: by the owner's rule of 2026-12-03 a plan of its own measures a cap on these calls; it is not yet written.
+    Open: [plan 017](plans/017-gap-that-doubles-while-the-room-stays-short.md) measures a cap,
+    by the owner's choice of 2026-12-04:
+    a gap that doubles after each call of the guard's own while the room stays short, a waiting `Reserve` under it.
 20. **What is admitted when the room opens.**
     Two processes whose requests in flight come to 2.5 times the margin, and that do not call `Reclaim`,
     fill the cgroup with their first requests, are refused everything until a guard's call returns their buffers,
