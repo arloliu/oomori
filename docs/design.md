@@ -1022,12 +1022,20 @@ So the calls are spaced, and the three cases share one gap:
   the call for a waiter like any other.
   The gap is one interval, and at least 20 times the wall time the last call took.
   That is a spacing, not a bound on the processor time: a call can use more than one processor.
+- The gap doubles, up to a ceiling of 30 s that `WithMaxFreeGap` can lower,
+  after each call the guard made on its own, for its estimate of the garbage or for a waiter,
+  whether or not the call helped.
+  Processes held at the margin, whose calls help every time, would else call at the least gap for as long as they are held.
+  A call that the net or a `Reclaim` asked for does not double it for having been made.
 - A call is judged by what the runtime holds from the system, its total less what it released.
-  When the call lowered that by at least a hundredth of the total, the gap returns to one interval.
-  When it did not, the gap doubles, up to 30 s, or the stale age when that is longer;
-  after such a call that the net asked for, the gap is 30 s at once.
+  When the call did not lower that by at least a hundredth of the total, the gap doubles, whoever asked for the call;
+  after such a call that the net asked for, the gap is the ceiling at once.
   The room is no measure of a call: it also rises when another process in the cgroup lets go.
   What the runtime released is none either: it also rises when the heap grows into memory not yet backed.
+- A call that helped does not return the gap.
+  It returns to one interval once there has been no call and no short sample for as long as the gap is:
+  short of the estimated garbage, or with a waiter that has waited two samples.
+  One sample that is not short does not return it: after a call that helped the estimate is next to nothing.
 - An admission does not change the gap.
 
 Measured on both target kernels while the net called every 30 s ([report](research/2026-11-29-calls-to-return-memory.md));

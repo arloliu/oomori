@@ -189,6 +189,14 @@ func run(o options) error {
 		if o.margin >= 0 {
 			opts = append(opts, oomori.WithSafetyMargin(o.margin))
 		}
+		// From the environment and not a flag, so that the copies of -spawn get it as well.
+		if v := ownGap(); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return fmt.Errorf("%s: %w", ownGapEnv, err)
+			}
+			opts = append(opts, oomori.WithMaxFreeGap(d))
+		}
 		var err error
 		if g, err = oomori.New(opts...); err != nil {
 			return err

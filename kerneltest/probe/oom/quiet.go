@@ -12,9 +12,9 @@ import (
 	"github.com/arloliu/oomori"
 )
 
-// ownGapEnv names the variable a build of plan 017 reads the ceiling of the gap between the guard's own calls from.
-// The probe only prints it: the builds that do not know it run today's rule.
-const ownGapEnv = "OOMORI_EXP_OWN_GAP"
+// ownGapEnv names the variable the probe reads the ceiling of the gap between the guard's calls from,
+// for WithMaxFreeGap; empty leaves the default.
+const ownGapEnv = "OOM_PROBE_MAX_FREE_GAP"
 
 // quiet sleeps to the end of the quiet time of -quiet-at and -quiet-for when the run is inside it.
 func (w *workload) quiet(start time.Time) {
@@ -129,7 +129,7 @@ func noAdmit(longest *atomic.Int64, d int64) {
 	}
 }
 
-// ownGap returns the ceiling the environment gives a build of plan 017, and the empty string for today's rule.
+// ownGap returns the ceiling the environment gives, and the empty string for the default.
 func ownGap() string {
 	return os.Getenv(ownGapEnv)
 }

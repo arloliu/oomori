@@ -51,6 +51,8 @@ type config struct {
 	threshold int64
 	// bound is the least bound of the options and the environment, and 0 when there is none.
 	bound uint64
+	// maxGap is the most the gap between two calls to return memory grows to.
+	maxGap time.Duration
 	// freeOS is true, unless WithoutFreeOSMemory turned it off,
 	// when the guard returns free memory to the system for a Reserve that waits or when the room runs short.
 	// Reclaim does not look at it.
@@ -162,13 +164,33 @@ func WithLargeThreshold(bytes int64) Option {
 // so without the calls the room stays used until the runtime's next collection,
 // which under GOGC=off and no GOMEMLIMIT never comes.
 // A call starts no sooner than one interval after the last one ended, nor than 20 times the last call's own duration.
-// That gap doubles, up to 30 seconds, each time a call lowered what the runtime holds by less than a hundredth of the total,
-// and returns to one interval once one lowers it by more.
+// That gap doubles after each call the guard makes on its own, whether or not it returned memory,
+// and each time a call lowered what the runtime holds by less than a hundredth of the total,
+// up to 30 seconds or what WithMaxFreeGap sets;
+// it returns to one interval once the room has not been short, and no call was made, for as long as the gap is.
 // The call is a full collection that returns every free page;
 // over a large live heap rich in pointers it keeps the processors busy for a second or more.
 func WithoutFreeOSMemory() Option {
 	return func(c *config) error {
 		c.freeOS = false
+
+		return nil
+	}
+}
+
+// WithMaxFreeGap sets the most the gap between two calls to return memory grows to, above 0 and at most 30 seconds.
+// The gap doubles after each call the guard makes on its own while memory stays short, and after any call that did not help,
+// so a process held at the margin of its memory is admitted about what one call in that time returns,
+// and a Reserve that waits there, or memory dropped with no call to Reclaim, may wait that long.
+// A lower ceiling admits more there for more processor time: every call is a full collection.
+// It also stops the growth sooner where the calls cannot help, over a heap that is all live.
+// The default is 30 seconds.
+func WithMaxFreeGap(d time.Duration) Option {
+	return func(c *config) error {
+		if d <= 0 || d > maxFreeGap {
+			return fmt.Errorf("max free gap %v is not above 0 and at most %v", d, maxFreeGap)
+		}
+		c.maxGap = d
 
 		return nil
 	}
@@ -207,6 +229,7 @@ func configure(env string, opts []Option) (config, error) {
 		interval: defaultInterval, parts: uint64(defaultMargin * partsPerUnit),
 		lowParts: uint64(defaultLowLevel * partsPerUnit), hystParts: uint64(defaultHysteresis * partsPerUnit),
 		freeOS: true,
+		maxGap: maxFreeGap,
 	}
 	var err error
 	if c.bound, err = envBound(env); err != nil {

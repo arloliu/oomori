@@ -42,8 +42,8 @@ func (g *guard) publish(budget, took int64) {
 	g.watchHead()
 }
 
-// maxFreeGap is the most the time between two calls to return memory grows to.
-// It is netAge and no more: memory dropped while the calls did not help is found again within it,
+// maxFreeGap is the most the time between two calls to return memory grows to, unless WithMaxFreeGap sets less.
+// It is netAge and no more: memory dropped while the gap stands there is found again within it,
 // once a collection has shown it.
 const maxFreeGap = netAge
 
@@ -93,6 +93,7 @@ func (g *guard) watchRoom(s sampled) {
 	short := func(n uint64) bool {
 		return n >= s.total/100 && room < int64(min(n, cgroup.MaxBytes)) //nolint:gosec // at most 2^60
 	}
+	g.watchShort(now, short(s.garbage))
 	if short(s.garbage) {
 		g.askFree(false)
 	} else if !short(s.reclaimable) {
@@ -100,6 +101,19 @@ func (g *guard) watchRoom(s sampled) {
 		g.netGap = 0
 	} else if now.Sub(g.cycleAt) >= g.netWait() {
 		g.askFree(true)
+	}
+}
+
+// watchShort records a sample that is short, of the estimate of the garbage as garbage says
+// or with a waiter two publishes in line,
+// and returns freeGap to 0 once there has been no such sample and no call for as long as freeGap is.
+// One sample that is not short does not return it: after a call that helped the estimate is next to nothing.
+// The caller holds mu.
+func (g *guard) watchShort(now time.Time, garbage bool) {
+	if garbage || g.headWaits >= 2 {
+		g.lastShort = now
+	} else if now.Sub(g.lastShort) >= g.freeGap && now.Sub(g.lastFree) >= g.freeGap {
+		g.freeGap = 0
 	}
 }
 

@@ -156,7 +156,12 @@ type guard struct {
 	// the next waits the gap after it, as gap says.
 	lastFree time.Time
 	lastCall time.Duration
-	freeGap  time.Duration
+	// freeGap is what the calls have grown the gap to, as freeOnce says, and 0 before any
+	// and once there has been no call and no short sample, as lastShort says, for as long as it is.
+	freeGap time.Duration
+	// lastShort is when the last sample was published that found the room short of the estimate of the garbage,
+	// or the first waiter in line two publishes there.
+	lastShort time.Time
 	// netGap is how long the net waits after calls of its own, and 0 before any and once the room is not short.
 	netGap time.Duration
 	// netShare is the part of half the net's wait that is added to it, in [0, 1), drawn for each collection seen.
@@ -302,6 +307,8 @@ func (g *guard) TryReserve(bytes int64) (Reservation, error) {
 // A later Reserve does not pass an earlier one that waits, but TryReserve is not held back by the line.
 // A request larger than the whole budget is passed over, so it cannot hold the line.
 // Every wait ends when ctx is done, and on a change to stale or closed.
+// Where the room comes only from a collection, the guard asks for one for the first in line,
+// at a gap that doubles while memory stays short: a waiter may then wait up to 30 seconds, or what WithMaxFreeGap sets.
 //
 // Returns:
 //   - Reservation: as TryReserve; a nil error always comes with a live or a zero Reservation

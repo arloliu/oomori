@@ -198,13 +198,13 @@ func TestFreeOSMemoryGapByWhatACallGaveBack(t *testing.T) {
 	call(t, h, g, 0)
 	gapAfterCall(t, h, g, 200*time.Millisecond)
 
-	// What the runtime holds fell by a hundredth of the total of 100: the gap returns to one interval.
+	// What the runtime holds fell by a hundredth of the total of 100: the call helped, and the gap doubles all the same.
 	giveBack(h, g, 1)
 	call(t, h, g, 0)
-	gapAfterCall(t, h, g, 100*time.Millisecond)
+	gapAfterCall(t, h, g, 400*time.Millisecond)
 	require.True(t, requested(g))
 	g.mu.Lock()
-	assert.Zero(t, g.freeGap)
+	assert.Equal(t, 400*time.Millisecond, g.freeGap)
 	g.mu.Unlock()
 }
 
@@ -236,7 +236,7 @@ func TestFreeOSMemoryJudgedAfterAFailedRead(t *testing.T) {
 
 	call(t, h, g, 0)
 	g.mu.Lock()
-	assert.Zero(t, g.freeGap, "a call that could not be judged leaves the gap")
+	assert.Equal(t, 100*time.Millisecond, g.freeGap, "a call of the guard's own that could not be judged grows the gap as one that helped")
 	g.mu.Unlock()
 }
 
@@ -364,10 +364,10 @@ func TestFreeOSMemoryGapAtLeastTwentyTimesTheLastCall(t *testing.T) {
 	gapAfterCall(t, h, g, 4*time.Second)
 	assert.True(t, requested(g))
 
-	// A short call brings the gap back to one interval.
+	// A short call that helps doubles it: the gap does not follow the last call alone.
 	giveBack(h, g, 1)
 	g.freeOnce()
-	gapAfterCall(t, h, g, 100*time.Millisecond)
+	gapAfterCall(t, h, g, 8*time.Second)
 	assert.True(t, requested(g))
 }
 

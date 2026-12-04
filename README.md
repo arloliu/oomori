@@ -99,8 +99,12 @@ when the runtime's own collection, 2 minutes after its last, is what finds the d
 up to 3 with `GOGC` off, when only the guard does.
 A call to `Reclaim` after the drop finds the room in under a second.
 The guard waits at least 20 times as long as a call took before the next one,
-and doubles the wait while the calls do not help, up to 30 seconds.
+and doubles the wait after each call it makes on its own while memory stays short, up to 30 seconds;
+the wait returns once memory has not been short for as long as it is.
 A `Reserve` that waits is held by the same wait.
+So a process held at the margin of its memory is admitted about what one call in 30 seconds returns:
+it should shed and call `Reclaim`, which is not held by that wait.
+`WithMaxFreeGap` lowers the 30 seconds, for more processor time.
 While the room stays less than the whole heap,
 the 30 seconds of the second case double after each such call, up to 2 minutes.
 The call is a full collection, which over a large live heap rich in pointers takes a second or more;

@@ -81,8 +81,8 @@
 # queuedrop      a queue of small objects dropped from its oldest end, a tenth and a half of it, then Reclaim:
 #                allocated alone and among objects that stay live, under one processor and under 30% of one
 # droplate       the cell drop with the cache held 240 s first, so that the net has backed off to 2 minutes
-# herdgap        the processes of herd within the bound for 300 s, under today's rule and under each ceiling of the gap
-#                between the guard's own calls that a build of plan 017 reads from OOMORI_EXP_OWN_GAP;
+# herdgap        the processes of herd within the bound for 300 s, under each ceiling of the gap between the guard's calls
+#                that the lists gap3 and gap10 name, which the probe sets by WithMaxFreeGap;
 #                each run is followed by the same processes without a guard in 2 GiB, paced to what its own wrote
 # herdidle       the processes of herd without a guard, which allocate nothing and wait 10 ms where a refused caller would,
 #                for 300 s: what asking again every 10 ms costs by itself
@@ -807,13 +807,13 @@ herd_run() {
 		-duration "$herd_duration" -trace="$herd_trace" -spawn "$spawn" -cpu-window 10s
 }
 
-# own_gap CEILING: the runs that follow get CEILING as the most the gap between the guard's own calls doubles to,
-# in a build of plan 017; 0 leaves today's rule. A build that does not read the variable runs today's rule either way.
+# own_gap CEILING: the runs that follow get CEILING as the most the gap between the guard's calls grows to,
+# which the probe sets by WithMaxFreeGap; 0 or 30s leaves the default of 30 s.
 own_gap() {
-	if [ "$1" = 0 ]; then
-		unset OOMORI_EXP_OWN_GAP
+	if [ "$1" = 0 ] || [ "$1" = 30s ]; then
+		unset OOM_PROBE_MAX_FREE_GAP
 	else
-		export OOMORI_EXP_OWN_GAP=$1
+		export OOM_PROBE_MAX_FREE_GAP=$1
 	fi
 }
 
@@ -849,10 +849,10 @@ gap_pair() {
 	herd_run "$label" "quota:2G:$cpu" "$@" none "$rate" waits
 }
 
-# The ceilings of herdgap with 3 processes and with 10, and of gapwaiters; 0 is today's rule, and an empty list leaves the size out.
-gap3="0 30s"
-gap10="0 30s 60s"
-gapw="0 30s 60s"
+# The ceilings of herdgap with 3 processes and with 10, and of gapwaiters; 30s is the default, and an empty list leaves the size out.
+gap3="30s"
+gap10="30s"
+gapw="30s 5s"
 
 herdgap() {
 	local i c saved=$herd_duration
@@ -926,7 +926,7 @@ gapbursts() {
 	[ "$runs" -gt 5 ] && runs=5
 	keep_more="|CALL"
 	for i in $(seq "$runs"); do
-		for c in $(rotate "$i" 0 30s); do
+		for c in $(rotate "$i" 30s); do
 			gap_one "gapbursts quiet=15s i=$i" "$c" 175s -quiet-for 15s
 			gap_one "gapbursts quiet=90s i=$i" "$c" 250s -quiet-for 90s
 		done
@@ -941,7 +941,7 @@ gapdrop() {
 	[ "$runs" -gt 5 ] && runs=5
 	keep_more="|CALL|QDROP"
 	for i in $(seq "$runs"); do
-		for c in $(rotate "$i" 0 30s); do
+		for c in $(rotate "$i" 30s); do
 			for wait in try reserve; do
 				gap_one "gapdrop wait=$wait i=$i" "$c" 200s -quiet-for 90s -quiet-drop -request 314572800 -wait "$wait"
 			done
