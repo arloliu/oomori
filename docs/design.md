@@ -1038,8 +1038,10 @@ So the calls are spaced, and the three cases share one gap:
   One sample that is not short does not return it: after a call that helped the estimate is next to nothing.
 - An admission does not change the gap.
 
-Measured on both target kernels while the net called every 30 s ([report](research/2026-11-29-calls-to-return-memory.md));
-what the net that backs off changed is in the list after this one:
+Measured on both target kernels while the net called every 30 s ([report](research/2026-11-29-calls-to-return-memory.md)),
+and before the gap doubled after a call that helped:
+a load that stays at the margin now gets one call in 30 s once the gap has grown (open question 19).
+What the net that backs off changed is in the list after this one:
 
 - Over a live heap rich in pointers that leaves no room for any request, under 300 millicores,
   the guard made 6 calls in 3 minutes, all for the net.
@@ -1064,10 +1066,13 @@ In the design envelope, with heaps that are all live and every process asking te
   and 0.7% to 0.8% with 3 processes under one processor sampling every 100 ms.
 - Short of room, over 600 s, each guard made 2 to 3 calls, none of which helped
   ([measured](research/2026-12-03-what-a-sample-allocates.md));
+  under the gap that doubles to a ceiling, 2 to 4, and 0.8% and 1.9% of the limit, in one run
+  ([measured](research/2026-12-04-one-gap-with-a-ceiling.md));
   they are read as the net's, since no counter tells its calls from the others.
   The guards took 2.0% to 2.4% of the limit over the run under 300 millicores, beyond the same processes without a guard,
   and 0.7% to 0.9% under one processor, against aims of 5% and 2%.
-  Processes that allocate and drop at the margin, whose calls help, are over both aims: see open question 19.
+  Processes that allocate and drop at the margin, whose calls help, are not judged by these aims but by how often they call:
+  see open question 19.
   With a call every 30 s, the rule before, they took 4.9% to 5.5% and 1.6% to 1.8%
   ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)).
 - The costliest 10 s is not the guards':
@@ -1089,8 +1094,12 @@ In the design envelope, with heaps that are all live and every process asking te
 For `Reserve` the calls had brought the widest gap between two admissions from about two minutes to about one second
 ([measured](research/2026-11-27-free-os-memory.md);
 on cgroup v2, on 6.8, [as well](research/2026-11-27-guard-on-target-kernels.md)).
-Under the rule above it is 0.6 to 0.7 s on both kernels, and 26 s while the buffers are held so that no call can help
+Before the gap doubled after a call that helped it was 0.6 to 0.7 s on both kernels,
+and 26 s while the buffers are held so that no call can help
 ([measured](research/2026-11-29-calls-to-return-memory.md)).
+Under the rule above a process held at the margin went up to 28.5 s without an admission,
+and a waiter that follows others waited 30.1 s
+([measured](research/2026-12-04-one-gap-with-a-ceiling.md)).
 
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.
@@ -1196,7 +1205,8 @@ var (
 
 `New(opts...)` takes the sampling interval, the safety margin, the stale age and its policy,
 the threshold for a large reservation, the caller's bound, the low threshold and the hysteresis of the level,
-and `WithoutFreeOSMemory`, which stops the guard from returning free memory to the system on its own.
+`WithoutFreeOSMemory`, which stops the guard from returning free memory to the system on its own,
+and `WithMaxFreeGap`, the ceiling of the gap between such calls.
 Tests reach the files, the mount IDs, the clock and the host through unexported seams, not through options.
 
 On a platform without support `New` validates its options and the environment as everywhere, then succeeds and starts no sampler.
@@ -1369,52 +1379,52 @@ and plan 003 implements that.
     With next to nothing available, what a program drops without a call to `Reclaim` is now found by the net
     or by the runtime's forced collection, and no sooner by a collection for the guard's own garbage.
 19. **Calls that help and do not grow rarer.**
-    The gap between the guard's calls to return memory grows only while they do not help.
-    Where the room is short of the estimated garbage at nearly every sample and every call returns some,
-    the calls go on at the least gap: 24 to 25 in 120 s beside a holder of 512 MiB of pointers under one processor,
-    about 3.5 s of collector time more than the 8 calls of the same process with more room
-    ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md), under a limit that follows the room).
-    Under the fixed limit, two processes that reserve and are refused at the margin made 760 to 856 calls each in 180 s,
-    4 to 5 a second, every one of which returned memory,
-    for 0.6 to 1.5 s of collector time in a process
-    ([measured](research/2026-12-03-large-requests-from-several-processes.md)).
-    Against the aims for the guard's cost the calls are too many
-    ([measured](research/2026-12-04-calls-that-help-under-stress.md)):
-    3 processes held at the margin in 1 GiB under one processor, each with a live heap of 160 MiB of nodes,
-    called once in 1.4 to 1.9 s each, every call forcing a collection, at 76 to 88 ms of processor time for a call,
+    While the gap between the guard's calls to return memory grew only when they did not help,
+    processes held at the margin, whose calls help every time, called at the least gap for as long as they were held:
+    3 such processes in 1 GiB under one processor, each with a live heap of 160 MiB of nodes,
+    called once in 1.4 to 1.9 s each,
     and their guards cost 12.8% to 17.3% of the CPU limit where the aim is 2%;
-    10 processes under 300 millicores cost 21.9% to 29.7% where the aim is 5%,
-    with 8% to 21% of their calls not helping.
-    Read from that, and not measured apart:
-    the rule bounds one guard, to about a twentieth of the time, and the aims are for the container.
-    The same volume without a guard, each process under its share of the limit, took more processor time, not less,
-    and at a quarter of the pace the ten cost 3.6% to 5.9%.
-    A cap was measured in a variant that is not merged
-    ([plan 017](plans/017-gap-that-doubles-while-the-room-stays-short.md),
-    [measured](research/2026-12-04-gap-that-doubles.md)):
-    a gap that doubles after each call of the guard's own while the room stays short, helped or not,
-    up to a ceiling of 30 s or of 60 s, a waiting `Reserve` under it.
-    Against the same processes without a guard, the guards under 30 s still cost 4.4% to 5.5% with 3 processes
-    and 17.0% to 21.8% with 10;
-    more than half of that is the probe's callers,
-    which ask again 10 ms after a refusal and are refused for nearly all of a run.
-    Net of that loop, read against a control that waits as a refused caller does,
-    the mean of a kernel was 1.4% to 2.0% with 3 processes and 3.3% to 3.6% with 10,
-    where today's rule cost 11.8% to 15.6% and 14.3% to 20.4% by the same reading;
-    the costliest 10 s stayed over the aim in 8 of 10 pairs, and 60 s cost no less than 30 s.
-    At the margin a process was admitted 7% to 28% of what today's rule admits,
-    and a waiter that follows others, a second burst that begins within the gap,
-    and a cache dropped with no call to `Reclaim` while the gap is at its ceiling waited up to 30 s.
-    No process was killed, and a first waiter after a time with room, `Reclaim` after a shed
-    and the free heap returned before the container fills were as before.
-    By the owner's choice of 2026-12-04 the cap is adopted, with a ceiling of 30 s by default and an option to lower it,
-    and at the margin the guard is judged by how often it calls and not by the aims for its cost
+    10 processes under 300 millicores cost 21.9% to 29.7% where the aim is 5%
+    ([measured](research/2026-12-04-calls-that-help-under-stress.md)).
+    Settled: the gap doubles after each call of the guard's own, helped or not,
+    up to a ceiling of 30 s that `WithMaxFreeGap` can lower, by the owner's choice of 2026-12-04;
+    the rule is under [Go runtime layer](#go-runtime-layer).
+    At the margin the guard is judged by how often it calls and not by the aims for its cost
     ([specification](spec.md)).
-    Open until a plan builds it.
-    Seen under today's rule in the same runs, and not measured apart:
+    Measured in a variant ([plan 017](plans/017-gap-that-doubles-while-the-room-stays-short.md),
+    [report](research/2026-12-04-gap-that-doubles.md))
+    and confirmed as built on 6.8 ([plan 019](plans/019-one-gap-with-a-ceiling.md),
+    [report](research/2026-12-04-one-gap-with-a-ceiling.md)):
+    - A process held at the margin calls once in 30 s once its gap has grown:
+      11 to 14 times in 300 s with 3 processes and 10 to 20 with 10, where it called once in 1.4 to 1.9 s.
+      No process was killed.
+    - Against the same processes without a guard the guards still cost 4.4% of the limit with 3 processes
+      and 16.4% to 16.7% with 10;
+      more than half of that is the probe's callers,
+      which ask again 10 ms after a refusal and are refused for nearly all of a run.
+      Net of that loop, read against a control that waits as a refused caller does,
+      they cost 2.0% with 3 processes and 3.0% to 3.9% with 10;
+      in the variant the mean of a kernel was 1.4% to 2.0% and 3.3% to 3.6%,
+      where the rule before cost 11.8% to 15.6% and 14.3% to 20.4% by the same reading.
+      A ceiling of 60 s cost no less than 30 s.
+    - A waiter that follows others, and a cache dropped with no call to `Reclaim` while the gap is at its ceiling,
+      waited up to 30 s.
+      The first request that waits on another waited 1.3 to 2.9 s, and 1.7 to 3.3 s after a time with room.
+    - In the variant only, and not run again as built:
+      at the margin a process was admitted 7% to 28% of what the rule before admitted;
+      a second burst that begins within the gap waited up to 30 s for its first call;
+      `Reclaim` after a shed and the free heap returned before the container fills were as before.
+    - Under a ceiling of 5 s one process whose requests wait on one another was served 41 where it was served 14,
+      for twice the processor time, in one run.
+      What a lower ceiling costs several processes held at the margin is not measured.
+
+    Seen in the runs of the variant, and not measured apart:
     after a quiet time, a call of the net that did not help is followed by 30 s without a call,
     though the process is at the margin again;
     and a waiter granted while a call still runs allocates during it, so the call can be judged not to have helped.
+    Read from the rule as built, and not run:
+    since a call that helps no longer returns the gap, the calls after those 30 s stay 30 s apart
+    for as long as memory stays short, where the variant's gap grew again from 20 times a call.
 20. **What is admitted when the room opens.**
     Two processes whose requests in flight come to 2.5 times the margin, and that do not call `Reclaim`,
     fill the cgroup with their first requests, are refused everything until a guard's call returns their buffers,

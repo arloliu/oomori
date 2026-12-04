@@ -150,10 +150,10 @@ Where memory is short and every heap is all live, each guard also asks for a col
 after 30 s and then at a wait that doubles to 2 minutes:
 over 10 minutes ten guards sampling every 500 ms took 2% to 3% of the quota, beyond the same processes without a guard.
 Where the processes instead allocate and drop as fast as the guards admit, held at the margin,
-nearly every call helps and the wait does not grow:
-the guards of three such processes took 13% to 17% of one processor,
-and those of ten 22% to 30% of 300 millicores, beyond the same work done with twice the memory.
-The same work without guards, each process under its share of the limit, took more.
+nearly every call helps, and each guard calls once in 30 seconds once its wait has grown:
+net of the callers' own retries, the guards of three such processes took about 2% of one processor,
+and those of ten 3% to 4% of 300 millicores, beyond the same work done with twice the memory.
+A caller that asks again 10 ms after each refusal spends more than that on asking.
 With many processes under a small CPU limit, `WithInterval(500 * time.Millisecond)` keeps the cost small;
 the stale age grows with it to 5 s.
 `Stats` reports the state, the readings of each level, the tightest term and what is held.

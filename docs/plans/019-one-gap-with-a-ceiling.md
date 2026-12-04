@@ -1,6 +1,6 @@
 # 019 — One gap between the guard's own calls, with a ceiling
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -33,7 +33,7 @@ In scope:
     and `Reclaim` has a gap of its own.
 - **The option** `WithMaxFreeGap`: the ceiling, above 0 and at most 30 s, 30 s by default.
   A lower ceiling stops every growth of the gap sooner, also where the calls do not help; its documentation says so.
-  The name is the agent's and the owner's to change.
+  The owner confirmed the name on 2026-12-04.
 - **The probe and the cells**: the environment variable of the variant goes;
   the probe takes the ceiling as a flag, and the cells of plan 017 run on the default and on a lower ceiling.
 - **The documents**: the design, the README and the Godoc describe the rule;
@@ -48,16 +48,16 @@ Out of scope:
 
 ## Steps
 
-- [ ] The rule and the option, with unit tests: the doubling, the ceiling, what returns the gap,
+- [x] The rule and the option, with unit tests: the doubling, the ceiling, what returns the gap,
       a call of the net and of `Reclaim`, and the option's bounds.
-- [ ] The probe's flag and the cells.
-- [ ] One confirmation on 6.8, by the owner's choice of 2026-12-04 a small set of runs, about two hours:
+- [x] The probe's flag and the cells.
+- [x] One confirmation on 6.8, by the owner's choice of 2026-12-04 a small set of runs, about two hours:
       `herdgap` with 3 and with 10 processes, 2 pairs each, with the control that waits, about an hour;
       the cost with heaps that are all live for 600 s, past the net's first calls,
       the cell `costlong` of [plan 011](011-net-calls-and-reclaim-gap.md), once;
       `gapwaiters` once on the default and once on a ceiling of 5 s, and `gapdrop` once.
       `gapbursts` is left to the unit tests.
-- [ ] The design, the README and the Godoc; open question 19 closed.
+- [x] The design, the README and the Godoc; open question 19 closed.
 
 ## Verification
 
@@ -74,3 +74,20 @@ Out of scope:
 - `gapdrop`: the request is admitted at the guard's next call, within the ceiling of its last.
 
 ## Outcome
+
+- **Built**: the rule and `WithMaxFreeGap` as scoped, with unit tests;
+  the probe takes the ceiling from an environment variable and not from a flag, so that its spawned copies inherit it.
+- **Confirmed** on 6.8, in about two hours ([report](../research/2026-12-04-one-gap-with-a-ceiling.md)).
+  - `herdgap`: no process was killed.
+    A process called 11 to 14 times in 300 s with 3 processes and 10 to 20 with 10.
+    The bound of 12 to 13 with 3 processes is missed by one call in one process of six, whose gap began lower;
+    from 110 s on every process called once in 30 to 31 s, which is what the ceiling bounds.
+    Net of the loop the guards cost 2.0% with 3 processes and 3.0% and 3.9% with 10, within the variant's pairs.
+    One of the two pairs with 3 processes does not count: its control had 400 ms of steal time in one window.
+  - Heaps that are all live: 0.8% against the aim of 2% and 1.9% against 5%,
+    and the costliest 10 s not above that without a guard.
+  - `gapwaiters`: the waits doubled to 30.1 s and to 5.1 s, none longer, and the gap had returned after the quiet time.
+  - `gapdrop`: admitted at the guard's next call, 28.2 s and 29.5 s after the drop.
+- **Differs from the plan**: the bound on the calls with 3 processes, as above.
+  5.4 was not run on this revision.
+- Open question 19 of the design is settled.
