@@ -1,6 +1,6 @@
 # 017 — A gap between the guard's calls that doubles while the room stays short
 
-- Status: in progress
+- Status: done
 
 ## Goal
 
@@ -87,14 +87,15 @@ Out of scope:
       and a cell `gapdrop` of a cache dropped while the gap is at its ceiling.
 - [x] A calibration: each cell once on each kernel, on both builds.
 - [x] Predictions, written before the runs.
-- [ ] The cost: with 3 processes, 3 runs of today's build, of the ceiling of 30 s and of the two controls of each;
+- [x] The cost: with 3 processes, 3 runs of today's build, of the ceiling of 30 s and of the two controls of each;
       with 10, 2 runs of today's build, of each ceiling and of the two controls of each; `herdidle` once;
       on both target kernels, the host's load logged beside every run.
       The runs are fewer than the 6 and 4 first planned, by the owner's choice of 2026-12-04, for the time they take.
-- [ ] What must not get worse, on both target kernels:
-      the cells of this plan in 2 runs on both builds;
+- [x] What must not get worse, on both target kernels:
+      the cells of this plan once more on both builds, after the one run of the calibration;
       the cells of earlier plans once on the variant under a ceiling of 30 s, read against their reports.
-- [ ] The report, and the design brought up to date.
+      One run where 2 were planned, by the owner's choice of 2026-12-04, once the cost on 6.8 was in.
+- [x] The report, and the design brought up to date.
 
 ## Calibration
 
@@ -262,3 +263,39 @@ Written after the calibration and before the runs.
   Where the cost is over the aim at 60 s too, the plan says by how much and open question 19 stays open.
 
 ## Outcome
+
+Measured, with fewer runs than first planned; the [report](../research/2026-12-04-gap-that-doubles.md) has the figures.
+
+- **By the verification above the plan does not pass.**
+  Against the control, under a ceiling of 30 s,
+  the guards cost 4.4% to 5.5% of the CPU limit with 3 processes against an aim of 2%,
+  and 17.0% to 21.8% with 10 against an aim of 5%; under 60 s, 17.1% to 21.7%.
+  The costliest 10 s was over the aim in every cell.
+- **Most of that is the probe's loop.**
+  Net of the callers that ask again 10 ms after a refusal, by the formula fixed before the runs,
+  the mean of a kernel under 30 s was 1.4% to 2.0% with 3 processes and 3.3% to 3.6% with 10,
+  and today's build 11.8% to 15.6% and 14.3% to 20.4%.
+  A ceiling of 60 s cost no less.
+  The costliest 10 s stayed over the aim in 8 of 10 pairs under 30 s.
+- **What the variant takes away:** at the margin a process wrote 7% to 28% of what it writes on today's build.
+- **What got worse, each by at most one ceiling:**
+  a waiter that follows others, a second burst that begins within the gap,
+  and a cache dropped with no call to `Reclaim` while the gap is at its ceiling.
+  No process was killed, and the other checks were as on today's build or as in their reports.
+- **The owner's choices of 2026-12-04, on the figures:**
+  the cap is adopted with a ceiling of 30 s by default and an option to lower it;
+  the aims for the cost judge the guards where memory is not short,
+  and at the margin the guard is judged by how often it calls;
+  the cost is confirmed from here on by a small fixed set of runs.
+  They are in the decision log of the [specification](../spec.md).
+  Open question 19 stays open until a plan of its own builds the cap; this plan adopts nothing.
+- How the work differs from the plan:
+  3 and 2 pairs where 6 and 4 were planned,
+  and one run of each regression cell where 2 were planned, by the owner's choice;
+  a second control, the cells `herdidle` and `gapdrop`, and the reading net of the loop were added on the calibration;
+  the cells of earlier plans ran on the variant only.
+- Predictions that were wrong, among others: the time of a wait on 5.4, 62 to 75 µs against 35 to 60;
+  the calls of today's build, 161 to 209 by a process against 170 to 195;
+  a waiter on 5.4 that waited 5.2 s on today's build; one `Reclaim` of 9 on 5.4 that collected at its second call;
+  the time after a drop at the ceiling, which is fixed from the guard's last call and not from the drop.
+- The variant is the tag `exp/2026-12-04-gap` and is not merged.

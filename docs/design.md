@@ -1381,9 +1381,32 @@ and plan 003 implements that.
     the rule bounds one guard, to about a twentieth of the time, and the aims are for the container.
     The same volume without a guard, each process under its share of the limit, took more processor time, not less,
     and at a quarter of the pace the ten cost 3.6% to 5.9%.
-    Open: [plan 017](plans/017-gap-that-doubles-while-the-room-stays-short.md) measures a cap,
-    by the owner's choice of 2026-12-04:
-    a gap that doubles after each call of the guard's own while the room stays short, a waiting `Reserve` under it.
+    A cap was measured in a variant that is not merged
+    ([plan 017](plans/017-gap-that-doubles-while-the-room-stays-short.md),
+    [measured](research/2026-12-04-gap-that-doubles.md)):
+    a gap that doubles after each call of the guard's own while the room stays short, helped or not,
+    up to a ceiling of 30 s or of 60 s, a waiting `Reserve` under it.
+    Against the same processes without a guard, the guards under 30 s still cost 4.4% to 5.5% with 3 processes
+    and 17.0% to 21.8% with 10;
+    more than half of that is the probe's callers,
+    which ask again 10 ms after a refusal and are refused for nearly all of a run.
+    Net of that loop, read against a control that waits as a refused caller does,
+    the mean of a kernel was 1.4% to 2.0% with 3 processes and 3.3% to 3.6% with 10,
+    where today's rule cost 11.8% to 15.6% and 14.3% to 20.4% by the same reading;
+    the costliest 10 s stayed over the aim in 8 of 10 pairs, and 60 s cost no less than 30 s.
+    At the margin a process was admitted 7% to 28% of what today's rule admits,
+    and a waiter that follows others, a second burst that begins within the gap,
+    and a cache dropped with no call to `Reclaim` while the gap is at its ceiling waited up to 30 s.
+    No process was killed, and a first waiter after a time with room, `Reclaim` after a shed
+    and the free heap returned before the container fills were as before.
+    By the owner's choice of 2026-12-04 the cap is adopted, with a ceiling of 30 s by default and an option to lower it,
+    and at the margin the guard is judged by how often it calls and not by the aims for its cost
+    ([specification](spec.md)).
+    Open until a plan builds it.
+    Seen under today's rule in the same runs, and not measured apart:
+    after a quiet time, a call of the net that did not help is followed by 30 s without a call,
+    though the process is at the margin again;
+    and a waiter granted while a call still runs allocates during it, so the call can be judged not to have helped.
 20. **What is admitted when the room opens.**
     Two processes whose requests in flight come to 2.5 times the margin, and that do not call `Reclaim`,
     fill the cgroup with their first requests, are refused everything until a guard's call returns their buffers,
