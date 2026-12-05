@@ -1141,7 +1141,7 @@ speeddrawn() {
 	done
 }
 
-# The free heaps of the holder in the cells cliffnear and cliffhold, in bytes, a little under its budget: near="A B".
+# The free heaps of the holder in the cells cliffnear and cliffhold, in bytes, a little under its budget: near=A,B.
 # The bytes each of the others writes in cliffhold: hold=N.
 near=""
 hold=0
@@ -1156,7 +1156,7 @@ cliffnear() {
 		exit 2
 	fi
 	for i in $(seq "$runs"); do
-		for shed in $near; do
+		for shed in ${near//,/ }; do
 			for free in true false; do
 				w=$(draw 100)
 				holder="live=134217728 shed=$shed guard-free=$free start-after=${w}ms"
@@ -1175,7 +1175,7 @@ cliffnear() {
 # so that the container stays for 90 s where the kernel leaves less room than the holder's budget counts;
 # with the guard's own calls to return memory, and without them.
 cliffhold() {
-	local i free shed=${near%% *}
+	local i free shed=${near%%,*}
 	if [ -z "$near" ] || [ "$hold" = 0 ]; then
 		echo "cliffhold needs near= and hold=" >&2
 		exit 2
