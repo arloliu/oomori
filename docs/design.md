@@ -601,7 +601,7 @@ A sample resolves again at most once; it then starts its readings over, and fail
 A mount placed after the levels were resolved is not looked for, and neither is a cgroup replaced under the same path;
 both are named under [Known blind spots](#known-blind-spots).
 
-Checking once is the owner's direction, and it is provisional.
+Checking once is the owner's decision of 2026-12-05; it was a direction from 2026-11-26 until then.
 The opens and reads of each rule were measured, on three levels:
 checking every file on every sample and resolving on every tenth takes 83 system calls and 37 µs a sample,
 and checking once takes 44 and 21 µs
@@ -1256,14 +1256,14 @@ a recommendation is not a decision.
    and the widest gap between two successful samples was 291 ms
    ([measured](research/2026-11-27-guard-on-target-kernels.md)).
 4. **Whether checking the mounts once is enough.**
-   Provisional, by the owner's direction: `/proc/self/cgroup` on every sample,
+   The rule: `/proc/self/cgroup` on every sample,
    and the levels resolved again only on the triggers listed under [Sampling and states](#sampling-and-states).
    Plan 003 observed the cgroup mounts of a running process for an hour in each environment measured, and saw no change
    ([measured](research/2026-11-28-mount-observer.md));
    it found the renamed cgroup on cgroup v1 read through the kept descriptors
    ([measured](research/2026-11-28-cgroup-replaced-under-path.md)), which a check of membership now closes.
    The options of the cgroup2 superblock are left out of the second read of `mountinfo`.
-   Settled: the rule stays.
+   Settled: the rule stays, by the owner's decision of 2026-12-05.
    A limit lowered while the process ran, and a move to another cgroup, were each followed within about one interval
    ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 5. **The cost of reading `memory.stat`.**
