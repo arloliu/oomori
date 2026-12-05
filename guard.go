@@ -32,7 +32,8 @@ var (
 	ErrInsufficientMemory = errors.New("oomori: insufficient memory")
 	// ErrInvalidSize is returned for a negative size.
 	ErrInvalidSize = errors.New("oomori: negative size")
-	// ErrStale is returned while no sample has succeeded for longer than the stale age, under StaleReject.
+	// ErrStale is returned while no sample has succeeded for longer than the stale age, under StaleReject;
+	// Reclaim returns it under either policy.
 	ErrStale = errors.New("oomori: no successful sample for longer than the stale age")
 	// ErrClosed is returned once the guard was closed.
 	ErrClosed = errors.New("oomori: guard closed")
@@ -107,8 +108,9 @@ type Guard struct {
 	last        sampled
 	// started and ended count the samples begun and finished; one sampler runs them in order.
 	started, ended uint64
-	// published is the number, as started counted it, of the last sample that was published.
-	published uint64
+	// covered is how many calls to return memory had ended when the last published sample began:
+	// a Reclaim that waited for one of them has its sample.
+	covered uint64
 	// wake is closed and replaced to wake every caller that waits for a fresh sample.
 	wake chan struct{}
 	// queue is the line of the calls to Reserve that wait for room, the first in front.
@@ -126,9 +128,6 @@ type Guard struct {
 	// lastAsked is when the last call a Reclaim waited for ended, and askedCall how long it took.
 	lastAsked time.Time
 	askedCall time.Duration
-	// freeAfter is started as it was when the last call to return memory ended:
-	// a sample numbered above it began after that call.
-	freeAfter uint64
 	// freeNet is true when the call asked for or running was asked for by the net of watchRoom alone.
 	freeNet bool
 	// lastFree is when the last call to return memory ended and lastCall how long it took;
@@ -287,7 +286,9 @@ func (g *Guard) TryReserve(bytes int64) (Reservation, error) {
 // A request larger than the whole budget is passed over, so it cannot hold the line.
 // Every wait ends when ctx is done, and on a change to stale or closed.
 // Where the room comes only from a collection, the guard asks for one for the first in line,
-// at a gap that doubles while memory stays short: a waiter may then wait up to 30 seconds, or what WithMaxFreeGap sets.
+// at a gap that doubles while memory stays short, up to 30 seconds or what WithMaxFreeGap sets,
+// and that is never under 20 times as long as the last collection took: a waiter may wait that long,
+// and until ctx is done when its request never fits.
 //
 // Returns:
 //   - Reservation: as TryReserve; a nil error always comes with a live or a zero Reservation

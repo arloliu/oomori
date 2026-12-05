@@ -261,6 +261,7 @@ func TestStatesRecoveryWithSmallerBudget(t *testing.T) {
 
 	// An observer that sees healthy must see the new amount, never the old one.
 	var wrong []int64
+	var looked, healthy atomic.Int64
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -270,15 +271,20 @@ func TestStatesRecoveryWithSmallerBudget(t *testing.T) {
 				return
 			default:
 			}
+			looked.Add(1)
 			if g.stateNow() == StateHealthy {
+				healthy.Add(1)
 				if a := g.Available(); a != 400 {
 					wrong = append(wrong, a)
 				}
 			}
 		}
 	})
+	// The observer looks before the sample and after it, or the test would pass without having watched.
+	require.Eventually(t, func() bool { return looked.Load() > 0 }, 5*time.Second, time.Millisecond)
 	h.setHost(600)
 	require.NoError(t, g.sample())
+	require.Eventually(t, func() bool { return healthy.Load() > 0 }, 5*time.Second, time.Millisecond)
 	close(stop)
 	wg.Wait()
 
@@ -485,4 +491,64 @@ func TestCloseWaitsForItsWorkers(t *testing.T) {
 			})
 		})
 	}
+}
+
+// What was released is pending until a sample gives it back.
+// While samples take it and put it back, Stats finds it once: never twice, and never gone.
+func TestStatsPendingWhileSamplesTakeIt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(1000)
+	g := h.guard(t)
+	r := reserve(t, g, 300)
+	r.Release()
+	h.reads.set(func(f *fakeReads) { f.hostErr = errRead })
+
+	stop := make(chan struct{})
+	var sampler sync.WaitGroup
+	sampler.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = g.sample()
+			}
+		}
+	})
+	for range 20000 {
+		if got := g.Stats().Pending; got != 300 {
+			close(stop)
+			sampler.Wait()
+			t.Fatalf("Stats reported %d pending while a sample took the 300 released", got)
+		}
+	}
+	close(stop)
+	sampler.Wait()
+}
+
+// Work that is still asked for when the guard closes is not begun: no read of the kernel and no collection.
+func TestCloseStartsNoWork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(1000)
+		g, err := newGuard(h.seams(), "", []Option{WithSafetyMargin(0)})
+		require.NoError(t, err)
+		var collected atomic.Bool
+		g.seams.freeOS = func() { collected.Store(true) }
+		g.start()
+		synctest.Wait()
+		reads := h.reads.calls()
+
+		// Closed, as Close leaves the state before it stops the workers, with a sample and a collection asked for.
+		g.mu.Lock()
+		g.state.Store(int32(StateClosed))
+		g.mu.Unlock()
+		g.request <- struct{}{}
+		g.freeReq <- struct{}{}
+		synctest.Wait()
+
+		assert.Equal(t, reads, h.reads.calls(), "no sample began")
+		assert.False(t, collected.Load(), "no collection began")
+		require.NoError(t, g.Close())
+	})
 }

@@ -37,6 +37,10 @@ func (g *Guard) freeLoop() {
 			return
 		case <-g.freeReq:
 		}
+		// A request and the stop can both be ready: no collection begins once the guard is closed.
+		if State(g.state.Load()) == StateClosed {
+			return
+		}
 		g.freeOnce()
 	}
 }
@@ -73,7 +77,6 @@ func (g *Guard) freeOnce() {
 	after, errAfter := g.readFreeRuntime()
 	g.mu.Lock()
 	g.freeing, g.freeRunning, g.lastFree, g.lastCall = false, false, end, end.Sub(start)
-	g.freeAfter = g.started
 	g.freeCalls.Add(1)
 	if asked {
 		g.lastAsked, g.askedCall = end, end.Sub(start)

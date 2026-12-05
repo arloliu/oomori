@@ -18,21 +18,35 @@ type waiter struct {
 // The caller holds mu, or is a test with no line.
 func (g *Guard) publish(budget, took int64) {
 	delta := budget - g.budget.Load() + took
+	// share is what of delta the line may take before any other caller sees it.
 	// A negative amount does not change until this publish, since no reservation succeeds against it,
-	// so the line may take only what is left of delta once that is paid.
-	free := max(delta+min(g.available.Load(), 0), 0)
-	taken := g.serve(budget, func(n int64) bool {
-		if n > free {
-			return false
+	// so the share is what is left of delta once that is paid.
+	// A fall is applied at once: there is nothing new to hand out, and the line is served from what is left.
+	var share int64
+	if delta > 0 {
+		share = max(delta+min(g.available.Load(), 0), 0)
+	} else {
+		g.available.Add(delta)
+	}
+	left := share
+	g.serve(budget, func(n int64) bool {
+		// From the share first. What the share does not cover comes out of the room that was there,
+		// in one compare-and-swap, while the share is still out of every other caller's sight:
+		// a waiter that needs both parts cannot lose the second to a TryReserve.
+		short := max(n-left, 0)
+		if short > 0 {
+			if _, ok := g.reserveRoom(short); !ok {
+				return false
+			}
 		}
-		free -= n
+		left -= n - short
 
 		return true
 	})
-	g.available.Add(delta - taken)
+	if delta > 0 {
+		g.available.Add(delta - (share - left))
+	}
 	g.budget.Store(budget)
-	// What the share of delta did not cover may still fit in the room that was there before.
-	g.serveRoom()
 	g.watchHead()
 }
 
@@ -49,14 +63,10 @@ func (g *Guard) serveRoom() {
 // serve grants the waiters in order while take admits them, and stops at the first one that take refuses.
 // A waiter asking for more than the whole budget is passed over and keeps its place.
 // The caller holds mu.
-//
-// Returns:
-//   - int64: the bytes granted
-func (g *Guard) serve(budget int64, take func(int64) bool) int64 {
+func (g *Guard) serve(budget int64, take func(int64) bool) {
 	if len(g.queue) == 0 {
-		return 0
+		return
 	}
-	var taken int64
 	kept := g.queue[:0]
 	stopped := false
 	for _, w := range g.queue {
@@ -71,13 +81,10 @@ func (g *Guard) serve(budget int64, take func(int64) bool) int64 {
 
 			continue
 		}
-		taken += w.bytes
 		w.decided, w.granted = true, true
 		close(w.done)
 	}
 	g.setQueue(kept)
-
-	return taken
 }
 
 // drain decides every waiter with err, on a change to stale or closed.

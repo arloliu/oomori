@@ -84,14 +84,14 @@ func (g *Guard) Stats() MemoryStats {
 		Total:         g.last.total,
 	}
 	last := g.last
+	// What the running sample took is still pending until it is published; a sample moves it under mu.
+	st.Pending = g.pending.Load() + g.inFlight.Load()
 	g.mu.Unlock()
 
 	st.State = State(g.state.Load())
 	st.Level = Level(g.level.Load())
 	st.Budget = g.budget.Load()
 	st.Available = g.available.Load()
-	// What the running sample took is still pending until it is published.
-	st.Pending = g.pending.Load() + g.inFlight.Load()
 	st.Rejections = g.rejections.Load()
 	st.FreeCalls, st.FreeCallsHelped = g.freeCalls.Load(), g.freeHelped.Load()
 	// Without a host reader nothing was ever sampled, in the unsupported state and after Close alike.

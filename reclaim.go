@@ -90,9 +90,10 @@ func (g *Guard) reclaimable() error {
 
 // waitCollected waits until the call numbered want has ended and a sample that began after it is published,
 // the guard becomes stale or closed, or ctx is done.
+// A later call that ends while that sample runs does not make the caller wait for another.
 // The caller holds mu.
 func (g *Guard) waitCollected(ctx context.Context, want uint64) error {
-	for g.freeCalls.Load() < want || g.published <= g.freeAfter {
+	for g.covered < want {
 		if err := g.reclaimable(); err != nil {
 			return err
 		}

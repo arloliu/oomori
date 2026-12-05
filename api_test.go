@@ -502,6 +502,8 @@ func TestReserveFairness(t *testing.T) {
 			}
 		})
 	}
+	// The large request must find the room used up, or it is admitted without ever waiting in line.
+	require.Eventually(t, func() bool { return g.Available() < large }, 10*time.Second, time.Millisecond)
 	admitted := make(chan struct{})
 	go func() {
 		if r, err := g.Reserve(ctx, large); err == nil {

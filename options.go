@@ -187,6 +187,8 @@ func WithoutFreeOSMemory() Option {
 }
 
 // WithMaxFreeGap sets the most the gap between two calls to return memory grows to, above 0 and at most 30 seconds.
+// It bounds the growth and not the gap: a gap is never under 20 times as long as the last call took,
+// so after a collection of 2 seconds the next is 40 seconds away, whatever the ceiling.
 // The gap doubles after each call the guard makes on its own while memory stays short, and after any call that did not help,
 // so a process held at the margin of its memory is admitted about what one call in that time returns,
 // and a Reserve that waits there, or memory dropped with no call to Reclaim, may wait that long.

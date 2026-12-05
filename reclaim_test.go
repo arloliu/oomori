@@ -300,3 +300,27 @@ func TestReclaimWithoutACallToMake(t *testing.T) {
 	_, err = free.Reclaim(t.Context())
 	require.ErrorIs(t, err, ErrClosed)
 }
+
+// A second collection that ends while a sample runs must not take that sample from the caller of the first:
+// the sample began after the first collection ended, and that is what its caller waits for.
+func TestReclaimKeepsItsSampleWhenAnotherCollectionEnds(t *testing.T) {
+	t.Parallel()
+	h, g := reclaimGuard(t)
+	p := reclaim(t, g)
+	call(t, h, g, 0)
+
+	gt := newGate()
+	g.seams.hooks.beforePublish = gt.hook
+	sampled := make(chan error, 1)
+	go func() { sampled <- g.sample() }()
+	gt.wait()
+	g.mu.Lock()
+	g.startFree(false)
+	g.mu.Unlock()
+	call(t, h, g, 0)
+	gt.open()
+	require.NoError(t, <-sampled)
+
+	assert.True(t, p.wait(t).Collected, "the sample that began after the caller's collection serves it")
+	assert.Equal(t, uint64(2), g.Stats().FreeCalls)
+}

@@ -2,6 +2,8 @@ package oomori
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -208,4 +210,41 @@ func TestReserveLargeRechecksTheStateAfterItsFreshSample(t *testing.T) {
 			assert.Equal(t, int64(1000), g.Available())
 		})
 	}
+}
+
+// A waiter that needs the room that was there and the room a sample brings gets both in one step:
+// a TryReserve that only the new room lets in never takes it first.
+func TestQueueWaiterTakesOldAndNewRoomAtOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(100)
+	g := h.guard(t)
+	held := reserve(t, g, 40)
+	w := lineUp(t, t.Context(), g, 90)
+
+	stop := make(chan struct{})
+	var admitted atomic.Int64
+	var others sync.WaitGroup
+	for range 4 {
+		others.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if _, err := g.TryReserve(80); err == nil {
+					admitted.Add(1)
+				}
+			}
+		})
+	}
+	held.Release()
+	require.NoError(t, g.sample())
+	w.wait(t)
+	close(stop)
+	others.Wait()
+
+	require.NoError(t, w.err)
+	assert.Zero(t, admitted.Load(), "no other caller got in between the two parts of the room")
+	assert.Equal(t, int64(10), g.Available())
 }

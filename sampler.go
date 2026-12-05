@@ -17,6 +17,10 @@ func (g *Guard) start() {
 			case <-sampleTicks:
 			case <-g.request:
 			}
+			// A tick or a request and the stop can both be ready: no sample begins once the guard is closed.
+			if State(g.state.Load()) == StateClosed {
+				return
+			}
 			_ = g.sample()
 		}
 	})
@@ -45,17 +49,19 @@ func (g *Guard) start() {
 func (g *Guard) sample() error {
 	g.mu.Lock()
 	g.started++
-	number := g.started
+	// The calls to return memory that have ended: this sample begins after each of them.
+	calls := g.freeCalls.Load()
 	// Every request made so far is satisfied by this sample, which begins after it.
 	select {
 	case <-g.request:
 	default:
 	}
-	g.mu.Unlock()
-
-	// Pending is taken before the clock is read, so every release it holds came before the sample began.
+	// Pending is taken before the clock is read, so every release it holds came before the sample began;
+	// and under mu, so that Stats finds an amount in pending or in flight, and never in both or in neither.
 	took := g.takePending()
 	g.inFlight.Store(took)
+	g.mu.Unlock()
+
 	began := g.seams.clock.now()
 	s, err := g.read()
 	run(g.seams.hooks.beforePublish)
@@ -83,7 +89,7 @@ func (g *Guard) sample() error {
 		g.watchRoom(s)
 		g.watchOwed()
 		g.last, g.lastErr, g.failures = s, nil, 0
-		g.published = number
+		g.covered = calls
 		g.state.Store(int32(StateHealthy))
 	}
 	g.inFlight.Store(0)
