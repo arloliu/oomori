@@ -2,11 +2,8 @@
 
 This document describes how oomori meets [spec.md](spec.md), as currently designed.
 It is kept current: when an experiment or the implementation settles something, the text here changes.
+How a program uses oomori is in the [user guide](guide.md); this document gives the reasons and the measurements.
 
-`TotalMemory` and `AvailableMemory` exist, with the resolution and the arithmetic they rest on.
-The sampler and the guard exist; what the plans have not measured yet is still labelled below.
-The pressure level and the call to reclaim exist, built by [plan 009](plans/009-pressure-level-and-reclaim.md);
-the questions they leave are under [Open questions](#open-questions).
 Each claim about the kernel or about another library carries one of three labels:
 
 - **measured** — run on a real kernel; the report is cited from [research/](research/).
@@ -16,7 +13,7 @@ Each claim about the kernel or about another library carries one of three labels
 ## Architecture
 
 ```
-background sampler (every 100–250 ms)
+background sampler (every 100 ms by default)
   ├─ cgroup levels: limit, usage, inactive file pages
   ├─ host: MemTotal and MemAvailable from /proc/meminfo
   └─ Go runtime: runtime/metrics
@@ -317,7 +314,7 @@ A failed resolution is an error, never "no limit".
 
 ## Known blind spots
 
-These follow from the visibility table and go into the user documentation.
+These follow from the visibility table; the [user guide](guide.md#what-the-guard-cannot-see) names those a program meets.
 
 - When the limit comes from an ancestor, the usage of everything else under that ancestor is not visible.
   On Kubernetes that ancestor is `kubepods.slice`, or the pod.
@@ -551,7 +548,7 @@ so the bytes admitted within one interval cannot exceed the budget, even when th
 Between the first write and the release the amount is counted twice, in usage and in `held`.
 Releasing straight after the fill keeps that to about one interval;
 holding the reservation to the end of the work keeps it for as long as the work runs.
-That is the conservative side, and plan 004 measures what it costs.
+That is the conservative side; open question 2 says what it costs.
 
 A `Reservation` has one owner at a time.
 It may be handed to another goroutine, and the owner calls `Release`;
@@ -640,8 +637,9 @@ and when the path changed and the process's own level is not visible.
 Between them these cover a guard that had visible levels and now has none.
 A failed sample never becomes the baseline.
 The files of a level are opened anew for each sample, relative to the level's verified directory descriptor.
-Keeping the files themselves open is an optimisation that plan 003 measures; if it is adopted,
-every descriptor is dropped whenever the levels are resolved again, because a descriptor of a removed cgroup still reads.
+Keeping the files themselves open is an optimisation that is not built; open question 5 has it.
+If it is adopted, every descriptor is dropped whenever the levels are resolved again,
+because a descriptor of a removed cgroup still reads.
 A kept file descriptor stays on the mount it was checked on, so a mount placed over its name later does not change what it reads
 and a kept descriptor of the limit file, the usage file and `memory.stat` returns the current value on each `pread`
 ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md) on 5.4 and 6.8, cgroup v1 and v2).
@@ -826,7 +824,7 @@ Measured on both target kernels ([report](research/2026-11-30-pressure-level-and
 ## Total and available memory
 
 ```go
-// Names are not final. Neither function needs a Guard.
+// Neither function needs a Guard.
 func TotalMemory() (uint64, error)     // the most the process can use
 func AvailableMemory() (uint64, error) // how much is left now
 ```
@@ -855,7 +853,7 @@ TotalMemory = min(MemTotal, limit_i of every limited level, bound)
   // Set is the entry point of automemlimit v1; v0.7 calls it SetGoMemLimitWithOpts.
   memlimit.Set(
       memlimit.WithProvider(oomori.TotalMemory),
-      memlimit.WithRatio(0.8),
+      memlimit.WithRatio(0.85),
   )
   ```
 
@@ -1111,7 +1109,7 @@ and a waiter that follows others waited 30.1 s
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.
 Two processes in one cgroup that each take a share of the same total can oversubscribe it,
-which the user documentation must point out.
+which the [user guide](guide.md#several-processes-in-one-container) points out.
 
 ## Platforms
 
@@ -1159,7 +1157,7 @@ On macOS the read part runs with the tests of every change, on one version of th
 
 ## API
 
-Names are not final; the behaviour below is what plan 003 implements.
+The Godoc of the package is the reference of the names; the behaviour of each call is below.
 
 ```go
 func New(opts ...Option) (Guard, error)
@@ -1226,10 +1224,11 @@ Past those, `Available` returns the largest `int64`, `CanAllocate` returns true,
 
 ## Open questions
 
-Each one names the plan that settles it.
-A recommendation is not a decision.
-Where a question needs a rule before it is settled, the provisional rule is the one stated in the sections above,
-and plan 003 implements that.
+No question below waits for a plan: each says what settled it, a measurement or a choice of the owner,
+and what it leaves unmeasured.
+Each keeps its number, because other documents cite it.
+A question that opens is added here and names the plan that settles it;
+a recommendation is not a decision.
 
 1. **A signal for an invisible ancestor on cgroup v2.**
    A container sees its own level only, and that level has `memory.pressure`.
@@ -1269,8 +1268,7 @@ and plan 003 implements that.
    ([measured](research/2026-11-28-oom-kill-rates.md) on 5.4 and 6.8).
 5. **The cost of reading `memory.stat`.**
    On a large hierarchy the read can make the kernel aggregate statistics.
-   Whether the file can stay open and be re-read with `pread` is measured in
-   [plans/003-sampler-and-guard.md](plans/003-sampler-and-guard.md).
+   Whether the file can stay open and be re-read with `pread` was the question.
    On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
    ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)).
    Settled: left as a limit, by the owner's choice of 2026-12-03.

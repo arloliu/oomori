@@ -14,7 +14,7 @@ Run it once per clone and after `mise.toml` changes.
 4. Touched the query fast path?
    Run its benchmarks before and after, and check the change against `600-perf-sec.md`.
 5. Changed exported API or documented behavior?
-   Update `README.md` and `doc.go`.
+   Update `README.md`, `docs/guide.md`, `doc.go` and `example_test.go`.
 6. Search the diff for sensitive data (`100-overview.md`, prime directive 2) before staging.
 7. Working from a plan?
    Tick the steps this commit completes and keep its status line current (`450-docs-and-plans.md`).

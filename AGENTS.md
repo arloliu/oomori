@@ -13,7 +13,8 @@ it lowers the chance of an out-of-memory kill and does not guarantee that one ne
 Consumed as a dependency; no binary.
 
 `docs/spec.md` holds the requirements and the starting parameters;
-`docs/design.md` holds the current design.
+`docs/design.md` holds the current design;
+`docs/guide.md` tells a program that uses oomori what to call and what to expect.
 
 ## Working principles
 
