@@ -3,7 +3,9 @@ package oomori
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -423,4 +425,64 @@ func fmtPolicy(p StalePolicy) string {
 	}
 
 	return "reject"
+}
+
+// closedLevels is fakeLevels that tells when the guard closed it.
+type closedLevels struct {
+	fakeLevels
+	closed atomic.Bool
+}
+
+func (l *closedLevels) Close() error {
+	l.closed.Store(true)
+
+	return nil
+}
+
+// Close stops the workers it started and waits for them before it closes what they read through:
+// a sample or a collection that is still running must not find its descriptors closed.
+func TestCloseWaitsForItsWorkers(t *testing.T) {
+	t.Parallel()
+	tests := map[string]func(g *Guard, gt *gate){
+		"the sampler is in a sample": func(g *Guard, gt *gate) {
+			g.seams.hooks.beforePublish = gt.hook
+			g.start()
+			g.request <- struct{}{}
+		},
+		"a collection runs": func(g *Guard, gt *gate) {
+			g.seams.freeOS = gt.hook
+			g.start()
+			g.freeReq <- struct{}{}
+		},
+	}
+	for name, hold := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(1000)
+				s := h.seams()
+				levels := &closedLevels{fakeLevels: fakeLevels{h.reads}}
+				s.levels = levels
+				g, err := newGuard(s, "", []Option{WithSafetyMargin(0)})
+				require.NoError(t, err)
+				gt := newGate()
+				hold(g, gt)
+				gt.wait()
+
+				closed := make(chan error, 1)
+				go func() { closed <- g.Close() }()
+				// Every goroutine is blocked now: the worker at the gate, and Close on the worker.
+				synctest.Wait()
+				require.Equal(t, StateClosed, g.stateNow())
+				require.Empty(t, closed, "Close returned while a worker was still running")
+				require.False(t, levels.closed.Load(), "the levels were closed under a running worker")
+				_, err = g.TryReserve(1)
+				require.ErrorIs(t, err, ErrClosed, "requests are rejected while Close waits")
+
+				gt.open()
+				require.NoError(t, <-closed)
+				assert.True(t, levels.closed.Load())
+			})
+		})
+	}
 }
