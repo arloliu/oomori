@@ -84,6 +84,8 @@ func heapFree() uint64 {
 // A change from normal to critical is a skip.
 // Where the watcher itself was late by an interval or more since the sample before, a sample may have passed unseen,
 // and the change is counted as unobserved instead.
+// It also adds up the time of the samples that read low or critical with a budget at or above the band of low and its hysteresis,
+// which a level read from the budget never does.
 func (w *workload) watchLevel(start time.Time, done <-chan struct{}) {
 	var (
 		seen, lastPoll          time.Time
@@ -92,6 +94,8 @@ func (w *workload) watchLevel(start time.Time, done <-chan struct{}) {
 		samples, skips, unseen  int
 		firstLow, firstCritical int64 = -1, -1
 		worstPoll, worstSample  time.Duration
+		aboveBand               time.Duration
+		lowShare                = 0.1
 		pollGap                 time.Duration
 		nextSecond              = start.Add(time.Second)
 		tick                    = time.NewTicker(w.o.interval / 10)
@@ -102,11 +106,15 @@ func (w *workload) watchLevel(start time.Time, done <-chan struct{}) {
 		}
 	)
 	defer tick.Stop()
+	if w.o.low >= 0 {
+		lowShare = w.o.low
+	}
 	for {
 		select {
 		case <-done:
-			fmt.Printf("LEVELS samples=%d skips=%d unobserved=%d first_low_ms=%d first_critical_ms=%d worst_sample_gap_ms=%d worst_poll_gap_ms=%d\n",
-				samples, skips, unseen, firstLow, firstCritical, worstSample.Milliseconds(), worstPoll.Milliseconds())
+			fmt.Printf("LEVELS samples=%d skips=%d unobserved=%d first_low_ms=%d first_critical_ms=%d worst_sample_gap_ms=%d worst_poll_gap_ms=%d"+
+				" above_band_ms=%d\n", samples, skips, unseen, firstLow, firstCritical, worstSample.Milliseconds(), worstPoll.Milliseconds(),
+				aboveBand.Milliseconds())
 
 			return
 		case <-tick.C:
@@ -134,6 +142,10 @@ func (w *workload) watchLevel(start time.Time, done <-chan struct{}) {
 		}
 		if s.Level == oomori.LevelCritical && firstCritical < 0 {
 			firstCritical = at
+		}
+		// The default hysteresis is 2% of the total.
+		if s.Level != oomori.LevelNormal && float64(s.Budget) >= (lowShare+0.02)*float64(s.Total) {
+			aboveBand += gap
 		}
 		if s.Level != prev {
 			if prev == oomori.LevelNormal && s.Level == oomori.LevelCritical {

@@ -78,6 +78,9 @@
 #                with the guard's own calls to return memory and without them
 # speedcal       how much one process writes to take the budget of 3 and of 10 processes under 0
 # speed          one process that writes that much at half a band of the level low in an interval, at one, at two, and flat out
+# speeddrawn     the rows of speed with every process started at its own place in the interval, and one with a wider band of low
+# cliffnear      the holder of cliff with a free heap a little smaller than its budget, the others filling at half a band in an interval
+# cliffhold      the same holder beside processes that stop where the kernel leaves less room than its budget counts, for 90 s
 # queuedrop      a queue of small objects dropped from its oldest end, a tenth and a half of it, then Reclaim:
 #                allocated alone and among objects that stay live, under one processor and under 30% of one
 # droplate       the cell drop with the cache held 240 s first, so that the net has backed off to 2 minutes
@@ -1015,8 +1018,18 @@ herdpaced() {
 # and the level of each printed sample by sample.
 level_run() {
 	keep_more="|LEVEL|LEVELSEC|LEVELS|FILL_READY|FILL_DONE"
-	one "$1" "$2" -workload fill -guard shadow -gomemlimit 0.9 -interval "$3" -size 1048576 -workers 1 -duration "$4" -spawn "$5"
+	# shellcheck disable=SC2086 # no words when level_low is empty
+	one "$1" "$2" -workload fill -guard shadow -gomemlimit 0.9 -interval "$3" -size 1048576 -workers 1 -duration "$4" \
+		${level_low:+-low $level_low} -spawn "$5"
 	keep_more=""
+}
+
+# The threshold of the level low in level_run, as a share of the total; empty leaves the default.
+level_low=""
+
+# draw MS: a whole number of milliseconds from 0 up to MS, drawn anew at each call.
+draw() {
+	echo $((RANDOM % $1))
 }
 
 # times N ENTRY: ENTRY N times, as -spawn wants them.
@@ -1079,6 +1092,98 @@ speed() {
 		done
 		for rate in 102 205 410 0; do
 			speed_run "speed n=10 rate=$rate i=$i" 10 "$rate" "$fill10" -1 15s
+		done
+	done
+}
+
+# drawn_run LABEL N RATE LOW: the processes of speed_run, each started after a wait drawn from 0 to one interval,
+# so that each guard samples at its own place in the interval, and the writing started a time drawn the same way later.
+# LOW is the threshold of the level low, or empty for the default. The draws are in the label, the writer's two first.
+drawn_run() {
+	local label=$1 n=$2 rate=$3 quota=quota:1G:100% interval=100ms ms=100 at=3000 others=104857600 fill=$fill3 duration=10s
+	local i d w entries
+	if [ "$n" = 10 ]; then
+		quota=quota:1G:30% interval=500ms ms=500 at=5000 others=23068672 fill=$fill10 duration=15s
+	fi
+	d="$(draw "$ms"),$(draw "$ms")"
+	entries="live=262144000 fill=$fill fill-at=$((at + ${d#*,}))ms fill-past=-1 rate=$rate size=4194304 workers=4 start-after=${d%,*}ms"
+	for i in $(seq 2 "$n"); do
+		w=$(draw "$ms")
+		d="$d,$w"
+		entries="$entries;live=$others start-after=${w}ms"
+	done
+	level_low=$4
+	level_run "$label draws=$d" "$quota" "$interval" "$duration" "$entries"
+	level_low=""
+}
+
+# speeddrawn: the growth of one process against the band of the level low, at any place in the interval:
+# with the default band, a tenth of the total, at half a band in an interval, at one band and at two;
+# and with a band of a fifth of the total at two default bands.
+# The two rows in which the band is the growth in an interval run in a third of the runs.
+speeddrawn() {
+	local i third=$(((runs + 2) / 3))
+	if [ "$fill3" = 0 ] || [ "$fill10" = 0 ]; then
+		echo "speeddrawn needs fill3= and fill10=, from speedcal" >&2
+		exit 2
+	fi
+	for i in $(seq "$runs"); do
+		drawn_run "speeddrawn n=3 rate=512 low=0.1 i=$i" 3 512 ""
+		drawn_run "speeddrawn n=3 rate=2048 low=0.2 i=$i" 3 2048 0.2
+		drawn_run "speeddrawn n=10 rate=102 low=0.1 i=$i" 10 102 ""
+		drawn_run "speeddrawn n=10 rate=410 low=0.2 i=$i" 10 410 0.2
+		if [ "$i" -le "$third" ]; then
+			drawn_run "speeddrawn n=3 rate=1024 low=0.1 i=$i" 3 1024 ""
+			drawn_run "speeddrawn n=3 rate=2048 low=0.1 i=$i" 3 2048 ""
+			drawn_run "speeddrawn n=10 rate=205 low=0.1 i=$i" 10 205 ""
+			drawn_run "speeddrawn n=10 rate=410 low=0.1 i=$i" 10 410 ""
+		fi
+	done
+}
+
+# The free heaps of the holder in the cells cliffnear and cliffhold, in bytes, a little under its budget: near="A B".
+# The bytes each of the others writes in cliffhold: hold=N.
+near=""
+hold=0
+
+# cliffnear: the holder of cliff with a free heap a little smaller than its budget, started after a wait drawn from 0 to one interval,
+# beside processes that fill the container at half a band of the level low in an interval, all together;
+# with the guard's own calls to return memory, and without them.
+cliffnear() {
+	local i free shed holder w
+	if [ -z "$near" ]; then
+		echo "cliffnear needs near=, the free heaps in bytes" >&2
+		exit 2
+	fi
+	for i in $(seq "$runs"); do
+		for shed in $near; do
+			for free in true false; do
+				w=$(draw 100)
+				holder="live=134217728 shed=$shed guard-free=$free start-after=${w}ms"
+				level_run "cliffnear n=3 shed=$shed guard_free=$free i=$i draws=$w" quota:1G:100% 100ms 30s \
+					"$holder;$(times 2 "fill=419430400 fill-at=4s fill-past=33554432 rate=256 size=4194304 workers=2")"
+				w=$(draw 500)
+				holder="live=134217728 shed=$shed guard-free=$free start-after=${w}ms"
+				level_run "cliffnear n=10 shed=$shed guard_free=$free i=$i draws=$w" quota:1G:30% 500ms 50s \
+					"$holder;$(times 9 "fill=419430400 fill-at=8s fill-past=33554432 rate=11.4")"
+			done
+		done
+	done
+}
+
+# cliffhold: the holder of cliffnear with the first free heap of near, beside two processes that each write hold bytes and keep them,
+# so that the container stays for 90 s where the kernel leaves less room than the holder's budget counts;
+# with the guard's own calls to return memory, and without them.
+cliffhold() {
+	local i free shed=${near%% *}
+	if [ -z "$near" ] || [ "$hold" = 0 ]; then
+		echo "cliffhold needs near= and hold=" >&2
+		exit 2
+	fi
+	for i in $(seq "$runs"); do
+		for free in true false; do
+			level_run "cliffhold n=3 shed=$shed guard_free=$free i=$i" quota:1G:100% 100ms 100s \
+				"live=134217728 shed=$shed guard-free=$free;$(times 2 "fill=$hold fill-at=4s rate=20")"
 		done
 	done
 }
@@ -1158,7 +1263,7 @@ fi
 describe
 for p in "$@"; do
 	case $p in
-	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=* | fill3=* | fill10=* | gap3=* | gap10=* | gapw=*)
+	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=* | fill3=* | fill10=* | gap3=* | gap10=* | gapw=* | near=* | hold=*)
 		declare "$p"
 		continue
 		;;
@@ -1167,7 +1272,7 @@ for p in "$@"; do
 		continue
 		;;
 	herd | herdabove | herdpaced) ;;
-	cliff | speedcal | speed) ;;
+	cliff | speedcal | speed | speeddrawn | cliffnear | cliffhold) ;;
 	queuedrop | droplate) ;;
 	herdgap | herdidle | gapwaiters | gapbursts | gapdrop) ;;
 	burst | parent | pagecache | twoproc | change | sweep | steady | gomemlimit | unwritten | pressure | retain | fixcost | frag | fragcredit | gap | alllive | drop) ;;

@@ -1,6 +1,6 @@
 # 018 — Remedies for a level that skips low
 
-- Status: todo
+- Status: wip
 
 ## Goal
 
@@ -31,13 +31,15 @@ In scope:
   Here each process starts after a time drawn from 0 to one interval, by `-start-after`,
   and the filling starts a time drawn the same way later:
   the guard of a process is made after its wait, so a start drawn alone leaves the process that writes at one place.
-  By the arithmetic a level skips low in a share of the runs of 1 less the band divided by the growth in one interval,
-  and in none where the band is at least that growth, unless a sample is late.
+  By the arithmetic the level of one process skips low with a chance of 1 less the band divided by the growth in one interval,
+  and never where the band is at least that growth, unless a sample is late.
+  That is for each process: each samples at its own place, so a run in which any process skips is likelier,
+  and the rows that skip are read as the share of the processes that skipped.
   The cells of `speed` of plan 015, with 3 processes sampling every 100 ms and 10 sampling every 500 ms:
 
   | Band of low | Growth in an interval | Band over growth | Skips, by the arithmetic |
   |---|---|---|---|
-  | 10%, the default | two bands | 0.5 | half the runs |
+  | 10%, the default | two bands | 0.5 | half the processes |
   | 10% | one band | 1 | none but by a late sample |
   | 10% | half a band | 2 | none |
   | 20%, by `WithLowLevel` | two default bands | 1 | none but by a late sample |
@@ -51,14 +53,26 @@ In scope:
   with the calls on, the guard then asks for a call, and the level comes back when the free heap is returned.
 - **The level read without the free heap**, in a variant built only to be measured.
   The budget and what the guard admits stay as they are.
-  The level is read from the budget as it would be with no free heap counted as room,
-  so it does not fall by the free heap in one sample.
+  The level is read from the budget as it would be with no free heap added to the room the kernel reports:
+  the lesser of the kernel's room and the headroom of the Go runtime layer, less the margin.
+  The headroom of the Go runtime layer still counts the free heap, as memory the runtime reuses under `GOMEMLIMIT`:
+  taken out there too, a process would read critical for holding a free heap in an empty container.
+  The budget adds the free heap to the kernel's room only while the Go runtime layer binds first,
+  and drops it in one sample;
+  the level of the variant never adds it, so it falls with the kernel's room and not by the free heap.
   Cells: `cliff` of plan 015, a free heap larger than the budget, and the two smaller ones above,
   each with the guard's calls and with `WithoutFreeOSMemory`.
 - **What the variant costs**: the time a process reads low or critical while its budget is above the band.
   Read from the code, to be checked:
   under the variant a process reads critical for as long as it holds a large free heap in a container that is nearly full.
   With the guard's calls on that is until the estimate or the net asks for a call, 30 s or more for the net.
+  The cells above fill straight through the band, so they bound that time by the filling.
+  The cell `cliffhold` measures it: the holder with the larger of the two free heaps under its budget,
+  beside two processes that stop where the kernel leaves less room than the holder's budget counts,
+  and stay there for 90 s;
+  with the guard's calls and without, on today's build and on the variant.
+  The watcher adds up the time of the samples that read low or critical with a budget at or above the band and its hysteresis,
+  which is nothing on today's build.
 
 Out of scope:
 
@@ -76,11 +90,14 @@ the cliff with the guard's calls on rests on how soon the guard calls.
 - [ ] The probe's cells: `speed` with a start drawn for each process and for the filling;
       `cliff` with a free heap of a given size.
 - [ ] The variant, in a worktree, with unit tests for the level beside a free heap; tagged `exp/<date>-level`.
-- [ ] A calibration: each cell once on each kernel.
+- [ ] A calibration on 6.8: each cell once.
 - [ ] Predictions, written before the runs.
-- [ ] The speed: 60 runs of each row of the table, with 3 processes and with 10, on both target kernels.
-- [ ] The smaller free heaps on today's build, 10 runs of each cell, on both target kernels.
-- [ ] The variant: 10 runs of each cell, on both target kernels.
+- [ ] The runs, cut by the owner's choice of 2026-12-05 to about three hours, on 6.8:
+      the speed, 60 runs of the two rows that claim no skip, a band of twice the growth and the wider band,
+      and 20 of the two others, with 3 processes and with 10;
+      the smaller free heaps on today's build, 5 runs of each cell;
+      the variant, 5 runs of each cell; `cliffhold` twice on each build.
+      On 5.4 each cell once, for the direction.
 - [ ] The report; the design and the README brought up to date with the advice on the band.
 
 ## Verification
@@ -96,7 +113,7 @@ the cliff with the guard's calls on rests on how soon the guard calls.
   The row with `WithLowLevel` says whether a wider band does what a slower growth does.
 - **The smaller free heap** is a baseline: how many runs skip low, with the calls and without,
   and with the calls on, how long the level stays under normal before the free heap is returned.
-- **The variant** removes the cliff where no process skips low in the 10 runs of each of its cells,
+- **The variant** removes the cliff where no process skips low in the 5 runs of each of its cells,
   where today's build skipped.
   Its cost is the time read at low or critical with a budget above the band, in each cell, reported beside.
 - The plan does not adopt the variant.
