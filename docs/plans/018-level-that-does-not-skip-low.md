@@ -87,11 +87,11 @@ the cliff with the guard's calls on rests on how soon the guard calls.
 
 ## Steps
 
-- [ ] The probe's cells: `speed` with a start drawn for each process and for the filling;
+- [x] The probe's cells: `speed` with a start drawn for each process and for the filling;
       `cliff` with a free heap of a given size.
-- [ ] The variant, in a worktree, with unit tests for the level beside a free heap; tagged `exp/<date>-level`.
-- [ ] A calibration on 6.8: each cell once.
-- [ ] Predictions, written before the runs.
+- [x] The variant, in a worktree, with unit tests for the level beside a free heap; tagged `exp/2026-12-05-level-read`.
+- [x] A calibration on 6.8: each cell once.
+- [x] Predictions, written before the runs.
 - [ ] The runs, cut by the owner's choice of 2026-12-05 to about three hours, on 6.8:
       the speed, 60 runs of the two rows that claim no skip, a band of twice the growth and the wider band,
       and 20 of the two others, with 3 processes and with 10;
@@ -121,5 +121,48 @@ the cliff with the guard's calls on rests on how soon the guard calls.
   and the owner decides: adopt it, adopt it under `WithoutFreeOSMemory` alone, or leave the cliff to the documentation.
   The godoc of the level says it is read from the budget; adopting the variant changes that sentence.
 - Open question 15 is settled where the speed has its advice and the owner has decided on the variant.
+
+### The calibration and the predictions
+
+Written on 2026-12-05, after one run of `speedcal` and of `cliffnear` on 6.8 and before the runs.
+
+The calibration: the one process of `speed` writes 400 MiB with 3 processes and 392 MiB with 10, as in plan 015.
+The holder's budget is 583 MiB, so free heaps of 563 MiB and 503 MiB leave 20 MiB and 80 MiB under it,
+and the guard made no call before the filling started.
+With the guard's calls on, the holder read low for 10 ms with 3 processes, until its call returned the free heap;
+with 10 the watcher, which polls every 50 ms, saw no change of level.
+With `WithoutFreeOSMemory` the holder skipped low at 20 MiB, in 2 runs of 2, and read low for one sample at 80 MiB.
+The budget of the others is 119 MiB before the filling with 3 processes, 17 MiB above the band.
+
+The speed, for each process:
+
+- Half a band in an interval: no process skips, in none of the 60 runs, with 3 processes and with 10.
+- One band in an interval, with the default band and with the wider one:
+  under a tenth of the processes skip, by a sample that is late.
+  The two rows are compared by that bound alone, one having 20 runs and the other 60.
+- Two bands in an interval: 4 to 6 processes in 10 skip,
+  and a run has a skip in at least 15 of 20 with 3 processes and in at least 19 of 20 with 10.
+
+The smaller free heaps on today's build:
+
+- With `WithoutFreeOSMemory` and 20 MiB under the budget the holder skips low in 2 to 5 runs of 5;
+  with 80 MiB it never does, and reads low for one or two samples.
+- With the guard's calls on, the holder is under normal for the time of one call, under 50 ms with 3 processes,
+  and with 20 MiB under the budget the sample before the call reads critical in 2 to 5 runs of 5 with 3 processes.
+  With 10 processes the watcher sees it in under half the runs.
+- The others never skip.
+
+The variant:
+
+- No holder skips low in any cell, with the calls and without.
+- The time read under normal with a budget above the band, with `WithoutFreeOSMemory`:
+  2.5 to 3.5 s with 3 processes and 5 to 6 s with 10 in `cliff`, where the others fill slowly;
+  100 to 200 ms and 500 to 1 000 ms with 20 MiB under the budget, and at most one sample with 80 MiB.
+  On today's build it is nothing in every cell.
+- `cliffhold`, each of the others writing 29 MiB: on today's build the holder reads normal for the whole run.
+  On the variant with `WithoutFreeOSMemory` it reads low from about 5 s to the end, 90 to 96 s;
+  with the calls on, until the net's call returns the free heap, 31 to 46 s into the run, so for 26 to 42 s.
+
+On 5.4 each cell goes the same way.
 
 ## Outcome
