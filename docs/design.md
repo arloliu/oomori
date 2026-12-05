@@ -299,7 +299,10 @@ It opens the directory and asks the kernel which mount the directory is on.
    A level whose `cgroup.controllers` does not list `memory` has no memory files and is skipped ([measured](research/2026-11-26-resolver-under-real-mounts.md) on 6.8).
    The controller can be enabled for it later, without a change to its path or to any mount, and a limit set (read),
    so every read asks such a level for its controllers again and the levels are resolved again once it lists `memory`.
-   That is tested on a fixture tree and unverified on a real kernel.
+   A level taken for the real root is looked at again as well: every read tries its `memory.max`.
+   The root of a cgroup namespace reads like the real root while its controller is switched off and on again,
+   and would otherwise stay out of the readings.
+   Both are tested on a fixture tree and unverified on a real kernel.
    Otherwise the level's `memory.max`, `memory.current` and `memory.stat` must be readable, with one exception:
    at the mount point of a mount whose root field is `/`, when `memory.max` and `memory.current` both do not exist,
    the level is the real root of the hierarchy and is skipped (measured on 6.8 and 6.17).
@@ -562,7 +565,11 @@ It holds no atomic field, so copying it is not flagged by `go vet`, and releasin
 
 Calls to `Reserve` that do not fit wait in one line, in the order they arrived.
 A published sample hands the room it gives back to the line first, in order,
-before it adds what is left to the available amount,
+before it adds what is left to the available amount.
+A waiter that the room given back does not cover takes the rest out of the room that was there, in one compare-and-swap,
+while the room given back is still out of every other caller's sight:
+it cannot lose that part to a `TryReserve` that runs between two steps.
+The line is served in order,
 so a large request is not lost to small ones that come back faster;
 it stops at the first waiter that does not fit,
 and passes over a waiter larger than the whole budget, which would otherwise hold the line.
@@ -594,12 +601,13 @@ readings that old must not make the guard healthy again.
 Every sample re-reads `/proc/self/cgroup`.
 The mounts are checked once, when the levels are resolved, and a sample does not repeat the check.
 What a resolution yields, the kept descriptors and which levels are visible, is installed only by a sample that succeeds.
-A sample resolves the levels again, mount ID test included, in five cases only:
+A sample resolves the levels again, mount ID test included, in six cases only:
 when nothing is installed; when the version or the path in `/proc/self/cgroup` differs from the baseline's;
 when a directory or file can no longer be opened or read through what is installed;
 on cgroup v1 when `tasks` of the process's own level no longer lists the process's main thread,
 as under [Known blind spots](#known-blind-spots);
-and on cgroup v2 when a level that had no memory controller lists one.
+on cgroup v2 when a level that had no memory controller lists one;
+and on cgroup v2 when a level taken for the real root has a `memory.max`.
 A sample that resolves again first drops every kept descriptor, and a failed sample installs nothing,
 so once a sample that resolved again has failed, every sample resolves again until one succeeds.
 A sample that fails without having resolved again leaves what is installed in place.
@@ -678,7 +686,8 @@ take one mutex for the few instructions of the change, never while reading a fil
 - **The watchdog** reads the clock and the time of the last success under the mutex, and finds the success too old.
   Unless the state is closed or already stale, it becomes stale and every waiter is woken.
 - **`Close`** makes the state closed and wakes every waiter.
-  It then stops the two goroutines and waits for them, outside the mutex.
+  It then stops the goroutines and waits for them, outside the mutex.
+  A goroutine that wakes for a sample or a collection after that begins none.
 
 Nothing leaves closed, and only a successful sample leaves stale.
 
@@ -688,6 +697,8 @@ What was admitted that way is tracked nowhere: if it is allocated only after rec
 That is the price of the policy, and the reason it is not the default.
 
 The statistics report the state, the time of the last success, the last error and the number of failures in a row.
+A sample moves what was released from `pending` to its own account under the mutex, where the statistics read both:
+they find an amount once, and never twice or gone.
 
 ## Large allocations
 
@@ -761,6 +772,8 @@ Measured on both target kernels ([report](research/2026-11-30-pressure-level-and
 Memory a process dropped counts as used until a collection, so a process that has shed goes on reading no room.
 `Reclaim(ctx)` asks the guard for one collection and a return of free memory, `debug.FreeOSMemory`,
 and waits until a sample that began after the collection ended is published.
+Each sample notes how many collections had ended when it began, so a caller is served by the first such sample,
+whether or not another collection ended while it ran.
 It reports the available amount, whether it collected, and how long to wait before a call can collect again.
 It is not a query: it waits, and it makes the runtime collect, so the rules of the query path do not cover it.
 
@@ -1033,6 +1046,7 @@ So the calls are spaced, and the three cases share one gap:
   the call for a waiter like any other.
   The gap is one interval, and at least 20 times the wall time the last call took.
   That is a spacing, not a bound on the processor time: a call can use more than one processor.
+- The ceiling bounds the doubling and not the 20 times: after a call of 2 s the next is 40 s away.
 - The gap doubles, up to a ceiling of 30 s that `WithMaxFreeGap` can lower,
   after each call the guard made on its own, for its estimate of the garbage or for a waiter,
   whether or not the call helped.
@@ -1395,6 +1409,7 @@ a recommendation is not a decision.
     a sample reads each file into a buffer that is used again and parses the bytes.
     One sample of three levels allocates about 2 KiB in 45 allocations, where it allocated 25 KiB in 98
     (measured on a workstation, by a benchmark); most of what is left is the opening of the files.
+    The look at a level taken for the real root adds one allocation of 16 bytes, where the process sees that level.
     At an interval of 100 ms the earlier figure was a hundredth of 1 GiB in about 42 s,
     and a guard with less available than that garbage called `debug.FreeOSMemory` to return it:
     9 to 13 times in 600 s in the normal case, against 2 to 3 now.

@@ -28,7 +28,7 @@ if !g.CanAllocate(int64(len(msg))) {
 ## Features
 
 - **Queries that cost almost nothing.**
-  `CanAllocate`, `Available`, `Level` and `TryReserve` load atomic values and nothing else:
+  `CanAllocate`, `Available`, `Level` and `TryReserve` work on atomic values and nothing else:
   no file read, no system call, no lock, no allocation.
   Ask once for every message.
 - **An early warning.**
@@ -81,7 +81,7 @@ func (s *Server) Handle(msg []byte) error {
 
 ### Shed early, then reclaim
 
-`Level` turns low before the first refusal, so shed by the level and not by the refusals.
+`Level` usually turns low before the first refusal, so shed by the level and not by the refusals.
 What a program drops still counts as used until the runtime collects it:
 `Reclaim` asks for that collection and waits for a sample taken after it.
 

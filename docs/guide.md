@@ -199,7 +199,8 @@ With `WithLargeThreshold`, a `Reserve` of that size or more first waits for a fr
 `WithLowLevel` sets the 10% and `WithLevelHysteresis` the 2%.
 
 **Shed when the level leaves normal.**
-The level turns low before the first refusal, by about a tenth of the total divided by the rate of growth:
+Where the usage grows steadily and nothing is reserved,
+the level turns low before the first refusal, by about a tenth of the total divided by the rate of growth:
 
 | Growth in 1 GiB | Low comes before the first refusal by |
 |---|---|
@@ -328,6 +329,8 @@ Each call is a full collection, so the guard spaces them:
 - It waits at least 20 times as long as the last call took.
 - The wait doubles after each call the guard makes on its own while memory stays short, up to 30 seconds.
   It returns once memory has not been short for as long as the wait is.
+- The 30 seconds bound the doubling, not the first rule:
+  after a collection that took more than 1.5 seconds, 20 times its length is the wait, and that is longer.
 - While the room stays less than the whole heap, the 30 seconds of the second case double too, up to 2 minutes.
 
 What follows for a program:
@@ -335,7 +338,7 @@ What follows for a program:
 | Situation | What to expect |
 |---|---|
 | a process held at the margin of its memory | it is admitted about what one call in 30 seconds returns: shed, and call `Reclaim` |
-| a `Reserve` that waits there | it is held by the same wait, up to 30 seconds |
+| a `Reserve` that waits there | it is held by the same wait; a request that never fits waits until its context is done |
 | a large cache dropped, and nothing allocated after | the room shows in 30 to 45 seconds; up to 2 minutes after a long time all live, 3 with `GOGC` off |
 | the same, with a call to `Reclaim` after the drop | the room shows in under a second |
 
@@ -343,14 +346,15 @@ What follows for a program:
 
 | Option | Effect |
 |---|---|
-| `WithMaxFreeGap(d)` | lowers the 30 seconds, for more processor time |
+| `WithMaxFreeGap(d)` | lowers the 30 seconds, for more processor time; the 20 times stay |
 | `WithoutFreeOSMemory()` | stops the three cases; `Reclaim` still collects |
 
 With `WithoutFreeOSMemory`,
 a process that holds more free memory in its heap than its budget reads a normal level until the container fills,
 and a critical one in the next sample.
 
-`Stats().FreeCalls` counts the calls and `Stats().FreeCallsHelped` those that returned memory.
+`Stats().FreeCalls` counts the calls,
+and `Stats().FreeCallsHelped` those that lowered what the Go runtime holds by a hundredth of the total or more.
 
 ## Containers and Kubernetes
 
@@ -444,8 +448,11 @@ A share has to be set before a process starts.
 Where the number of processes is not fixed:
 
 - reserve the large allocations with `TryReserve`;
-- bound, in each process, how much it can admit within one interval of the guard.
-  For requests that are written and dropped within that time, that is what the process has in flight at once.
+- bound, in each process, how much it can admit within one interval of the guard:
+  the sizes of all the requests it starts in that time, added up.
+  Where each request lasts about an interval, that is what the process has in flight at once.
+  Requests that are written and dropped faster add up to more,
+  since what is dropped counts as used until the runtime collects it.
 
 A reservation bounds one process, not the sum:
 two processes that reserve each admit up to their own budget against the same room.
@@ -529,7 +536,7 @@ Its values are read one after another and can be an instant apart.
 | `Held` | what is reserved and not yet given back |
 | `Pending` | what was released and not yet given back by a sample |
 | `Rejections` | requests rejected for lack of room, and calls to `Reserve` that gave up after waiting for it |
-| `FreeCalls`, `FreeCallsHelped` | the collections the guard made, and those that returned memory |
+| `FreeCalls`, `FreeCallsHelped` | the collections the guard made, and those that returned a hundredth of the total or more |
 
 Worth a metric or an alert:
 
