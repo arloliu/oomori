@@ -2,17 +2,28 @@ package oomori
 
 import (
 	"fmt"
-
-	"github.com/shirou/gopsutil/v4/mem"
+	"syscall"
 )
 
-// hostMemory is the hostReader of macOS: gopsutil's mem.VirtualMemory,
-// the size of physical memory and its free and inactive pages. It has never been run.
+// hostMemory is the hostReader of macOS: the size of physical memory and the counts of pages of its kernel,
+// read by name through sysctl.
+// syscall.SysctlUint32 is not used: vm.page_purgeable_count is wider than 32 bits and it fails on that.
 func hostMemory() (total, available uint64, err error) {
-	v, err := mem.VirtualMemory()
-	if err != nil {
-		return 0, 0, fmt.Errorf("virtual memory: %w", err)
+	var m darwinMemory
+	for _, v := range []struct {
+		name string
+		to   *string
+	}{
+		{"hw.memsize", &m.memsize},
+		{"vm.pagesize", &m.pageSize},
+		{"vm.page_free_count", &m.free},
+		{"vm.page_pageable_external_count", &m.external},
+		{"vm.page_purgeable_count", &m.purgeable},
+	} {
+		if *v.to, err = syscall.Sysctl(v.name); err != nil {
+			return 0, 0, fmt.Errorf("sysctl %s: %w", v.name, err)
+		}
 	}
 
-	return hostAmounts(v.Total, v.Available)
+	return hostFromDarwin(m)
 }

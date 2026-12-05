@@ -52,9 +52,9 @@ and leaves a consumer that does not import it with no requirement, or gopsutil a
 
 ## Steps
 
-- [ ] The probe job, and its output read.
-- [ ] The reader and its tests, and gopsutil out of `go.mod`.
-- [ ] The job on macOS that runs the tests.
+- [x] The probe job, and its output read.
+- [x] The reader and its tests, and gopsutil out of `go.mod`.
+- [x] The job on macOS that runs the tests.
 - [ ] The documents and the research file.
 
 ## Verification

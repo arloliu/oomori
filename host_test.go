@@ -49,6 +49,77 @@ func TestHostFromMemoryStatusFixture(t *testing.T) {
 	assert.Equal(t, uint64(6<<30), available)
 }
 
+// sysctlRaw is a number as syscall.Sysctl returns it: width bytes, less a last one that is 0.
+func sysctlRaw(v uint64, width int) string {
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], v)
+	raw := b[:width]
+	if raw[width-1] == 0 {
+		raw = raw[:width-1]
+	}
+
+	return string(raw)
+}
+
+func TestSysctlNumber(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		raw  string
+		want uint64
+	}{
+		{"", 0},
+		{"\x00\x00\x00", 0},
+		{"\x00\x40\x00", 16384},
+		{"\x3a\x42\x00\x00\x00\x00\x00", 16954},
+		{"\x00\x00\x00\x80\x03\x00\x00", 15032385536},
+		{"\xff\xff\xff\xff\xff\xff\xff\xff", math.MaxUint64},
+	} {
+		got, err := sysctlNumber(tt.raw)
+		require.NoError(t, err, "%q", tt.raw)
+		assert.Equal(t, tt.want, got, "%q", tt.raw)
+	}
+	_, err := sysctlNumber("123456789")
+	require.Error(t, err, "nine bytes are not an integer of 64 bits")
+
+	assert.Len(t, sysctlRaw(15032385536, 8), 7, "what the runner returned for hw.memsize")
+	assert.Len(t, sysctlRaw(math.MaxUint32, 4), 4)
+}
+
+// The values are those of one read on macOS 26.7.2, kernel xnu-12377 on arm64, a runner with 14 GiB:
+// the sizes and the counts of pages as sysctl printed them, in the widths the kernel uses there,
+// 64 bits for the size and for the purgeable pages and 32 for the others.
+func TestHostFromDarwinFixture(t *testing.T) {
+	t.Parallel()
+	m := darwinMemory{
+		memsize:   sysctlRaw(15032385536, 8),
+		pageSize:  sysctlRaw(16384, 4),
+		free:      sysctlRaw(16954, 4),
+		external:  sysctlRaw(524368, 4),
+		purgeable: sysctlRaw(4710, 8),
+	}
+	total, available, err := hostFromDarwin(m)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(14<<30), total)
+	assert.Equal(t, uint64(16954+524368+4710)*16384, available)
+
+	// More pages than the machine has: the available amount is never more than the total.
+	m.external = sysctlRaw(1<<30, 4)
+	_, available, err = hostFromDarwin(m)
+	require.NoError(t, err)
+	assert.Equal(t, total, available)
+
+	for name, bad := range map[string]darwinMemory{
+		"a size of nine bytes":  {memsize: "123456789", pageSize: m.pageSize},
+		"no page size":          {memsize: m.memsize},
+		"a count above 2^60":    {memsize: m.memsize, pageSize: m.pageSize, free: sysctlRaw(1<<61, 8)},
+		"pages times page size": {memsize: m.memsize, pageSize: sysctlRaw(1<<40, 8), free: sysctlRaw(1<<30, 4)},
+		"a size above 2^60":     {memsize: sysctlRaw(1<<61, 8), pageSize: m.pageSize},
+	} {
+		_, _, err := hostFromDarwin(bad)
+		require.Error(t, err, name)
+	}
+}
+
 func TestHostAmounts(t *testing.T) {
 	t.Parallel()
 
