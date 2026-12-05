@@ -10,6 +10,7 @@ import (
 
 	"github.com/arloliu/oomori/internal/cgroup"
 	"github.com/arloliu/oomori/internal/cgroup/cgrouptest"
+	"github.com/arloliu/oomori/internal/hostmem"
 )
 
 // The constructed layouts: the process in /a/b, the whole hierarchy mounted at /cg.
@@ -37,7 +38,7 @@ func kernelText(t *testing.T, name string) string {
 }
 
 // both returns what the two functions give for one fixture, and checks what holds for every pair.
-func both(t *testing.T, src cgroup.Source, host hostReader, limit string) (total, available uint64) {
+func both(t *testing.T, src cgroup.Source, host hostmem.Reader, limit string) (total, available uint64) {
 	t.Helper()
 
 	total, err := totalFrom(src, host, limit)
@@ -50,7 +51,7 @@ func both(t *testing.T, src cgroup.Source, host hostReader, limit string) (total
 }
 
 // bothFail checks that the two functions return an error for one fixture, and returns that of the first.
-func bothFail(t *testing.T, src cgroup.Source, host hostReader, limit string) error {
+func bothFail(t *testing.T, src cgroup.Source, host hostmem.Reader, limit string) error {
 	t.Helper()
 
 	_, err := totalFrom(src, host, limit)
@@ -82,7 +83,7 @@ func TestMemoryMeasuredContainers(t *testing.T) {
 		tr := cgrouptest.New(t, kernelText(t, dir+"cgroup.docker"), kernelText(t, dir+"mountinfo.docker")).On("/sys/fs/cgroup", 1691)
 		tr.V2Level("/sys/fs/cgroup", "268435456", "2043904", kernelText(t, dir+"memory.stat"))
 		host := func() (uint64, uint64, error) {
-			return hostFromMeminfo(strings.NewReader(kernelText(t, "testdata/linux-6.8/meminfo")))
+			return hostmem.FromMeminfo(strings.NewReader(kernelText(t, "internal/hostmem/testdata/linux-6.8/meminfo")))
 		}
 
 		total, available := both(t, tr, host, "")
@@ -97,7 +98,7 @@ func TestMemoryMeasuredContainers(t *testing.T) {
 		tr := cgrouptest.New(t, kernelText(t, dir+"cgroup.docker"), kernelText(t, dir+"mountinfo.docker")).On("/sys/fs/cgroup/memory", 3001)
 		tr.V1Level("/sys/fs/cgroup/memory", "268435456", "3125248", kernelText(t, dir+"memory.stat"))
 		host := func() (uint64, uint64, error) {
-			return hostFromMeminfo(strings.NewReader(kernelText(t, "testdata/linux-5.4/meminfo")))
+			return hostmem.FromMeminfo(strings.NewReader(kernelText(t, "internal/hostmem/testdata/linux-5.4/meminfo")))
 		}
 
 		total, available := both(t, tr, host, "")
@@ -112,7 +113,7 @@ func TestMemoryHostTermsAlone(t *testing.T) {
 
 	const dir = "internal/cgroup/testdata/linux-5.4/"
 	host := func() (uint64, uint64, error) {
-		return hostFromMeminfo(strings.NewReader(kernelText(t, "testdata/linux-5.4/meminfo")))
+		return hostmem.FromMeminfo(strings.NewReader(kernelText(t, "internal/hostmem/testdata/linux-5.4/meminfo")))
 	}
 
 	tests := []struct {
@@ -175,7 +176,7 @@ func TestMemoryLevels(t *testing.T) {
 		t.Parallel()
 
 		host := func() (uint64, uint64, error) {
-			return hostFromMeminfo(strings.NewReader("MemTotal: 1048576 kB\nMemAvailable: 2097152 kB\n"))
+			return hostmem.FromMeminfo(strings.NewReader("MemTotal: 1048576 kB\nMemAvailable: 2097152 kB\n"))
 		}
 
 		total, available := both(t, cgrouptest.New(t, "", v2Mount), host, "")
@@ -313,4 +314,27 @@ func TestMemoryClosesDescriptors(t *testing.T) {
 	tr = v2Levels(t, "max", "209715200", "536870912", "104857600").File("/cg/a/memory.current", "max\n")
 	_ = bothFail(t, tr, machine, "")
 	require.Equal(t, before, count())
+}
+
+// termsFrom takes one set of readings from a source of cgroup files and a reader of the machine.
+func termsFrom(src cgroup.Source, host hostmem.Reader, limit string) (terms, error) {
+	return readTerms(func() ([]cgroup.Reading, error) { return cgroup.ReadOnce(src) }, host, limit)
+}
+
+func totalFrom(src cgroup.Source, host hostmem.Reader, limit string) (uint64, error) {
+	t, err := termsFrom(src, host, limit)
+	if err != nil {
+		return 0, err
+	}
+
+	return t.total(), nil
+}
+
+func availableFrom(src cgroup.Source, host hostmem.Reader, limit string) (uint64, error) {
+	t, err := termsFrom(src, host, limit)
+	if err != nil {
+		return 0, err
+	}
+
+	return t.rawAvailable(), nil
 }

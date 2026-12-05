@@ -1,4 +1,4 @@
-package oomori
+package hostmem
 
 import (
 	"os/exec"
@@ -35,7 +35,7 @@ func vmStat(t *testing.T) (pageSize uint64, pages map[string]uint64) {
 // The reader against what the system's own programs print, on the machine that runs the test.
 // The two are read a moment apart, so the available amounts differ by what was allocated between.
 func TestHostMemoryOnThisMachine(t *testing.T) {
-	total, available, err := hostMemory()
+	total, available, err := read()
 	require.NoError(t, err)
 
 	out, err := exec.CommandContext(t.Context(), "sysctl", "-n", "hw.memsize").Output()

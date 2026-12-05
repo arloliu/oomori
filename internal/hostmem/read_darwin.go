@@ -1,14 +1,14 @@
-package oomori
+package hostmem
 
 import (
 	"fmt"
 	"syscall"
 )
 
-// hostMemory is the hostReader of macOS: the size of physical memory and the counts of pages of its kernel,
+// read is the Reader of macOS: the size of physical memory and the counts of pages of its kernel,
 // read by name through sysctl.
 // syscall.SysctlUint32 is not used: vm.page_purgeable_count is wider than 32 bits and it fails on that.
-func hostMemory() (total, available uint64, err error) {
+func read() (total, available uint64, err error) {
 	var m darwinMemory
 	for _, v := range []struct {
 		name string
@@ -25,5 +25,10 @@ func hostMemory() (total, available uint64, err error) {
 		}
 	}
 
-	return hostFromDarwin(m)
+	return fromDarwin(m)
+}
+
+// Default returns the reader of this system.
+func Default() Reader {
+	return read
 }

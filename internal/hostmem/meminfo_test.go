@@ -1,4 +1,4 @@
-package oomori
+package hostmem
 
 import (
 	"math"

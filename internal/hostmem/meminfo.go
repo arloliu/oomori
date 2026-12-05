@@ -1,4 +1,4 @@
-package oomori
+package hostmem
 
 import (
 	"bytes"
@@ -95,4 +95,19 @@ func (m meminfo) bytes() (total, available uint64, err error) {
 	}
 
 	return total, min(available, total), nil
+}
+
+// FromMeminfo returns the memory of the machine from the text of /proc/meminfo.
+//
+// Returns:
+//   - total: MemTotal, in bytes
+//   - available: MemAvailable, in bytes, never more than total
+//   - error: a text that cannot be read or understood, or an amount above 2^60 bytes
+func FromMeminfo(r io.Reader) (total, available uint64, err error) {
+	mi, err := parseMeminfo(r)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	return mi.bytes()
 }

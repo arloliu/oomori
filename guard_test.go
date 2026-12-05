@@ -1,6 +1,7 @@
 package oomori
 
 import (
+	"math"
 	"sync"
 	"testing"
 
@@ -276,4 +277,21 @@ func TestReserveAndReleaseAllocateNothing(t *testing.T) {
 		r.Release()
 	})
 	assert.Zero(t, allocs)
+}
+
+// A guard with a host reader and no cgroup levels, as on Windows and macOS.
+func TestGuardWithoutCgroups(t *testing.T) {
+	t.Parallel()
+	reads := &fakeReads{total: 16 * gib, available: 10 * gib, rt: goRuntime{limit: math.MaxInt64}}
+	g, err := newGuard(seams{host: reads.host, runtime: reads.runtime, clock: &fakeClock{}}, "8Gi",
+		[]Option{WithSafetyMargin(0.125)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = g.Close() })
+
+	st := g.Stats()
+	assert.Equal(t, StateHealthy, st.State)
+	assert.False(t, st.CgroupVisible)
+	assert.Equal(t, uint64(8*gib), st.Total)
+	assert.Equal(t, "bound", st.Tightest)
+	assert.Equal(t, int64(gib), g.Available(), "the 2 GiB left under the bound, less an eighth of 8 GiB")
 }

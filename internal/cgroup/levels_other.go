@@ -7,3 +7,8 @@ package cgroup
 func ProcessLevels() LevelReader {
 	return nil
 }
+
+// ReadProcess returns no reading: this platform has no cgroups.
+func ReadProcess() ([]Reading, error) {
+	return nil, nil
+}

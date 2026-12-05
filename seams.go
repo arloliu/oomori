@@ -2,9 +2,11 @@ package oomori
 
 import (
 	"math/rand/v2"
+	"runtime/debug"
 	"time"
 
 	"github.com/arloliu/oomori/internal/cgroup"
+	"github.com/arloliu/oomori/internal/hostmem"
 )
 
 // seams are everything a guard asks of the platform, so that tests can put fakes behind each.
@@ -13,7 +15,7 @@ type seams struct {
 	levels cgroup.LevelReader
 	// host reads the memory of the machine, and is nil on a platform without support:
 	// the guard then runs in the unsupported mode.
-	host    hostReader
+	host    hostmem.Reader
 	runtime runtimeReader
 	clock   clock
 	// freeOS returns free memory to the system: debug.FreeOSMemory, or a fake in a test.
@@ -64,4 +66,19 @@ func run(hook func()) {
 // newJitter returns the draw of a real guard.
 func newJitter() func() float64 {
 	return rand.Float64 //nolint:gosec // a spread of the calls, not a secret
+}
+
+// platform returns the seams of the running system:
+// the cgroup levels where it has cgroups and the reader of the machine where it has one.
+// Without a reader of the machine the guard runs in the unsupported mode.
+func platform() seams {
+	return seams{
+		levels:      cgroup.ProcessLevels(),
+		host:        hostmem.Default(),
+		runtime:     newRuntimeReader(),
+		clock:       realClock{},
+		freeOS:      debug.FreeOSMemory,
+		freeRuntime: newRuntimeReader(),
+		jitter:      newJitter(),
+	}
 }

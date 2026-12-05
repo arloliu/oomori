@@ -1,8 +1,10 @@
 package oomori
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/arloliu/oomori/internal/cgroup"
@@ -155,4 +157,28 @@ func TestTermsBound(t *testing.T) {
 			require.LessOrEqual(t, tt.terms.rawAvailable(), tt.terms.total())
 		})
 	}
+}
+
+// A platform without cgroups: the machine and the bound, with the machine's used memory against the bound.
+func TestHostTerms(t *testing.T) {
+	t.Parallel()
+	host := func() (uint64, uint64, error) { return 16 * gib, 10 * gib, nil }
+	noLevels := func() ([]cgroup.Reading, error) { return nil, nil }
+
+	tm, err := readTerms(noLevels, host, "")
+	require.NoError(t, err)
+	assert.Equal(t, uint64(16*gib), tm.total())
+	assert.Equal(t, uint64(10*gib), tm.rawAvailable())
+
+	tm, err = readTerms(noLevels, host, "8Gi")
+	require.NoError(t, err)
+	assert.Equal(t, uint64(8*gib), tm.total())
+	assert.Equal(t, uint64(2*gib), tm.rawAvailable(), "the bound less the 6 GiB the machine uses")
+
+	_, err = readTerms(noLevels, func() (uint64, uint64, error) { panic("read before the bound was checked") }, "0")
+	require.Error(t, err)
+
+	errHost := errors.New("no reading")
+	_, err = readTerms(noLevels, func() (uint64, uint64, error) { return 0, 0, errHost }, "")
+	require.ErrorIs(t, err, errHost)
 }

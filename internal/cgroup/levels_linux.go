@@ -38,6 +38,26 @@ func ProcessLevels() LevelReader {
 	return NewLevels(Proc)
 }
 
+// ReadProcess reads the levels of the running process once and keeps nothing open.
+func ReadProcess() ([]Reading, error) {
+	return ReadOnce(Proc)
+}
+
+// ReadOnce resolves the levels that src shows, reads them and closes what it opened.
+//
+// Returns:
+//   - []Reading: the readings of the visible levels that have memory files, the lowest first
+//   - error: a cgroup that cannot be resolved, or a file that cannot be read or understood
+func ReadOnce(src Source) ([]Reading, error) {
+	res, err := Resolve(src)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Close() }()
+
+	return res.Read()
+}
+
 // Read implements LevelReader.
 func (c *Levels) Read() ([]Reading, bool, error) {
 	pc, err := c.procCgroup()

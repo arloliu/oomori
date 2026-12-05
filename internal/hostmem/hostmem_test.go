@@ -1,9 +1,8 @@
-package oomori
+package hostmem
 
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"math"
 	"testing"
 	"unsafe"
@@ -43,7 +42,7 @@ func TestHostFromMemoryStatusFixture(t *testing.T) {
 	// Windows fills the struct's memory, as this copy does; both are little-endian.
 	var s memoryStatusEx
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(&s)), unsafe.Sizeof(s)), raw.Bytes())
-	total, available, err := hostFromMemoryStatus(s)
+	total, available, err := fromMemoryStatus(s)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(16<<30), total)
 	assert.Equal(t, uint64(6<<30), available)
@@ -98,14 +97,14 @@ func TestHostFromDarwinFixture(t *testing.T) {
 		external:  sysctlRaw(524368, 4),
 		purgeable: sysctlRaw(4710, 8),
 	}
-	total, available, err := hostFromDarwin(m)
+	total, available, err := fromDarwin(m)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(14<<30), total)
 	assert.Equal(t, uint64(16954+524368+4710)*16384, available)
 
 	// More pages than the machine has: the available amount is never more than the total.
 	m.external = sysctlRaw(1<<30, 4)
-	_, available, err = hostFromDarwin(m)
+	_, available, err = fromDarwin(m)
 	require.NoError(t, err)
 	assert.Equal(t, total, available)
 
@@ -116,7 +115,7 @@ func TestHostFromDarwinFixture(t *testing.T) {
 		"pages times page size": {memsize: m.memsize, pageSize: sysctlRaw(1<<40, 8), free: sysctlRaw(1<<30, 4)},
 		"a size above 2^60":     {memsize: sysctlRaw(1<<61, 8), pageSize: m.pageSize},
 	} {
-		_, _, err := hostFromDarwin(bad)
+		_, _, err := fromDarwin(bad)
 		require.Error(t, err, name)
 	}
 }
@@ -124,55 +123,15 @@ func TestHostFromDarwinFixture(t *testing.T) {
 func TestHostAmounts(t *testing.T) {
 	t.Parallel()
 
-	total, available, err := hostAmounts(8<<30, 9<<30)
+	total, available, err := amounts(8<<30, 9<<30)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(8<<30), total)
 	assert.Equal(t, total, available, "the available amount is never more than the total")
 
 	for _, tt := range [][2]uint64{{1<<60 + 1, 0}, {8 << 30, 1<<60 + 1}, {math.MaxUint64, math.MaxUint64}} {
-		_, _, err := hostAmounts(tt[0], tt[1])
+		_, _, err := amounts(tt[0], tt[1])
 		require.Error(t, err, "%d %d", tt[0], tt[1])
 	}
-	_, _, err = hostAmounts(1<<60, 1<<60)
+	_, _, err = amounts(1<<60, 1<<60)
 	require.NoError(t, err, "2^60 is the largest amount")
-}
-
-// A platform without cgroups: the machine and the bound, with the machine's used memory against the bound.
-func TestHostTerms(t *testing.T) {
-	t.Parallel()
-	host := func() (uint64, uint64, error) { return 16 * gib, 10 * gib, nil }
-
-	tm, err := hostTerms(host, "")
-	require.NoError(t, err)
-	assert.Equal(t, uint64(16*gib), tm.total())
-	assert.Equal(t, uint64(10*gib), tm.rawAvailable())
-
-	tm, err = hostTerms(host, "8Gi")
-	require.NoError(t, err)
-	assert.Equal(t, uint64(8*gib), tm.total())
-	assert.Equal(t, uint64(2*gib), tm.rawAvailable(), "the bound less the 6 GiB the machine uses")
-
-	_, err = hostTerms(func() (uint64, uint64, error) { panic("read before the bound was checked") }, "0")
-	require.Error(t, err)
-
-	errHost := errors.New("no reading")
-	_, err = hostTerms(func() (uint64, uint64, error) { return 0, 0, errHost }, "")
-	require.ErrorIs(t, err, errHost)
-}
-
-// A guard with a host reader and no cgroup levels, as on Windows and macOS.
-func TestGuardWithoutCgroups(t *testing.T) {
-	t.Parallel()
-	reads := &fakeReads{total: 16 * gib, available: 10 * gib, rt: goRuntime{limit: math.MaxInt64}}
-	g, err := newGuard(seams{host: reads.host, runtime: reads.runtime, clock: &fakeClock{}}, "8Gi",
-		[]Option{WithSafetyMargin(0.125)})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = g.Close() })
-
-	st := g.Stats()
-	assert.Equal(t, StateHealthy, st.State)
-	assert.False(t, st.CgroupVisible)
-	assert.Equal(t, uint64(8*gib), st.Total)
-	assert.Equal(t, "bound", st.Tightest)
-	assert.Equal(t, int64(gib), g.Available(), "the 2 GiB left under the bound, less an eighth of 8 GiB")
 }
