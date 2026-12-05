@@ -42,6 +42,8 @@ jobs:
         run: sysctl -a | grep -E '^vm\.(page|vm_page)' || true
       - name: vm_stat and gopsutil, three times a second apart
         run: |
+          # The shim of mise knows no version outside the repository.
+          GO=$(mise which go)
           mkdir -p "$RUNNER_TEMP/probe" && cd "$RUNNER_TEMP/probe"
           cat > go.mod <<'MOD'
           module probe
@@ -79,6 +81,6 @@ jobs:
           		v.Total, v.Available, v.Free, v.Active, v.Inactive, v.Wired)
           }
           GO
-          go mod edit -require=github.com/shirou/gopsutil/v4@v4.26.6 && go mod tidy
-          go build -o probe .
+          "$GO" mod edit -require=github.com/shirou/gopsutil/v4@v4.26.6 && "$GO" mod tidy
+          "$GO" build -o probe .
           for i in 1 2 3; do echo "--- round $i"; ./probe; vm_stat; sleep 1; done
