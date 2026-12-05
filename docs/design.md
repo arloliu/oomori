@@ -1128,13 +1128,13 @@ On other platforms the guard admits every request and says so in its statistics;
 No platform needs a module beyond the standard library,
 and a module that requires oomori gains no indirect requirement
 ([measured](research/2026-12-05-macos-memory-from-sysctl.md)).
-On macOS the kernel gives no count of inactive pages by name,
+On macOS no name was found by which the kernel gives the count of inactive pages,
 and the standard library does not wrap the Mach call that returns one,
 so the available amount there is not the free and inactive pages that other tools report.
 It counts the file-backed pages that are in use and leaves out the inactive anonymous ones,
 and was about a tenth of the total above theirs on the two machines measured.
 Every value is read with `syscall.Sysctl` and decoded whatever its width:
-`syscall.SysctlUint32` fails on the count of purgeable pages, which is wider than 32 bits (measured).
+`syscall.SysctlUint32` fails on the count of purgeable pages (measured), which is therefore wider than 32 bits.
 
 Each of the two platforms is split in two parts for testing:
 

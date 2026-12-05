@@ -86,8 +86,9 @@ func TestSysctlNumber(t *testing.T) {
 }
 
 // The values are those of one read on macOS 26.7.2, kernel xnu-12377 on arm64, a runner with 14 GiB:
-// the sizes and the counts of pages as sysctl printed them, in the widths the kernel uses there,
-// 64 bits for the size and for the purgeable pages and 32 for the others.
+// the sizes and the counts of pages as sysctl returned them, and the purgeable pages as vm_stat printed them.
+// The size is 64 bits wide there and the other counts 32; the purgeable count is wider than 32 bits,
+// and is given 64 here, which was not read.
 func TestHostFromDarwinFixture(t *testing.T) {
 	t.Parallel()
 	m := darwinMemory{

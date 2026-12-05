@@ -2,7 +2,11 @@
 
 - Date: 2026-12-05
 - Kind: a probe and a test run on hosted macOS runners, plus a build experiment
-- System: macOS 26.7.2, Darwin 25.6.0, kernel `xnu-12377.161.15` on arm64, virtual machines of 7 GiB and of 14 GiB
+- System: hosted runners of the image `macos-26-arm64` 20261130.0538, virtual machines of 7 GiB and of 14 GiB;
+  the two probe runs printed macOS 26.7.2, Darwin 25.6.0, kernel `xnu-12377.161.15` on arm64,
+  and the run of the reader did not print its version
+- Revisions: the probe job at `722f498` and `7c38c67`, workflow runs 47523524230 and 47523751219;
+  the reader at `f3bb664`, run 47524087381
 - Go 1.26.8; `github.com/shirou/gopsutil/v4` v4.26.6 for comparison
 - Plan: [020](../plans/020-macos-host-memory-without-a-dependency.md)
 - Supersedes in part: [2026-11-25-gopsutil-darwin-only.md](2026-11-25-gopsutil-darwin-only.md),
@@ -34,8 +38,8 @@ and compares it with `sysctl -n hw.memsize` and with the counts `vm_stat` prints
 | `vm.pagesize` | 16384 |
 | `vm.page_free_count`, `vm.page_speculative_count` | present, 32 bits |
 | `vm.page_pageable_external_count`, `vm.page_pageable_internal_count` | present, 32 bits |
-| `vm.page_purgeable_count` | present; the `sysctl` program prints it, and `syscall.SysctlUint32` fails on it with "cannot allocate memory" in all three reads |
-| `vm.page_inactive_count`, `vm.page_active_count` | unknown; the listing of every name under `vm.` holds no count of inactive or active pages |
+| `vm.page_purgeable_count` | present; the `sysctl` program prints it, and `syscall.SysctlUint32` fails on it with "cannot allocate memory" in all three reads, so it is wider than 32 bits; its width was not read |
+| `vm.page_inactive_count`, `vm.page_active_count` | unknown; among the names that begin with `vm.page` or `vm.vm_page`, none found that counts the inactive or the active pages |
 
 `syscall.Sysctl("hw.memsize")` returned 7 bytes: the function drops a last byte of 0 as the end of a string.
 Filled up to 8 bytes with 0 and read with the least significant byte first, they are the size.
@@ -94,7 +98,7 @@ A module with one import of oomori, after `go mod tidy`:
   The total is `hw.memsize`.
   The available amount is `vm.page_free_count`, `vm.page_pageable_external_count` and `vm.page_purgeable_count`,
   times `vm.pagesize`.
-- The available amount is not gopsutil's and cannot be: the kernel names no count of inactive pages.
+- The available amount is not gopsutil's: no name was found for the count of inactive pages.
   On the two machines it was 10% and 11.5% of the total above gopsutil's.
 - A module that requires oomori lists no module for it.
 

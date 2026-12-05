@@ -25,7 +25,7 @@ Read both before any design or API work.
   `mise.toml` pins the development toolchain (Go and golangci-lint); keep them separate.
 - Runtime dependencies are intentionally minimal — check `go.mod` before adding any.
   Prefer the standard library.
-  The one agreed exception is `shirou/gopsutil`, imported only in files built for macOS.
+  The library itself requires nothing else; testify is for its tests.
 - `.golangci.yaml` blocks: `github.com/golang/protobuf`, `github.com/satori/go.uuid`, `github.com/gofrs/uuid`.
 
 ## Prime Directives

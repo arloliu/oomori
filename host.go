@@ -74,7 +74,7 @@ type darwinMemory struct {
 
 // hostFromDarwin returns the physical memory of the machine and how much of it is available:
 // the free pages, the file-backed ones, which hold the speculative ones, and the purgeable ones.
-// The kernel gives no count of inactive pages by name, so this is not what vm_stat calls inactive.
+// No name was found for the count of inactive pages, so this is not the free and inactive pages of vm_stat.
 func hostFromDarwin(m darwinMemory) (total, available uint64, err error) {
 	if total, err = sysctlNumber(m.memsize); err != nil {
 		return 0, 0, fmt.Errorf("hw.memsize: %w", err)
