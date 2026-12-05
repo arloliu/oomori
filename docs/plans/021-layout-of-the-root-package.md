@@ -56,7 +56,7 @@ Out of scope:
 
 ## Steps
 
-- [ ] `free.go`.
+- [x] `free.go`.
 - [ ] `internal/bytesize`.
 - [ ] The reader of the levels into `internal/cgroup`.
 - [ ] `internal/hostmem`, and the root without build tags.

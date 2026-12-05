@@ -1,10 +1,7 @@
 package oomori
 
 import (
-	"errors"
 	"fmt"
-
-	"github.com/arloliu/oomori/internal/cgroup"
 )
 
 // start runs the sampler and the watchdog until Close.
@@ -38,90 +35,6 @@ func (g *guard) start() {
 	if g.seams.freeOS != nil {
 		g.done.Go(g.freeLoop)
 	}
-}
-
-// freeLoop returns free memory to the system on each request, then asks the sampler for a fresh sample,
-// so the room it gave back is published without waiting for the next tick.
-// It runs apart from the sampler, so a long collection does not hold a sample back.
-func (g *guard) freeLoop() {
-	for {
-		select {
-		case <-g.stop:
-			return
-		case <-g.freeReq:
-		}
-		g.freeOnce()
-	}
-}
-
-// freeOnce returns free memory to the system, judges the call, records when it ended and how long it took,
-// and asks for a fresh sample.
-// The call helped when what the runtime holds from the system fell by at least a hundredth of the total during it.
-// What the runtime released is no measure: it also rises when the heap grows into memory not yet backed.
-// After a call that did not help the gap doubles, up to the ceiling of the configuration.
-// A call the net asked for that did not help doubles from at least netAge, which takes the gap to the ceiling at once.
-// After a call the guard made on its own, for its estimate of the garbage or for the first waiter in line,
-// freeGap doubles as well, helped or not, from callGapFactor times the call or one interval:
-// processes held at the margin, whose calls help every time, would else call at the least gap for as long as they are held
-// (measured: 12% to 30% of the CPU limit).
-// A call that helped does not return freeGap; watchShort does, once the room has not been short for as long as it is.
-// Any call the net asked for doubles netGap, from netAge up to maxNetGap, helped or not:
-// a call that returns what the process dropped since the call before helps every time,
-// and a wait that returned to netAge after each call that helped stayed there
-// (measured, with the garbage of the guard's own samples, before a sample allocated a thirteenth of it).
-// watchRoom returns netGap to 0 once the room is no longer short.
-// A failed read of the runtime leaves the call unjudged: netGap stays, and freeGap grows only as after a call of the guard's own.
-// A call that Reclaim asked for is judged like any other, and is not one of the guard's own.
-func (g *guard) freeOnce() {
-	g.mu.Lock()
-	// What is dropped from here on may survive the collection, so a Reclaim from here on is owed another.
-	g.freeRunning, g.owed = true, false
-	asked := g.freeAsked
-	g.freeAsked = false
-	g.mu.Unlock()
-	before, errBefore := g.readFreeRuntime()
-	start := g.seams.clock.now()
-	g.seams.freeOS()
-	end := g.seams.clock.now()
-	after, errAfter := g.readFreeRuntime()
-	g.mu.Lock()
-	g.freeing, g.freeRunning, g.lastFree, g.lastCall = false, false, end, end.Sub(start)
-	g.freeAfter = g.started
-	g.freeCalls.Add(1)
-	if asked {
-		g.lastAsked, g.askedCall = end, end.Sub(start)
-	}
-	judged := errBefore == nil && errAfter == nil
-	helped := judged && cgroup.Sub(before.used(), after.used()) >= g.last.total/100
-	if judged && g.freeNet {
-		g.netGap = min(2*max(g.netGap, netAge), maxNetGap)
-	}
-	if helped {
-		g.freeHelped.Add(1)
-	}
-	if judged && !helped {
-		base := g.gap()
-		if g.freeNet {
-			base = max(base, netAge)
-		}
-		g.freeGap = min(2*base, g.cfg.maxGap)
-	} else if !asked && !g.freeNet {
-		g.freeGap = min(max(2*g.freeGap, callGapFactor*g.lastCall, g.cfg.interval), g.cfg.maxGap)
-	}
-	g.mu.Unlock()
-	select {
-	case g.request <- struct{}{}:
-	default:
-	}
-}
-
-// readFreeRuntime reads the Go runtime for freeOnce, through a reader of its own.
-func (g *guard) readFreeRuntime() (goRuntime, error) {
-	if g.seams.freeRuntime == nil {
-		return goRuntime{}, errors.New("no reader of the Go runtime")
-	}
-
-	return g.seams.freeRuntime()
 }
 
 // sample takes one sample and publishes it, or records its failure.
