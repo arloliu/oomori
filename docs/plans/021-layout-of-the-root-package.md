@@ -1,6 +1,6 @@
 # 021 — The layout of the root package
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -40,8 +40,8 @@ In scope:
   Its fixtures of `/proc/meminfo` move with it.
 - **The root without build tags** in its source:
   one `platform()` in `seams.go` and one `TotalMemory` and `AvailableMemory` in `memory.go`.
-  On a platform without support both functions return `errors.ErrUnsupported`
-  before the environment variable is read, as today.
+  On a platform without support both functions return `errors.ErrUnsupported`, as today:
+  the environment variable is not read first.
 - **The workflow**: `go vet` for FreeBSD beside Windows and macOS, and the macOS job's test at its new path.
 
 Out of scope:
@@ -50,7 +50,7 @@ Out of scope:
   `guard.go`, `sampler.go`, `queue.go`, `free.go`, `reclaim.go`, `level.go` and `stats.go` share one mutex,
   and plans 003 to 019 measured their behaviour.
 - `budget.go`, `runtime.go` and `terms`:
-  moving them would export about 25 names and fields that seven test files set directly.
+  moving them would export the fields of `goRuntime`, `sampled` and `terms`, which the tests of the guard set directly.
 - `kerneltest/`: 45 documents cite its paths, and a research file is not edited.
 - A package of helpers for `WithText`, `MaxBytes`, `Sub` and `CheckBytes` of `internal/cgroup`.
 
@@ -74,3 +74,25 @@ Out of scope:
 - No run in a guest is owed: nothing the guard does changes.
 
 ## Outcome
+
+- **Built** as scoped.
+  The root holds 28 Go files where it held 43: 13 of source, none with a build tag, and 15 of tests.
+  `internal/hostmem` and `internal/bytesize` are new, and `internal/cgroup` gained the reader of the levels.
+- **Verified**:
+  - `go doc -short .` is identical;
+    `go doc -all .` differs only in the paragraphs on the platforms that `TotalMemory` and `AvailableMemory` gained,
+    one comment for all platforms where each had three.
+  - The unit tests with the race detector and the lint pass on Linux, and every commit of the branch builds.
+  - `go vet`, and `go test -c` of the four packages, pass for Linux, Windows and macOS on both processors and for FreeBSD.
+  - The five probe modules build.
+  - The benchmarks of the query path allocate nothing before and after,
+    and a sample makes 45 allocations before and after, 1964 and 1965 bytes.
+  - The two fuzz targets that moved ran 5 s each from their seeds.
+  - The three jobs of the workflow pass, the one on macOS with the reader's test in `internal/hostmem`.
+- **Differs from the plan**:
+  - In `internal/cgroup` the reader is `Levels`, made by `NewLevels` and `ProcessLevels`,
+    and `ReadProcess` and `ReadOnce` read the levels once for `TotalMemory` and `AvailableMemory`.
+  - The tests of a guard on a fixture tree are in `cgroup_linux_test.go`; the test of the loss rule moved with the reader.
+  - The root has no `testdata/` left: the fixtures of `/proc/meminfo` are under `internal/hostmem/testdata/`.
+- **Not checked**: `TotalMemory` on a platform without a reader is compiled for FreeBSD and never run.
+  The lint for macOS, Windows and FreeBSD was run by hand and is not in the workflow.
