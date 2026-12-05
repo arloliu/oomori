@@ -86,6 +86,10 @@ func WithSafetyMargin(fraction float64) Option {
 
 // WithLowLevel sets the budget under which the level is low, as a fraction of the total, at least 0 and below 1.
 // 0 leaves two levels, normal and critical.
+// Measured without a free heap, a level read low before critical
+// where the band was at least twice what the usage grew by between two samples.
+// Under a narrower band, or beside a free heap nearly as large as the budget,
+// it can go from normal to critical with no low between.
 // It is rounded to the nearest part per million.
 // The default is 0.1.
 func WithLowLevel(fraction float64) Option {

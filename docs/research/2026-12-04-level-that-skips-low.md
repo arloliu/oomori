@@ -8,6 +8,10 @@
 - Go: 1.26.8, the probe built without cgo and copied in
 - Revisions: the library of `4f7d60d`; the probe and the cells of the tag `exp/2026-12-04-level`
 
+Superseded in part: a free heap a little smaller than the budget makes its holder skip low with the guard's own calls too,
+and how often a level skips low at a rate is measured,
+as [2026-12-05-remedies-for-a-level-that-skips-low.md](2026-12-05-remedies-for-a-level-that-skips-low.md) reports.
+
 ## Question
 
 [Plan 015](../plans/015-level-that-skips-low.md) asks open question 15 of the [design](../design.md#open-questions):

@@ -185,6 +185,13 @@ it returns to normal when the budget is back over 12% of the total, so that it d
 The level is read at each sample,
 so usage that grows by more than those 10% between two samples can take it from normal to critical with no low between:
 do at critical what you do at low, and more.
+Measured, no process skipped low where the band was twice the growth between two samples,
+and 1 in 200 did where it was once that growth:
+widen the band with `WithLowLevel` where the usage can grow by more than 5% of the total in an interval.
+A process that holds a free heap nearly as large as its budget can also read critical with no low before,
+when other processes fill the container.
+Its guard then returns the free heap and the level is back at normal with the next sample;
+under `WithoutFreeOSMemory` it stays critical.
 `WithLowLevel` and `WithLevelHysteresis` change the two fractions.
 The level follows the budget, not the available amount: reservations that are held do not move it.
 A sample that fails, a stale guard and a closed guard keep the level they had,

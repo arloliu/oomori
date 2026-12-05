@@ -1,6 +1,6 @@
 # 018 — Remedies for a level that skips low
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -92,13 +92,13 @@ the cliff with the guard's calls on rests on how soon the guard calls.
 - [x] The variant, in a worktree, with unit tests for the level beside a free heap; tagged `exp/2026-12-05-level-read`.
 - [x] A calibration on 6.8: each cell once.
 - [x] Predictions, written before the runs.
-- [ ] The runs, cut by the owner's choice of 2026-12-05 to about three hours, on 6.8:
+- [x] The runs, cut by the owner's choice of 2026-12-05 to about three hours, on 6.8:
       the speed, 60 runs of the two rows that claim no skip, a band of twice the growth and the wider band,
       and 20 of the two others, with 3 processes and with 10;
       the smaller free heaps on today's build, 5 runs of each cell;
       the variant, 5 runs of each cell; `cliffhold` twice on each build.
       On 5.4 each cell once, for the direction.
-- [ ] The report; the design and the README brought up to date with the advice on the band.
+- [x] The report; the design and the README brought up to date with the advice on the band.
 
 ## Verification
 
@@ -166,3 +166,36 @@ The variant:
 On 5.4 each cell goes the same way.
 
 ## Outcome
+
+- **Measured** in about three hours, on 6.8 and once on 5.4
+  ([report](../research/2026-12-05-remedies-for-a-level-that-skips-low.md)).
+  No process was killed and every run counts.
+  - **The speed**: no process of 780 skipped low in the 120 runs with a band of twice the growth in an interval,
+    which is the criterion.
+    With a band of once the growth 5 processes of 1 040 skipped, with every sample on time.
+    The row with `WithLowLevel` ran at once the growth, and had a skip in 1 run of 60 with 3 processes and with 10:
+    a wider band does what a slower growth does, and a widened band of twice the growth is inferred, not measured.
+  - **The smaller free heap, as built**: under `WithoutFreeOSMemory` the holder skipped in 5 runs of 10 at 20 MiB
+    and in none at 80 MiB.
+    With the guard's calls the same sample is read and the level is back at normal one call later, 11 to 12 ms;
+    the watcher saw one skip in 10 runs with 10 processes.
+  - **The variant**: no holder skipped low in the 60 runs of its cells.
+    Its holder read low while 583 MiB were available, for 37 to 38 s until the net's call with the guard's calls,
+    and for the whole run of 100 s under `WithoutFreeOSMemory`;
+    in `cliff` under `WithoutFreeOSMemory` it read critical for 400 to 500 ms with 582 MiB available.
+- **Decided** by the owner on 2026-12-05: the variant is not adopted, and the cliff is left to the documentation.
+  The design, the README and the Godoc of `WithLowLevel` have the advice:
+  do at critical what is done at low, and keep the band at twice the growth in an interval or more.
+  The report of plan 015 points to the new one.
+  Open question 15 of the design is settled.
+- **Differs from the plan**:
+  - Three predictions missed.
+    The skips at a band of once the growth were not by a late sample:
+    the budget fell 2 to 4 MiB more than a band in an interval.
+    With 3 processes and 20 MiB the calls-on runs drew starts at which the sample reads low,
+    so that row shows nothing of the calls.
+    The variant's time above the band was longer than predicted, being counted from the start of the process.
+  - With 3 processes and 20 MiB the variant's holder was at low before the filling,
+    held there by the hysteresis after a first sample that read low,
+    so those 10 runs do not show a level that passes through low.
+  - The variant's worktree is removed; its tag stays.

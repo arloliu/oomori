@@ -738,7 +738,9 @@ Measured on both target kernels ([report](research/2026-11-30-pressure-level-and
   Usage that crosses the band of low between two samples leaves no sample at low:
   the level went from normal to critical at 2 GiB a second sampling every 100 ms,
   and at 410 MiB a second sampling every 500 ms
-  ([report](research/2026-12-04-level-that-skips-low.md)); open question 15 has it.
+  ([report](research/2026-12-04-level-that-skips-low.md)).
+  No process skipped low where the band was twice the growth in an interval
+  ([measured](research/2026-12-05-remedies-for-a-level-that-skips-low.md)); open question 15 has it.
 - Three processes in 1 GiB whose queues grew by 40, 10 and 5 MiB a second,
   and that dropped a tenth of a queue and called `Reclaim` whenever the level was not normal,
   were never refused and never read critical.
@@ -1335,23 +1337,34 @@ and plan 003 implements that.
     Settled: not built, by the owner's choice of 2026-12-03, until a consumer sets `memory.high`.
     No run of [plan 009](plans/009-pressure-level-and-reclaim.md) set `memory.high`, and nothing it measured calls for it.
 15. **The level and the free heap counted as room.**
+    Settled: the level stays read from the budget, and what it can skip is in the documentation,
+    by the owner's choice of 2026-12-05 ([measured](research/2026-12-05-remedies-for-a-level-that-skips-low.md),
+    after [the report of plan 015](research/2026-12-04-level-that-skips-low.md)).
     The free heap counts as room only where the Go runtime layer binds first.
     When the usage of other processes makes the cgroup bind, the whole of it leaves the budget in one sample,
     and the level can go from normal to critical with nothing in between.
-    Measured on both target kernels ([report](research/2026-12-04-level-that-skips-low.md)),
-    with 3 processes sampling every 100 ms and 10 sampling every 500 ms:
-    a process that held a free heap larger than its budget under `WithoutFreeOSMemory` skipped low in 20 of 20 runs;
-    with the guard's own calls the free heap was returned before the cgroup bound, and no process skipped low in 20.
-    Apart from the free heap, a level skips low when the usage crosses the band of low between two samples:
-    in 80 of 80 runs at two bands in an interval and as fast as a process could write,
-    and in none of 80 at one band or half of one, where the samples of every run fell at one place in the interval.
+    Measured with 3 processes sampling every 100 ms and 10 sampling every 500 ms.
+    A process that held a free heap larger than its budget under `WithoutFreeOSMemory` skipped low in 20 of 20 runs,
+    on both target kernels; with the guard's own calls the free heap was returned before the cgroup bound.
+    With a free heap 20 MiB under the budget, on 6.8, the holder skipped low in 5 runs of 10 under `WithoutFreeOSMemory`.
+    With the guard's calls the same sample is read, and the level is back at normal one call later, 11 to 12 ms.
+    With 80 MiB under the budget the holder did not skip.
+    Apart from the free heap, a level skips low when the usage crosses the band of low between two samples.
+    With each process sampling at its own place in the interval, on 6.8:
+    no process of 780 skipped where the band was twice the growth in an interval;
+    5 of 1 040 did where it was once the growth, with every sample on time;
+    and half the processes did at half the growth.
+    A band widened by `WithLowLevel` behaved as the default band does at the same ratio, measured at a ratio of one.
+    So the advice is to do at critical what is done at low, and to keep the band at twice the growth in an interval or more.
+    A variant that reads the level without the free heap, the tag `exp/2026-12-05-level-read`,
+    removed the skip beside a free heap and is not adopted: its level does not follow the budget.
+    Its holder read low while 583 MiB were available to it, for 37 to 38 s until the net's call,
+    and for the whole run under `WithoutFreeOSMemory`.
+    A level that was low stayed low after the memory was dropped, until the free heap was returned,
+    and under `WithoutFreeOSMemory` the level read critical for 400 to 500 ms with 582 MiB available.
     Under the steady growth [plan 009](plans/009-pressure-level-and-reclaim.md) measured, the level never skipped low.
-    Not measured: how often a level skips low at a rate,
-    and a free heap a little smaller than the budget, which by the code only the net returns,
-    once no collection has completed for 30 s or more.
-    Open: [plan 018](plans/018-level-that-does-not-skip-low.md) measures the remedies, by the owner's choices of 2026-12-04:
-    for the speed, a band of low that fits the growth, with no change to the code;
-    for the free heap, a level read without it, in a variant that the plan does not adopt.
+    Not measured: a widened band of twice the growth, and how often the sample before the guard's call reads critical.
+    5.4 has one run of each cell, which went the same way.
 16. **A `GOMEMLIMIT` that follows the room of the container.**
     Settled: not adopted, by the owner's choice ([measured](research/2026-12-02-memory-limit-that-follows-the-container.md)).
     A limit set at each sample to the process's own usage plus the room of the cgroup, with a floor above the live heap
