@@ -38,6 +38,15 @@ func TestWithText(t *testing.T) {
 	_, err = read(long, len(long)-1)
 	require.ErrorIs(t, err, errTooLarge)
 
+	// A reader may return its last bytes together with io.EOF: the bound holds for it too.
+	atOnce := func(text string, limit int) error {
+		return WithText(iotest.DataErrReader(strings.NewReader(text)), limit, func([]byte) error { return nil })
+	}
+	require.NoError(t, atOnce(strings.Repeat("x", maxValue), maxValue), "as large as the bound")
+	require.ErrorIs(t, atOnce(strings.Repeat("x", maxValue+1), maxValue), errTooLarge, "one byte above the bound")
+	_, err = ParseNumber(iotest.DataErrReader(strings.NewReader(strings.Repeat("0", maxValue) + "1")))
+	require.ErrorIs(t, err, errTooLarge, "a number of one byte too many is not parsed")
+
 	failed := errors.New("failed")
 	err = WithText(iotest.ErrReader(failed), maxValue, func([]byte) error { return nil })
 	require.ErrorIs(t, err, failed)

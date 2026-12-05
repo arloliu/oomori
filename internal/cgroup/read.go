@@ -66,16 +66,17 @@ func WithText(r io.Reader, limit int, parse func(text []byte) error) error {
 	defer scratch.Put(p)
 	b := (*p)[:0]
 	for {
-		if len(b) > limit {
-			*p = b
-
-			return fmt.Errorf("%w of %d bytes", errTooLarge, limit)
-		}
 		if len(b) == cap(b) {
 			b = append(b, 0)[:len(b)]
 		}
 		n, err := r.Read(b[len(b):min(cap(b), limit+1)])
 		b = b[:len(b)+n]
+		// Before the end of the file is looked at: a reader may return its last bytes together with io.EOF.
+		if len(b) > limit {
+			*p = b
+
+			return fmt.Errorf("%w of %d bytes", errTooLarge, limit)
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
