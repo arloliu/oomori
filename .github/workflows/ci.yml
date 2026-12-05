@@ -22,3 +22,63 @@ jobs:
           for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go vet ./... && echo "$target ok"
           done
+
+  # What the kernel of macOS offers for the memory of the machine, beside vm_stat and gopsutil (plan 020).
+  macos-probe:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - name: system
+        run: sw_vers; uname -a; go version
+      - name: sysctl by name
+        run: |
+          for name in hw.memsize hw.pagesize vm.pagesize vm.pages vm.page_free_count vm.page_speculative_count \
+            vm.page_purgeable_count vm.page_pageable_external_count vm.page_pageable_internal_count \
+            vm.page_inactive_count vm.page_active_count kern.memorystatus_level; do
+            sysctl "$name" || echo "$name: MISSING"
+          done
+      - name: every vm.page name
+        run: sysctl -a | grep -E '^vm\.(page|vm_page)' || true
+      - name: vm_stat and gopsutil, three times a second apart
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe" && cd "$RUNNER_TEMP/probe"
+          cat > go.mod <<'MOD'
+          module probe
+
+          go 1.26.0
+          MOD
+          cat > main.go <<'GO'
+          package main
+
+          import (
+          	"encoding/binary"
+          	"fmt"
+          	"syscall"
+
+          	"github.com/shirou/gopsutil/v4/mem"
+          )
+
+          func main() {
+          	raw, err := syscall.Sysctl("hw.memsize")
+          	b := make([]byte, 8)
+          	copy(b, raw)
+          	fmt.Printf("std hw.memsize len=%d value=%d err=%v\n", len(raw), binary.LittleEndian.Uint64(b), err)
+          	for _, name := range []string{"vm.pagesize", "vm.page_free_count", "vm.page_speculative_count",
+          		"vm.page_purgeable_count", "vm.page_pageable_external_count", "vm.page_pageable_internal_count"} {
+          		v, err := syscall.SysctlUint32(name)
+          		fmt.Printf("std %s=%d err=%v\n", name, v, err)
+          	}
+          	fmt.Printf("std getpagesize=%d\n", syscall.Getpagesize())
+          	v, err := mem.VirtualMemory()
+          	if err != nil {
+          		fmt.Println("gopsutil err:", err)
+          		return
+          	}
+          	fmt.Printf("gopsutil total=%d available=%d free=%d active=%d inactive=%d wired=%d\n",
+          		v.Total, v.Available, v.Free, v.Active, v.Inactive, v.Wired)
+          }
+          GO
+          go mod edit -require=github.com/shirou/gopsutil/v4@v4.26.6 && go mod tidy
+          go build -o probe .
+          for i in 1 2 3; do echo "--- round $i"; ./probe; vm_stat; sleep 1; done
