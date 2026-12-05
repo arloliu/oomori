@@ -16,10 +16,11 @@ jobs:
       # Go and golangci-lint at the versions pinned in mise.toml.
       - uses: jdx/mise-action@v2
       - run: make ci
-      # The platform files build only for their own system; the kernel tests need a guest and run outside CI.
+      # The platform files build only for their own system, and FreeBSD stands for those without a reader;
+      # the kernel tests need a guest and run outside CI.
       - name: build for other platforms
         run: |
-          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 freebsd/amd64; do
             GOOS=${target%/*} GOARCH=${target#*/} go vet ./... && echo "$target ok"
           done
 
@@ -42,4 +43,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
       - run: make test
-      - run: go test -run TestHostMemoryOnThisMachine -v .
+      - run: go test -run TestHostMemoryOnThisMachine -v ./internal/hostmem

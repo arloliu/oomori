@@ -30,12 +30,17 @@ query path (one or two atomic loads; no file read, no system call, no allocation
 The sampler is the only code that reads `/proc` and the cgroup files, and one goroutine runs it.
 A large reservation asks that goroutine for a fresh sample and waits; see [Large allocations](#large-allocations).
 
-The code is in two packages.
-`internal/cgroup` resolves the cgroup levels and reads them.
-The root package reads `/proc/meminfo`, parses the caller's bound and holds the formulas.
+The code is in four packages.
+The root package holds the guard, its options and the formulas, and no file of its source has a build tag.
+`internal/cgroup` resolves the cgroup levels and reads them,
+and gives the guard one reader of the levels of the running process, which is nil on a platform without cgroups.
+`internal/hostmem` reads the memory of the machine, with one file for each system that calls it
+and the decoding of each answer in files without a build tag.
+`internal/bytesize` parses the caller's bound.
 The formulas take the memory of the machine from one function that returns the total and the available amount,
 so a platform without cgroups supplies that function and nothing else.
-`internal/cgroup/cgrouptest` builds the directory trees with stated mount IDs that the tests of both packages run on;
+`internal/cgroup/cgrouptest` builds the directory trees with stated mount IDs,
+which the tests of the root and of `internal/cgroup` run on;
 it is an ordinary package that imports `testing`, because a `_test.go` file cannot be shared between packages.
 
 ## Three quantities

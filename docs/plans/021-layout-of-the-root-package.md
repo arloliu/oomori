@@ -59,8 +59,8 @@ Out of scope:
 - [x] `free.go`.
 - [x] `internal/bytesize`.
 - [x] The reader of the levels into `internal/cgroup`.
-- [ ] `internal/hostmem`, and the root without build tags.
-- [ ] The workflow, and the design where it names a file or a package.
+- [x] `internal/hostmem`, and the root without build tags.
+- [x] The workflow, and the design where it names a file or a package.
 
 ## Verification
 
