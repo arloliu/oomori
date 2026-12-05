@@ -82,19 +82,19 @@ func (f *fakeReads) calls() int {
 	return f.hostCalls
 }
 
-// fakeLevels is a levelReader that returns what fakeReads holds.
+// fakeLevels is a cgroup.LevelReader that returns what fakeReads holds.
 type fakeLevels struct{ f *fakeReads }
 
-func (l fakeLevels) read() ([]cgroup.Reading, bool, error) {
+func (l fakeLevels) Read() ([]cgroup.Reading, bool, error) {
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
 
 	return l.f.levels, len(l.f.levels) > 0, l.f.levelsErr
 }
 
-func (fakeLevels) commit()      {}
-func (fakeLevels) abort()       {}
-func (fakeLevels) close() error { return nil }
+func (fakeLevels) Commit()      {}
+func (fakeLevels) Abort()       {}
+func (fakeLevels) Close() error { return nil }
 
 // harness is a guard on fakes: a host of the given memory, all of it available, and GOMEMLIMIT unset.
 type harness struct {

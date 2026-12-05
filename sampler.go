@@ -93,9 +93,9 @@ func (g *guard) sample() error {
 
 	if g.seams.levels != nil {
 		if err == nil {
-			g.seams.levels.commit()
+			g.seams.levels.Commit()
 		} else {
-			g.seams.levels.abort()
+			g.seams.levels.Abort()
 		}
 	}
 
@@ -108,7 +108,7 @@ func (g *guard) read() (sampled, error) {
 	var visible bool
 	var err error
 	if g.seams.levels != nil {
-		if t.levels, visible, err = g.seams.levels.read(); err != nil {
+		if t.levels, visible, err = g.seams.levels.Read(); err != nil {
 			return sampled{}, fmt.Errorf("cgroup: %w", err)
 		}
 	}

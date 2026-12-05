@@ -245,7 +245,7 @@ func newGuard(s seams, env string, opts []Option) (*guard, error) {
 	}
 	if err := g.sample(); err != nil {
 		if s.levels != nil {
-			_ = s.levels.close()
+			_ = s.levels.Close()
 		}
 
 		return nil, err
@@ -389,7 +389,7 @@ func (g *guard) Close() error {
 		close(g.stop)
 		g.done.Wait()
 		if g.seams.levels != nil {
-			g.closeErr = g.seams.levels.close()
+			g.closeErr = g.seams.levels.Close()
 		}
 	})
 	if first {

@@ -10,7 +10,7 @@ import (
 // seams are everything a guard asks of the platform, so that tests can put fakes behind each.
 type seams struct {
 	// levels reads the cgroup levels, and is nil on a platform without cgroups.
-	levels levelReader
+	levels cgroup.LevelReader
 	// host reads the memory of the machine, and is nil on a platform without support:
 	// the guard then runs in the unsupported mode.
 	host    hostReader
@@ -25,21 +25,6 @@ type seams struct {
 	jitter func() float64
 	// hooks hold a goroutine between two steps in a test, and are nil otherwise.
 	hooks hooks
-}
-
-// levelReader reads the cgroup levels for one sample.
-// Only the sampler calls it, and never two calls at once.
-type levelReader interface {
-	// read returns the readings of the visible levels that have memory files,
-	// and whether any level is visible.
-	// A new resolution it made is kept aside until commit or abort.
-	read() ([]cgroup.Reading, bool, error)
-	// commit installs what the last read resolved, once its sample was published.
-	commit()
-	// abort drops what the last read resolved, when its sample was not published.
-	abort()
-	// close drops everything that is kept.
-	close() error
 }
 
 // clock is the time a guard reads and the ticks its two goroutines wake on.

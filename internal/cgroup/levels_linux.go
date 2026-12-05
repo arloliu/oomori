@@ -1,25 +1,19 @@
-package oomori
+package cgroup
 
 import (
-	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/arloliu/oomori/internal/cgroup"
 )
 
-// errLostLevel is returned for a resolution that would lose a term the last successful sample had.
-var errLostLevel = errors.New("a cgroup level of the last successful sample is lost")
-
-// cgroupLevels reads the cgroup levels of the process for the sampler, by the rules of the design:
+// Levels reads the cgroup levels of a process for the sampler, by the rules of the design:
 // the levels are resolved again only when nothing is installed, when /proc/self/cgroup changed,
 // or when a read through what is installed failed; and a new resolution must not lose a level silently.
-type cgroupLevels struct {
-	src cgroup.Source
+type Levels struct {
+	src Source
 	// installed is the resolution of the last published sample, and nil after a resolution dropped it.
-	installed *cgroup.Resolution
+	installed *Resolution
 	// candidate is what the last read resolved, until commit or abort.
-	candidate *cgroup.Resolution
+	candidate *Resolution
 	// baseline is the last published sample, and nil before the first.
 	baseline *baseline
 }
@@ -32,9 +26,20 @@ type baseline struct {
 	levels []string
 }
 
-var _ levelReader = (*cgroupLevels)(nil)
+var _ LevelReader = (*Levels)(nil)
 
-func (c *cgroupLevels) read() ([]cgroup.Reading, bool, error) {
+// NewLevels returns a reader of the levels that src shows; nothing is read before its first Read.
+func NewLevels(src Source) *Levels {
+	return &Levels{src: src}
+}
+
+// ProcessLevels returns the reader of the levels of the running process.
+func ProcessLevels() LevelReader {
+	return NewLevels(Proc)
+}
+
+// Read implements LevelReader.
+func (c *Levels) Read() ([]Reading, bool, error) {
 	pc, err := c.procCgroup()
 	if err != nil {
 		return nil, false, err
@@ -60,7 +65,7 @@ func (c *cgroupLevels) read() ([]cgroup.Reading, bool, error) {
 		err = c.lost(res)
 	}
 	if err != nil {
-		c.abort()
+		c.Abort()
 
 		return nil, false, err
 	}
@@ -68,7 +73,8 @@ func (c *cgroupLevels) read() ([]cgroup.Reading, bool, error) {
 	return readings, len(res.Levels) > 0, nil
 }
 
-func (c *cgroupLevels) commit() {
+// Commit implements LevelReader.
+func (c *Levels) Commit() {
 	if c.candidate != nil {
 		c.installed, c.candidate = c.candidate, nil
 	}
@@ -82,42 +88,44 @@ func (c *cgroupLevels) commit() {
 	c.baseline = b
 }
 
-func (c *cgroupLevels) abort() {
+// Abort implements LevelReader.
+func (c *Levels) Abort() {
 	if c.candidate != nil {
 		_ = c.candidate.Close()
 		c.candidate = nil
 	}
 }
 
-func (c *cgroupLevels) close() error {
+// Close implements LevelReader.
+func (c *Levels) Close() error {
 	var err error
 	if c.installed != nil {
 		err = c.installed.Close()
 		c.installed = nil
 	}
-	c.abort()
+	c.Abort()
 
 	return err
 }
 
-func (c *cgroupLevels) procCgroup() (cgroup.ProcCgroup, error) {
+func (c *Levels) procCgroup() (ProcCgroup, error) {
 	f, err := c.src.ProcCgroup()
 	if err != nil {
-		return cgroup.ProcCgroup{}, err
+		return ProcCgroup{}, err
 	}
 	defer func() { _ = f.Close() }()
 
-	return cgroup.ParseProcCgroup(f)
+	return ParseProcCgroup(f)
 }
 
 // resolve drops every kept descriptor first, then resolves the levels and keeps the result aside.
-func (c *cgroupLevels) resolve() (*cgroup.Resolution, error) {
+func (c *Levels) resolve() (*Resolution, error) {
 	if c.installed != nil {
 		_ = c.installed.Close()
 		c.installed = nil
 	}
-	c.abort()
-	res, err := cgroup.Resolve(c.src)
+	c.Abort()
+	res, err := Resolve(c.src)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +136,7 @@ func (c *cgroupLevels) resolve() (*cgroup.Resolution, error) {
 
 // lost returns an error when the new resolution res hides a level the last successful sample saw.
 // A level is the same level whichever mount shows it.
-func (c *cgroupLevels) lost(res *cgroup.Resolution) error {
+func (c *Levels) lost(res *Resolution) error {
 	b := c.baseline
 	if b == nil {
 		return nil
@@ -140,12 +148,12 @@ func (c *cgroupLevels) lost(res *cgroup.Resolution) error {
 	if res.Version == b.version {
 		for _, p := range b.levels {
 			if onPath(p, res.Path) && !visible[p] {
-				return fmt.Errorf("%w: level %s is no longer visible", errLostLevel, p)
+				return fmt.Errorf("%w: level %s is no longer visible", ErrLostLevel, p)
 			}
 		}
 	}
 	if (res.Version != b.version || res.Path != b.path) && !visible[res.Path] {
-		return fmt.Errorf("%w: the process moved to %s, whose own level is not visible", errLostLevel, res.Path)
+		return fmt.Errorf("%w: the process moved to %s, whose own level is not visible", ErrLostLevel, res.Path)
 	}
 
 	return nil

@@ -9,7 +9,7 @@ import (
 // platform returns the seams of Linux: the cgroup levels and /proc/meminfo of the running process.
 func platform() seams {
 	return seams{
-		levels:  &cgroupLevels{src: cgroup.Proc},
+		levels:  cgroup.ProcessLevels(),
 		host:    procMeminfo,
 		runtime: newRuntimeReader(),
 		clock:   realClock{},
