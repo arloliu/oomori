@@ -5,6 +5,10 @@
 - Libraries: `github.com/shirou/gopsutil/v4` v4.26.6 (its `mem` package) and `github.com/pbnjay/memory`
 - Build experiment: Go 1.26.8 on Linux, cross-compiling
 
+Superseded in part: macOS no longer reads its memory through gopsutil but through `sysctl` with the standard library,
+and what a consumer's own `go.mod` gains was tried,
+in [2026-12-05-macos-memory-from-sysctl.md](2026-12-05-macos-memory-from-sysctl.md).
+
 ## Questions
 
 1. How do mature Go libraries read total and available memory on Windows and macOS without cgo?
