@@ -1114,7 +1114,7 @@ which the user documentation must point out.
 |---|---|---|---|
 | Linux | as above | as above | unit tests on fixture trees; real kernels |
 | Windows | `ullTotalPhys` from `GlobalMemoryStatusEx` in `kernel32.dll`, standard library only (read) | `ullAvailPhys` from the same call (read) | cross-compilation, `go vet`, fixture tests of the decoding |
-| macOS | `Total` from gopsutil's `mem.VirtualMemory`, which reads sysctl `hw.memsize` (read) | `Available` from the same call: free plus inactive pages from `host_statistics` (read) | cross-compilation, `go vet`, tests with a fake reader |
+| macOS | sysctl `hw.memsize`, standard library only (measured) | the free, file-backed and purgeable pages times the page size: sysctl `vm.page_free_count`, `vm.page_pageable_external_count`, `vm.page_purgeable_count` and `vm.pagesize` (measured) | fixture tests of the decoding; the tests run on macOS at every change, with the reader against `sysctl` and `vm_stat` |
 | other | `errors.ErrUnsupported` | `errors.ErrUnsupported` | cross-compilation |
 
 On platforms other than these three,
@@ -1125,30 +1125,32 @@ A caller's bound applies there too, with the host's used memory as its usage; se
 On other platforms the guard admits every request and says so in its statistics;
 [API](#api) says exactly what each method does there.
 
-gopsutil is imported only in files built for macOS.
-A Linux or Windows binary does not contain it, and a Linux build downloads no module for it;
-`go.mod` and `go.sum` list it on every platform
-([measured](research/2026-11-25-gopsutil-darwin-only.md)),
-and `go mod tidy` in a module that requires oomori adds gopsutil and eight of its modules as indirect requirements,
-while its Linux build needs none of them (measured on the probe modules of this repository).
-Windows does not use gopsutil because its memory package pulls in `wmi` and `go-ole` there.
+No platform needs a module beyond the standard library,
+and a module that requires oomori gains no indirect requirement
+([measured](research/2026-12-05-macos-memory-from-sysctl.md)).
+On macOS the kernel gives no count of inactive pages by name,
+and the standard library does not wrap the Mach call that returns one,
+so the available amount there is not the free and inactive pages that other tools report.
+It counts the file-backed pages that are in use and leaves out the inactive anonymous ones,
+and was about a tenth of the total above theirs on the two machines measured.
+Every value is read with `syscall.Sysctl` and decoded whatever its width:
+`syscall.SysctlUint32` fails on the count of purgeable pages, which is wider than 32 bits (measured).
 
 Each of the two platforms is split in two parts for testing:
 
 | Part | Content | Test |
 |---|---|---|
-| read | the few lines that call the system, behind a build tag | cross-compilation and `go vet` only |
+| read | the few lines that call the system, behind a build tag | cross-compilation and `go vet`; on macOS it is also run, against `sysctl` and `vm_stat` |
 | decode and compute | turning the returned struct into total and available, no build tag | unit tests on fixtures, run on Linux, including struct size and field offsets |
 
 The guard reaches the host layer through one reader interface,
 so the guard logic of both platforms is tested on Linux with a fake reader.
 
-Known risk: the read part is never executed.
-On Windows it is hand-written,
+Known risk: the read part of Windows is never executed.
+It is hand-written,
 so a wrong procedure name, struct size or calling convention passes compilation and every test,
 and shows only when someone runs it on a real machine.
-On macOS the read part is gopsutil's own code, which its users run;
-what is left in this repository is a few lines that pass two fields on.
+On macOS the read part runs with the tests of every change, on one version of the system and on arm64 only.
 
 ## API
 

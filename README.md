@@ -11,13 +11,14 @@ A guard lowers the chance of an out-of-memory kill; it does not rule one out.
 Two functions and a guard exist.
 Their names are not final, the defaults of the guard are provisional, and the module has no release.
 On Linux they read the machine and the cgroup levels.
-On Windows and macOS they read the memory of the machine only, and that read has never been run there:
-it is checked by cross-compilation, `go vet` and tests of its decoding on Linux.
+On Windows and macOS they read the memory of the machine only.
+On macOS that read runs with the tests of every change, against `sysctl` and `vm_stat`;
+on Windows it has never been run: it is checked by cross-compilation, `go vet` and tests of its decoding on Linux.
 On any other platform both functions return `errors.ErrUnsupported` and the guard admits every request.
 
-On macOS the memory of the machine comes from gopsutil, imported only in files built for macOS.
-A Linux or Windows binary does not contain it,
-but `go mod tidy` in a module that requires oomori adds gopsutil and eight of its modules as indirect requirements.
+On macOS the available memory is the free, file-backed and purgeable pages, read through `sysctl`.
+Tools that count the free and inactive pages report less, about a tenth of the total on the two machines measured.
+oomori builds with the standard library alone; its tests use testify.
 
 ```go
 total, err := oomori.TotalMemory()         // the most the process can use, in bytes

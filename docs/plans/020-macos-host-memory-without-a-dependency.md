@@ -1,6 +1,6 @@
 # 020 — Host memory on macOS without a dependency
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -55,7 +55,7 @@ and leaves a consumer that does not import it with no requirement, or gopsutil a
 - [x] The probe job, and its output read.
 - [x] The reader and its tests, and gopsutil out of `go.mod`.
 - [x] The job on macOS that runs the tests.
-- [ ] The documents and the research file.
+- [x] The documents and the research file.
 
 ## Verification
 
@@ -70,3 +70,18 @@ and leaves a consumer that does not import it with no requirement, or gopsutil a
   `go vet` for Windows and macOS on both processors.
 
 ## Outcome
+
+- **Probed** on hosted runners of macOS 26.7.2 on arm64 ([report](../research/2026-12-05-macos-memory-from-sysctl.md)).
+  Every name exists, and `hw.memsize` is what gopsutil returned as the total.
+  The file-backed pages hold the speculative ones.
+  No name gives the inactive or the active pages.
+- **Built**: the reader as scoped, and gopsutil out of `go.mod`.
+  A module with one import of oomori lists no indirect requirement, where it listed 9,
+  and 8 lines of `go.sum`, where it had 32.
+- **Run**: the job on macOS runs the unit tests with the race detector, and they pass.
+  The reader returned the total that `sysctl` prints, and an available amount 254 pages from the same counts of `vm_stat`.
+  It was 10% and 11.5% of the total above the free, speculative and inactive pages that gopsutil counts.
+- **Differs from the plan**: every value is read with `syscall.Sysctl` and none with `syscall.SysctlUint32`,
+  which fails on the count of purgeable pages, wider than 32 bits there.
+  `go vet` also runs for FreeBSD, by hand and not in the workflow.
+- The decision is in the specification's log, and the design, the README and the Godoc describe the reader.

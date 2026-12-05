@@ -42,7 +42,8 @@ Requirement 10 extends support to every other container environment on Linux.
 
 Windows and macOS are development machines, not production targets.
 On them oomori reads host memory only,
-and that code is verified by compilation and by tests on fixtures, never by running it on those systems.
+and that code is verified by compilation and by tests on fixtures;
+on macOS the tests of every change also run it, and on Windows it is never run.
 On any other platform the package compiles and the functions return `errors.ErrUnsupported`;
 the guard admits every request and says so in its statistics.
 
@@ -168,7 +169,8 @@ None is a guarantee, and the plan that measures one states its sizes and rates.
   Each process sheds its own memory by its own level.
 - Pushing the pressure level to the caller.
 - Using `go:linkname` to read Go runtime internals.
-- On Windows and macOS: detecting container or job limits, running out-of-memory experiments, and verifying the code by execution.
+- On Windows and macOS: detecting container or job limits and running out-of-memory experiments.
+  On Windows: verifying the code by execution.
 
 ## Starting parameters
 
@@ -289,3 +291,4 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-12-04 | The aims for the guard's cost, 2% and 5% of the CPU limit and the costliest 10 s, are unchanged where memory is not short. At the margin, where processes are refused and the guards' calls return memory, the guard is judged by how often each process calls, which the ceiling of the gap bounds; the processor time is reported, and the costliest 10 s is not judged there. | Owner's choice, after plan 017: a collection where memory is nearly used up is work that a process short of memory has to do, and the ceiling bounds it for each process. The calls of an episode come close together while the gap is still short, so the costliest 10 s was over the aim in 8 of 10 pairs under 30 s where the run was at the aim or within it. |
 | 2026-12-04 | The cost is confirmed after a change by a small fixed set of runs of about an hour and a half, read against a control that waits as a refused caller does, and no plan is opened to settle a difference of about half a percent of the CPU limit. | Owner's choice: the runs of plans 011, 014 and 017 had reached their precision, and in plan 017 the probe's own loop cost more than the guards net of it. |
 | 2026-12-05 | The level stays read from the budget: the variant that reads it without the free heap is not adopted. The documentation says that a level can go from normal to critical with no low between, by the speed of the growth or beside a free heap nearly as large as the budget; it advises to do at critical what is done at low, and names a band of low of twice the growth in an interval. Open question 15 of the design closes. | Owner's choice, on plan 018 ([report](research/2026-12-05-remedies-for-a-level-that-skips-low.md)): no process of 780 skipped low with a band of twice the growth in an interval; with the guard's calls a skip beside a free heap lasts one call, 11 to 12 ms. The variant removed that skip in 60 runs, but its level did not follow the budget: its holder read low for 37 to 38 s, and for the whole run under `WithoutFreeOSMemory`, while 583 MiB were available to it, and a level that was low stayed low after the memory was dropped, against the recovery after shedding. |
+| 2026-12-05 | macOS reads host memory through `sysctl` with the standard library, and gopsutil is no longer required. The tests run on macOS at every change. This replaces the decision of 2026-11-25 on gopsutil and, for macOS, the one on verification without execution. | Owner's choice, after a probe of a macOS runner ([plan 020](plans/020-macos-host-memory-without-a-dependency.md)): every value needed has a name there, and a module that requires oomori listed gopsutil and eight of its modules on every platform. The available amount is defined differently, about a tenth of the total above the free and inactive pages. |
