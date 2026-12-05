@@ -78,6 +78,16 @@ func TestOptionsStaleAgeFollowsTheInterval(t *testing.T) {
 	c, err = configure("", []Option{WithInterval(time.Second), WithStaleAge(time.Second)})
 	require.NoError(t, err)
 	assert.Equal(t, time.Second, c.staleAge, "a stale age of exactly one interval is accepted")
+
+	// Ten intervals that do not fit a Duration: the product must not wrap to a short or a negative age.
+	for _, d := range []time.Duration{math.MaxInt64, math.MaxInt64 / 2, 1 << 61, math.MaxInt64/10 + 1} {
+		c, err = configure("", []Option{WithInterval(d)})
+		require.NoError(t, err, "%v", d)
+		assert.Equal(t, time.Duration(math.MaxInt64), c.staleAge, "%v", d)
+	}
+	c, err = configure("", []Option{WithInterval(math.MaxInt64 / 10)})
+	require.NoError(t, err)
+	assert.Equal(t, time.Duration(math.MaxInt64/10*10), c.staleAge, "the longest interval whose ten fit")
 }
 
 func TestBoundStringOption(t *testing.T) {

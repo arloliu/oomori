@@ -10,8 +10,7 @@ import (
 	"github.com/arloliu/oomori/internal/cgroup"
 )
 
-// The defaults of a guard created without options.
-// They are provisional until the out-of-memory experiments choose them.
+// The defaults of a guard created without options, as the owner chose them after the out-of-memory experiments.
 const (
 	defaultInterval       = 100 * time.Millisecond
 	defaultMargin         = 0.2
@@ -254,7 +253,11 @@ func configure(env string, opts []Option) (config, error) {
 		}
 	}
 	if c.staleAge == 0 {
-		c.staleAge = defaultStaleIntervals * c.interval
+		// An interval so long that ten of them do not fit a Duration gets the longest stale age there is.
+		c.staleAge = math.MaxInt64
+		if c.interval <= math.MaxInt64/defaultStaleIntervals {
+			c.staleAge = defaultStaleIntervals * c.interval
+		}
 	}
 	if c.staleAge < c.interval {
 		return config{}, fmt.Errorf("stale age %v is below one interval of %v", c.staleAge, c.interval)

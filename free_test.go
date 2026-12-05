@@ -408,3 +408,24 @@ func TestGarbage(t *testing.T) {
 	assert.Equal(t, uint64(230), goRuntime{objects: 300, live: 100, heapFree: 30}.garbage())
 	assert.Equal(t, uint64(30), goRuntime{objects: 300, live: 350, heapFree: 30}.garbage(), "live read after the objects")
 }
+
+// Under a bound of less than 100 bytes a hundredth of the total is no byte at all:
+// the threshold stays at one byte, or a call that returned nothing would count as one that helped.
+func TestHundredthIsAtLeastOneByte(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, uint64(1), hundredth(0))
+	assert.Equal(t, uint64(1), hundredth(99))
+	assert.Equal(t, uint64(1), hundredth(100))
+	assert.Equal(t, uint64(10), hundredth(1000))
+
+	h := newHarness(50)
+	g := h.guard(t)
+	g.seams.freeOS = func() {}
+	g.mu.Lock()
+	g.startFree(false)
+	g.mu.Unlock()
+	call(t, h, g, 0)
+	st := g.Stats()
+	assert.Equal(t, uint64(1), st.FreeCalls)
+	assert.Zero(t, st.FreeCallsHelped, "a call that lowered nothing did not help, whatever the total")
+}

@@ -503,6 +503,7 @@ a parse of the part that fitted could drop the line that matters.
 | `/proc/self/cgroup` | 256 KiB |
 | the `fdinfo` of an open file, `memory.stat`, `/proc/meminfo` | 64 KiB |
 | `cgroup.controllers` | 4 KiB |
+| `tasks` of cgroup v1 | 1 MiB |
 | a file that holds one value: the limit, the usage, `memory.use_hierarchy` | 128 bytes |
 | a size given by the caller, in the variable or an option | 64 characters |
 
@@ -784,7 +785,8 @@ It is not a query: it waits, and it makes the runtime collect, so the rules of t
   It returns at once, without a collection.
 - A collection that was asked for starts no sooner than one interval after the last call ended,
   whoever asked for that call,
-  nor than 20 times as long as the last call that a `Reclaim` waited for took.
+  nor than 20 times as long as the last call made for a `Reclaim` took:
+  one that a `Reclaim` waited for, or one the guard made up for a caller it had refused.
   A caller inside that time returns at once, without a collection, with the time that is left.
   A call the guard made on its own holds `Reclaim` back for the interval and no longer:
   what the caller dropped may be newer than that call.
@@ -975,9 +977,12 @@ The value is fixed for the life of the container, so a bound from the downward A
 
 ## Go runtime layer
 
-The sampler reads the Go runtime through `runtime/metrics`:
-`/gc/gomemlimit:bytes`, `/memory/classes/total:bytes` and `/memory/classes/heap/released:bytes`,
-the three the formula uses.
+The sampler reads the Go runtime through `runtime/metrics`.
+The formula uses four: `/gc/gomemlimit:bytes`, `/memory/classes/total:bytes`,
+`/memory/classes/heap/released:bytes` and `/memory/classes/heap/free:bytes`.
+Three more are read for the guard's own calls to return memory:
+`/memory/classes/heap/objects:bytes` and `/gc/heap/live:bytes` for the estimate of the garbage,
+and `/gc/cycles/total:gc-cycles` to see a collection.
 The memory counted against the limit is total minus released, as `runtime/debug.SetMemoryLimit` documents (read).
 
 `go:linkname` is not used ([study of go-rtml](research/2026-11-24-go-rtml.md)).
@@ -1401,7 +1406,7 @@ a recommendation is not a decision.
     A call to `debug.SetMemoryLimit` itself took under 1 µs.
 17. **The calls for the net, and the gap before a reclaim.**
     Settled: the net backs off to 2 minutes while the room stays short,
-    and `Reclaim` is held for 20 times a call only by a call that a `Reclaim` waited for, by the owner's choice;
+    and `Reclaim` is held for 20 times a call only by a call made for a `Reclaim`, by the owner's choice;
     see [Go runtime layer](#go-runtime-layer) and [Reclaiming after shedding](#reclaiming-after-shedding)
     ([measured](research/2026-12-01-net-backoff-and-reclaim-gap.md)).
 18. **What a sample allocates.**

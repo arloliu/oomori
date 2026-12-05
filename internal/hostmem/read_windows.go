@@ -13,7 +13,8 @@ var globalMemoryStatusEx = syscall.NewLazyDLL("kernel32.dll").NewProc("GlobalMem
 func read() (total, available uint64, err error) {
 	s := newMemoryStatusEx()
 	//nolint:gosec // the call fills the struct the pointer names, whose length it was given
-	if ok, _, callErr := globalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&s))); ok == 0 {
+	// The call returns a BOOL of 32 bits; what the register holds above them is not part of the answer.
+	if ok, _, callErr := globalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&s))); uint32(ok) == 0 {
 		return 0, 0, fmt.Errorf("GlobalMemoryStatusEx: %w", callErr)
 	}
 

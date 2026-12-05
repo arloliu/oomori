@@ -22,7 +22,7 @@ type Reclaimed struct {
 // and the call returns once a sample taken after the collection is published.
 // Callers that ask before the collection begins share it.
 // The guard collects no sooner than one interval after its last collection ended,
-// nor than 20 times as long as the last collection a Reclaim waited for took.
+// nor than 20 times as long as the last collection made for a Reclaim took.
 // A collection the guard made on its own holds this call back for one interval and no longer.
 // A call inside that time, or while a collection runs, does not collect:
 // it returns at once with Collected false and the time to wait,
@@ -112,7 +112,7 @@ func (g *Guard) waitCollected(ctx context.Context, want uint64) error {
 	return nil
 }
 
-// leastGap is the least time from the end of a call that Reclaim waited for to the next that is asked for:
+// leastGap is the least time from the end of a call made for a Reclaim to the next that is asked for:
 // one interval, and at least callGapFactor times that call.
 // The longer gap after calls that did not help spaces the guard's own calls only.
 // The caller holds mu.
@@ -121,7 +121,7 @@ func (g *Guard) leastGap() time.Duration {
 }
 
 // untilFree is how long until a call that is asked for can begin, and 0 when it can:
-// one interval after the last call ended, whoever asked for it, and leastGap after the last that Reclaim waited for.
+// one interval after the last call ended, whoever asked for it, and leastGap after the last made for a Reclaim.
 // A call the guard made on its own does not hold Reclaim back for longer: what the caller dropped may be newer than it.
 // The caller holds mu.
 func (g *Guard) untilFree() time.Duration {

@@ -193,7 +193,7 @@ With `WithLargeThreshold`, a `Reserve` of that size or more first waits for a fr
 | Level | With the defaults | Leaves it when |
 |---|---|---|
 | `LevelNormal` | the budget is at least 10% of the total | |
-| `LevelLow` | the budget is under 10% of the total | the budget is back over 12% |
+| `LevelLow` | the budget is under 10% of the total | the budget is back at 12% or more |
 | `LevelCritical` | the budget is 0 or less | the budget is above 2% |
 
 `WithLowLevel` sets the 10% and `WithLevelHysteresis` the 2%.

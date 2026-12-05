@@ -552,3 +552,26 @@ func TestCloseStartsNoWork(t *testing.T) {
 		require.NoError(t, g.Close())
 	})
 }
+
+// failingLevels is fakeLevels whose Close fails.
+type failingLevels struct {
+	fakeLevels
+	err error
+}
+
+func (l failingLevels) Close() error { return l.err }
+
+// The first Close reports a kept descriptor that failed to close; a second call does nothing and reports nothing.
+func TestCloseReportsWhatFailedToCloseOnce(t *testing.T) {
+	t.Parallel()
+	h := newHarness(1000)
+	s := h.seams()
+	failed := errors.New("close failed")
+	s.levels = failingLevels{fakeLevels: fakeLevels{h.reads}, err: failed}
+	g, err := newGuard(s, "", nil)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, g.Close(), failed)
+	require.NoError(t, g.Close())
+	assert.Equal(t, StateClosed, g.stateNow())
+}

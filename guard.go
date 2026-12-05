@@ -125,7 +125,8 @@ type Guard struct {
 	owed bool
 	// freeAsked is true when a Reclaim waits for the call asked for, until that call begins.
 	freeAsked bool
-	// lastAsked is when the last call a Reclaim waited for ended, and askedCall how long it took.
+	// lastAsked is when the last call made for a Reclaim ended, and askedCall how long it took:
+	// one that a Reclaim waited for, or one the guard made up for a Reclaim it had refused.
 	lastAsked time.Time
 	askedCall time.Duration
 	// freeNet is true when the call asked for or running was asked for by the net of watchRoom alone.

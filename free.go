@@ -27,6 +27,12 @@ const netAge = 30 * time.Second
 // It spaces the calls; it does not bound the processor time of several guards together.
 const callGapFactor = 20
 
+// hundredth is a hundredth of total, the least amount that counts as garbage worth a call or as a call that helped.
+// It is at least one byte: under a bound of less than 100 bytes it would else be nothing, and every call would have helped.
+func hundredth(total uint64) uint64 {
+	return max(total/100, 1)
+}
+
 // freeLoop returns free memory to the system on each request, then asks the sampler for a fresh sample,
 // so the room it gave back is published without waiting for the next tick.
 // It runs apart from the sampler, so a long collection does not hold a sample back.
@@ -82,7 +88,7 @@ func (g *Guard) freeOnce() {
 		g.lastAsked, g.askedCall = end, end.Sub(start)
 	}
 	judged := errBefore == nil && errAfter == nil
-	helped := judged && cgroup.Sub(before.used(), after.used()) >= g.last.total/100
+	helped := judged && cgroup.Sub(before.used(), after.used()) >= hundredth(g.last.total)
 	if judged && g.freeNet {
 		g.netGap = min(2*max(g.netGap, netAge), maxNetGap)
 	}
@@ -149,7 +155,7 @@ func (g *Guard) watchRoom(s sampled) {
 	}
 	room := g.available.Load()
 	short := func(n uint64) bool {
-		return n >= s.total/100 && room < int64(min(n, cgroup.MaxBytes)) //nolint:gosec // at most 2^60
+		return n >= hundredth(s.total) && room < int64(min(n, cgroup.MaxBytes)) //nolint:gosec // at most 2^60
 	}
 	g.watchShort(now, short(s.garbage))
 	if short(s.garbage) {
