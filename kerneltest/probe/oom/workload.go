@@ -328,7 +328,7 @@ func (w *workload) printReject(size int64, err error) {
 	}
 	s := w.g.Stats()
 	var levels []string
-	for _, lv := range s.Levels {
+	for _, lv := range s.Cgroups {
 		levels = append(levels, fmt.Sprintf("%s:limit=%d,usage=%d,ws=%d", lv.Path, lv.Limit, lv.Usage, lv.WorkingSet))
 	}
 	rt := []metrics.Sample{

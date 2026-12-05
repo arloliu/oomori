@@ -6,11 +6,15 @@ import (
 	"github.com/arloliu/oomori/internal/cgroup"
 )
 
-// The terms a sample's tightest term can be.
+// The values of MemoryStats.Tightest that are not the path of a cgroup.
+// A path starts with a slash, so none of them can be one.
 const (
-	termHost    = "host"
-	termBound   = "bound"
-	termRuntime = "go runtime"
+	// TightestHost means the memory of the machine has the least headroom.
+	TightestHost = "host"
+	// TightestBound means the caller's bound has the least headroom.
+	TightestBound = "bound"
+	// TightestGoRuntime means GOMEMLIMIT has the least headroom.
+	TightestGoRuntime = "go runtime"
 )
 
 // goRuntime is what one sample reads of the Go runtime, in bytes.
@@ -124,7 +128,7 @@ func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
 
 // tightest returns the term with the least headroom: a cgroup level by its path, the host, the bound or the Go runtime.
 func (s sampled) tightest() string {
-	name, least := termHost, s.terms.hostAvailable
+	name, least := TightestHost, s.terms.hostAvailable
 	for _, lv := range s.terms.levels {
 		if room, limited := lv.Headroom(); limited && room < least {
 			name, least = lv.Path, room
@@ -132,12 +136,12 @@ func (s sampled) tightest() string {
 	}
 	if s.terms.bound != 0 {
 		if room := cgroup.Sub(s.terms.bound, s.terms.ownWorkingSet()); room < least {
-			name = termBound
+			name = TightestBound
 		}
 	}
 	// Every kernel term gains the spare memory alike, when it gains it, so the Go runtime is weighed against the raw amount.
 	if s.goLimited && s.goRoom < s.raw {
-		name = termRuntime
+		name = TightestGoRuntime
 	}
 
 	return name

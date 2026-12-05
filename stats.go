@@ -17,9 +17,10 @@ type MemoryStats struct {
 	Failures int
 	// CgroupVisible reports whether the last successful sample saw any cgroup level.
 	CgroupVisible bool
-	// Levels are the readings of the visible levels that have memory files, the process's own first.
-	Levels []LevelStats
-	// Tightest is the term with the least headroom: a cgroup level by its path, "host", "bound" or "go runtime".
+	// Cgroups are the readings of the visible cgroup levels that have memory files, the process's own first.
+	Cgroups []CgroupStats
+	// Tightest is the term with the least headroom: a cgroup level by its path,
+	// or TightestHost, TightestBound or TightestGoRuntime.
 	Tightest string
 	// Total is the most the process can use, in bytes, from the last successful sample.
 	Total uint64
@@ -40,8 +41,8 @@ type MemoryStats struct {
 	FreeCallsHelped uint64
 }
 
-// LevelStats is the reading of one cgroup level.
-type LevelStats struct {
+// CgroupStats is the reading of one cgroup level.
+type CgroupStats struct {
 	// Path is the cgroup of the level.
 	Path string
 	// Limited is false for a level with no limit, and Limit is 0 then.
@@ -100,7 +101,7 @@ func (g *guard) Stats() MemoryStats {
 	st.Held = max(st.Budget-st.Available, 0)
 	st.Tightest = last.tightest()
 	for _, lv := range last.terms.levels {
-		st.Levels = append(st.Levels, LevelStats{
+		st.Cgroups = append(st.Cgroups, CgroupStats{
 			Path: lv.Path, Limited: lv.Limited, Limit: lv.Limit, Usage: lv.Usage, WorkingSet: lv.WorkingSet(),
 		})
 	}

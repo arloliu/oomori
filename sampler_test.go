@@ -400,8 +400,8 @@ func TestStatsReportsTheSample(t *testing.T) {
 	assert.Equal(t, int64(100), st.Held)
 	assert.Equal(t, int64(100), st.Pending)
 	assert.Equal(t, uint64(1), st.Rejections)
-	require.Len(t, st.Levels, 2)
-	assert.Equal(t, LevelStats{Path: "/a/b", Limited: true, Limit: 3000, Usage: 1500, WorkingSet: 1000}, st.Levels[0])
+	require.Len(t, st.Cgroups, 2)
+	assert.Equal(t, CgroupStats{Path: "/a/b", Limited: true, Limit: 3000, Usage: 1500, WorkingSet: 1000}, st.Cgroups[0])
 }
 
 func TestTightestCountsTheSpareMemory(t *testing.T) {
@@ -414,7 +414,7 @@ func TestTightestCountsTheSpareMemory(t *testing.T) {
 
 	st := g.Stats()
 	assert.Equal(t, int64(150), st.Budget)
-	assert.Equal(t, termRuntime, st.Tightest)
+	assert.Equal(t, TightestGoRuntime, st.Tightest)
 }
 
 func fmtPolicy(p StalePolicy) string {

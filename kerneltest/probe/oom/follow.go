@@ -91,7 +91,7 @@ func (w *workload) follow(done <-chan struct{}) {
 func (f *follower) step(now time.Time, total int64) string {
 	s := f.g.Stats()
 	room := int64(math.MaxInt64)
-	for _, lv := range s.Levels {
+	for _, lv := range s.Cgroups {
 		if lv.Limited {
 			room = min(room, int64(lv.Limit)-int64(lv.WorkingSet)) //nolint:gosec // memory sizes
 		}
@@ -181,7 +181,7 @@ func (r *reclaimer) afterReject(g oomori.Guard, limit time.Duration, traced bool
 func trace(g oomori.Guard, what, more string) {
 	s := g.Stats()
 	room, used := int64(math.MaxInt64), int64(0)
-	for _, lv := range s.Levels {
+	for _, lv := range s.Cgroups {
 		if r := int64(lv.Limit) - int64(lv.WorkingSet); lv.Limited && r < room { //nolint:gosec // memory sizes
 			room, used = r, int64(lv.WorkingSet) //nolint:gosec // a memory size
 		}

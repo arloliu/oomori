@@ -127,7 +127,7 @@ func TestBoundIsTheLeastOfEvery(t *testing.T) {
 			assert.Equal(t, tt.want, g.cfg.bound)
 			assert.Equal(t, tt.want, g.Stats().Total)
 			assert.Equal(t, int64(tt.want-100*mib), g.Available(), "never more room than the bound allows") //nolint:gosec // test values
-			assert.Equal(t, termBound, g.Stats().Tightest)
+			assert.Equal(t, TightestBound, g.Stats().Tightest)
 		})
 	}
 }

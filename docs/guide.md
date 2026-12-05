@@ -501,8 +501,8 @@ Its values are read one after another and can be an instant apart.
 | `LastError` | why the last sample failed; nil after a success |
 | `Failures` | the samples in a row that failed |
 | `CgroupVisible` | whether the last successful sample saw any cgroup level |
-| `Levels` | for each visible level: its path, limit, usage and working set, the process's own first |
-| `Tightest` | the term with the least room: a cgroup path, `host`, `bound` or `go runtime` |
+| `Cgroups` | for each visible cgroup level: its path, limit, usage and working set, the process's own first |
+| `Tightest` | the term with the least room: a cgroup path, or `TightestHost`, `TightestBound` or `TightestGoRuntime` |
 | `Total` | the most the process can use |
 | `Budget` | the least room minus the margin; can be negative |
 | `Available` | the budget minus what is held; can be negative |
@@ -516,7 +516,7 @@ Worth a metric or an alert:
 - `State` other than healthy, with `LastError`.
 - `Level`, and how long it stays away from normal.
 - `Rejections`, as a rate.
-- `Tightest`: `go runtime` means `GOMEMLIMIT` binds first, and a cgroup path that the cgroup does.
+- `Tightest`: `TightestGoRuntime` means `GOMEMLIMIT` binds first, and a cgroup path that the cgroup does.
 - `CgroupVisible` false in a container: the guard is running on the memory of the machine alone.
 
 ## What it costs

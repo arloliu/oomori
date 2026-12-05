@@ -167,7 +167,7 @@ func TestLevelsLevelMovesToAnotherMount(t *testing.T) {
 	require.NoError(t, os.Remove(tr.Path("/cg/a/b/memory.current")))
 	require.NoError(t, tg.sample())
 	assert.Equal(t, 2, tg.resolutions())
-	assert.Len(t, tg.Stats().Levels, 2, "every level stays visible")
+	assert.Len(t, tg.Stats().Cgroups, 2, "every level stays visible")
 	assert.Equal(t, int64(1024-600)*mib, tg.Available())
 }
 
@@ -248,7 +248,7 @@ func TestLevelsFailedSampleInstallsNothing(t *testing.T) {
 	assert.Equal(t, 3, tg.resolutions(), "nothing of the failed resolution was installed")
 	require.NoError(t, tg.sample())
 	assert.Equal(t, 3, tg.resolutions())
-	assert.Equal(t, "/a/c", tg.Stats().Levels[0].Path, "the sample follows the move")
+	assert.Equal(t, "/a/c", tg.Stats().Cgroups[0].Path, "the sample follows the move")
 }
 
 func TestLevelsProcCgroupUnreadableOnce(t *testing.T) {
@@ -313,7 +313,7 @@ func TestLevelsProcessMoves(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.leaf, tg.Stats().Levels[0].Path)
+			assert.Equal(t, tt.leaf, tg.Stats().Cgroups[0].Path)
 		})
 	}
 }

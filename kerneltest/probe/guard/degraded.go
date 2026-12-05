@@ -106,7 +106,7 @@ func degraded(interval, duration time.Duration, workers, spinners int) error {
 	}
 
 	fmt.Printf("mode=degraded interval=%v workers=%d spinners=%d elapsed=%v levels=%d tightest=%q\n",
-		interval, workers, spinners, time.Since(began).Round(time.Second), len(prev.Levels), prev.Tightest)
+		interval, workers, spinners, time.Since(began).Round(time.Second), len(prev.Cgroups), prev.Tightest)
 	fmt.Printf("succeeded=%d failed=%d failed_share=%.4f%% degraded_polls=%d stale_polls=%d polls=%d widest_gap=%v rejections=%d\n",
 		succeeded, failed, 100*float64(failed)/float64(max(succeeded+failed, 1)),
 		degradedPolls, stalePolls, polls, widest.Round(time.Millisecond), prev.Rejections)

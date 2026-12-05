@@ -96,7 +96,7 @@ func idle(interval, duration, poll time.Duration) error {
 
 	st := g.Stats()
 	fmt.Printf("mode=idle interval=%v elapsed=%v levels=%d tightest=%q state=%v failures=%d oldest=%v unhealthy_polls=%d\n",
-		interval, elapsed.Round(time.Millisecond), len(st.Levels), st.Tightest, st.State, st.Failures,
+		interval, elapsed.Round(time.Millisecond), len(st.Cgroups), st.Tightest, st.State, st.Failures,
 		oldest.Round(time.Millisecond), unhealthy)
 	report(after.sub(before), elapsed, interval)
 
