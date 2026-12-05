@@ -287,14 +287,19 @@ It opens the directory and asks the kernel which mount the directory is on.
    Joining the root field's remainder to the mount point gave an existing directory in all 41 container cases and in every pod
    ([report](research/2026-11-25-docker-podman-visibility.md)); the mount ID test was not part of those runs.
 5. **Levels that are not visible.**
-   The result uses the levels that are visible and says in the statistics which they are:
-   how many, whether the process's own level is among them, and whether any gave a reading.
+   The result uses the levels that are visible.
+   The statistics say whether any level is visible, and list by its path each level that gave a reading,
+   the process's own first when it is among them;
+   a visible level without memory files is not listed.
    When none is visible, only the host terms apply.
    At `New` neither case is an error; each is a blind spot when a limit exists on a level the process cannot reach.
    A running guard is stricter, as [Sampling and states](#sampling-and-states) says.
 6. **A missing file.**
    On cgroup v2 every visible level must have a readable `cgroup.controllers`; if not, the read fails.
    A level whose `cgroup.controllers` does not list `memory` has no memory files and is skipped ([measured](research/2026-11-26-resolver-under-real-mounts.md) on 6.8).
+   The controller can be enabled for it later, without a change to its path or to any mount, and a limit set (read),
+   so every read asks such a level for its controllers again and the levels are resolved again once it lists `memory`.
+   That is tested on a fixture tree and unverified on a real kernel.
    Otherwise the level's `memory.max`, `memory.current` and `memory.stat` must be readable, with one exception:
    at the mount point of a mount whose root field is `/`, when `memory.max` and `memory.current` both do not exist,
    the level is the real root of the hierarchy and is skipped (measured on 6.8 and 6.17).
@@ -589,11 +594,12 @@ readings that old must not make the guard healthy again.
 Every sample re-reads `/proc/self/cgroup`.
 The mounts are checked once, when the levels are resolved, and a sample does not repeat the check.
 What a resolution yields, the kept descriptors and which levels are visible, is installed only by a sample that succeeds.
-A sample resolves the levels again, mount ID test included, in four cases only:
+A sample resolves the levels again, mount ID test included, in five cases only:
 when nothing is installed; when the version or the path in `/proc/self/cgroup` differs from the baseline's;
 when a directory or file can no longer be opened or read through what is installed;
-and on cgroup v1 when `tasks` of the process's own level no longer lists the process's main thread,
-as under [Known blind spots](#known-blind-spots).
+on cgroup v1 when `tasks` of the process's own level no longer lists the process's main thread,
+as under [Known blind spots](#known-blind-spots);
+and on cgroup v2 when a level that had no memory controller lists one.
 A sample that resolves again first drops every kept descriptor, and a failed sample installs nothing,
 so once a sample that resolved again has failed, every sample resolves again until one succeeds.
 A sample that fails without having resolved again leaves what is installed in place.

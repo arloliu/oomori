@@ -283,6 +283,31 @@ func TestLevelsNoVisibleLevelIsInstalledAllTheSame(t *testing.T) {
 	}
 }
 
+// The memory controller is enabled for the process's own level while the guard runs, and a limit set on it:
+// the path and the mounts stay as they were, and the level must not stay out of the readings.
+func TestLevelsControllerEnabledInPlace(t *testing.T) {
+	t.Parallel()
+	tr := newV2Tree(t)
+	tr.File("/cg/a/b/n/cgroup.controllers", "cpu io\n")
+	tr.SetCgroup("0::/a/b/n\n")
+	tg := newTreeGuard(t, tr)
+	require.Equal(t, "/a/b", tg.Stats().Cgroups[0].Path, "a level without the controller gives no reading")
+	require.Equal(t, uint64(gib), tg.Stats().Total)
+
+	require.NoError(t, tg.sample())
+	require.Equal(t, 1, tg.resolutions(), "a level still without the controller resolves nothing")
+
+	tr.V2Level("/cg/a/b/n", "67108864", "1048576", "inactive_file 0\n")
+	require.NoError(t, tg.sample())
+	assert.Equal(t, 2, tg.resolutions(), "the levels are resolved again")
+	assert.Equal(t, "/a/b/n", tg.Stats().Cgroups[0].Path)
+	assert.Equal(t, uint64(64*mib), tg.Stats().Total, "the new limit is in the total")
+	assert.False(t, tg.CanAllocate(128*mib), "a request above the new limit is refused")
+
+	require.NoError(t, tg.sample())
+	assert.Equal(t, 2, tg.resolutions(), "and nothing is resolved again after that")
+}
+
 func TestLevelsProcessMoves(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

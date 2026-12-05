@@ -4,7 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 )
+
+// errNewController is returned when a cgroup v2 level that had no memory controller when it was resolved lists one:
+// the level has memory files now, and a limit on it applies, so the levels have to be resolved again.
+var errNewController = errors.New("the memory controller was enabled after the level was resolved")
 
 // ErrNotMember is returned on cgroup v1 when tasks of the process's own level does not list the process's main thread,
 // whose cgroup is the one /proc/self/cgroup names.
@@ -17,9 +22,13 @@ var ErrNotMember = errors.New("the process is not in the cgroup its level was re
 // Each file is opened anew, relative to the directory the resolution verified and kept, never through a symbolic link.
 // The mount of a file is checked when the levels are resolved, not here.
 //
+// A cgroup v2 level that had no memory controller is asked for its controllers again,
+// since one enabled later brings memory files and a limit with it.
+//
 // Returns:
 //   - []Reading: one for each level that has memory files, the process's own first when it is among them
 //   - error: a file that is missing, unreadable or not understood, a key that memory.stat lacks,
+//     a level whose memory controller was enabled after it was resolved,
 //     an amount above 2^60 bytes that is not a "no limit" value,
 //     ErrNoHierarchy for cgroup v1 with memory.use_hierarchy of 0 at a visible level,
 //     or ErrNotMember for cgroup v1 when the process's own level no longer holds the process;
@@ -27,6 +36,11 @@ var ErrNotMember = errors.New("the process is not in the cgroup its level was re
 func (r *Resolution) Read() ([]Reading, error) {
 	readings := make([]Reading, 0, len(r.Levels))
 	for _, lv := range r.Levels {
+		if lv.bare {
+			if err := lv.stillBare(); err != nil {
+				return nil, fmt.Errorf("level %s: %w", lv.Path, err)
+			}
+		}
 		if !lv.Memory {
 			continue
 		}
@@ -63,6 +77,28 @@ func (lv *Level) member() error {
 	}
 	if !in {
 		return ErrNotMember
+	}
+
+	return nil
+}
+
+// stillBare returns errNewController when cgroup.controllers of the level lists memory.
+//
+// shortcut: this read allocates, where the other reads of a sample do not;
+// parse it in place if a process with levels that lack the controller is found to sample often.
+func (lv *Level) stillBare() error {
+	f, err := lv.open("cgroup.controllers")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	controllers, err := ParseControllers(f)
+	if err != nil {
+		return fmt.Errorf("cgroup.controllers: %w", err)
+	}
+	if slices.Contains(controllers, "memory") {
+		return errNewController
 	}
 
 	return nil

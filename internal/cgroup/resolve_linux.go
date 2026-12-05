@@ -28,6 +28,16 @@ const (
 	fileAbsent
 )
 
+// What the check of the files of a level found.
+const (
+	// levelMemory is a level with memory files.
+	levelMemory = iota
+	// levelBare is a cgroup v2 level whose cgroup.controllers does not list memory.
+	levelBare
+	// levelRoot is the real root of cgroup v2, which has the controller and no memory.max.
+	levelRoot
+)
+
 // Proc is the Source of the running process.
 var Proc Source = procSource{}
 
@@ -56,6 +66,9 @@ type Level struct {
 
 	// dir is the directory of the level, verified to be on Mount and kept open.
 	dir *os.File
+	// bare is true for a cgroup v2 level whose cgroup.controllers did not list memory when it was resolved.
+	// The controller can be enabled later, so every read asks again; the real root is not bare.
+	bare bool
 }
 
 // Resolution is the outcome of resolving the cgroup of the process.
@@ -287,12 +300,12 @@ func supply(src Source, version int, walks []walked, k int, own bool) (lv Level,
 		}
 		visible = true
 		// Only the mount point of a mount that shows the whole hierarchy can be the real root.
-		memory, ok, err := checkFiles(src, version, w.dirs[j], w.mount.ID, k == 0, own)
+		kind, ok, err := checkFiles(src, version, w.dirs[j], w.mount.ID, k == 0, own)
 		if err != nil {
 			return Level{}, true, fmt.Errorf("through mount %d: %w", w.mount.ID, err)
 		}
 		if ok {
-			return Level{Memory: memory, Mount: w.mount, dir: w.dirs[j]}, true, nil
+			return Level{Memory: kind == levelMemory, Mount: w.mount, dir: w.dirs[j], bare: kind == levelBare}, true, nil
 		}
 	}
 	if visible {
@@ -306,10 +319,11 @@ func supply(src Source, version int, walks []walked, k int, own bool) (lv Level,
 // On cgroup v1 the process's own level below the root, own, is also read through tasks.
 //
 // Returns:
-//   - memory: whether the level has memory files
+//   - kind: levelMemory for a level with memory files, levelBare for a cgroup v2 level without the memory controller,
+//     and levelRoot for the real root of cgroup v2
 //   - ok: false when a file is on another mount, which a bind mount over that one file causes
 //   - error: a file that is missing without being an expected absence, or that cannot be opened or checked
-func checkFiles(src Source, version int, dir *os.File, id int, root, own bool) (memory, ok bool, err error) {
+func checkFiles(src Source, version int, dir *os.File, id int, root, own bool) (kind int, ok bool, err error) {
 	if version == 1 {
 		names := []string{"memory.limit_in_bytes", "memory.usage_in_bytes", "memory.stat", "memory.use_hierarchy"}
 		if own {
@@ -317,45 +331,45 @@ func checkFiles(src Source, version int, dir *os.File, id int, root, own bool) (
 		}
 		states, err := checkAll(src, dir, id, names)
 		if err != nil || slices.Contains(states, fileOffMount) {
-			return false, false, err
+			return 0, false, err
 		}
 		if i := slices.Index(states, fileAbsent); i >= 0 {
-			return false, false, fmt.Errorf("%s does not exist", names[i])
+			return 0, false, fmt.Errorf("%s does not exist", names[i])
 		}
 
-		return true, true, nil
+		return levelMemory, true, nil
 	}
 
 	f, state, err := checkFile(src, dir, id, "cgroup.controllers")
 	if err != nil || state == fileOffMount {
-		return false, false, err
+		return 0, false, err
 	}
 	if state == fileAbsent {
-		return false, false, errors.New("cgroup.controllers does not exist")
+		return 0, false, errors.New("cgroup.controllers does not exist")
 	}
 	controllers, err := ParseControllers(f)
 	_ = f.Close()
 	if err != nil {
-		return false, false, fmt.Errorf("cgroup.controllers: %w", err)
+		return 0, false, fmt.Errorf("cgroup.controllers: %w", err)
 	}
 	if !slices.Contains(controllers, "memory") {
-		return false, true, nil
+		return levelBare, true, nil
 	}
 
 	names := []string{"memory.max", "memory.current", "memory.stat"}
 	states, err := checkAll(src, dir, id, names)
 	if err != nil || slices.Contains(states, fileOffMount) {
-		return false, false, err
+		return 0, false, err
 	}
 	// The real root of the hierarchy has neither file; the root of a cgroup namespace has both.
 	if root && states[0] == fileAbsent && states[1] == fileAbsent {
-		return false, true, nil
+		return levelRoot, true, nil
 	}
 	if i := slices.Index(states, fileAbsent); i >= 0 {
-		return false, false, fmt.Errorf("%s does not exist", names[i])
+		return 0, false, fmt.Errorf("%s does not exist", names[i])
 	}
 
-	return true, true, nil
+	return levelMemory, true, nil
 }
 
 // checkAll checks each of the named files of dir and closes it.
