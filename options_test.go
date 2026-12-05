@@ -131,3 +131,20 @@ func TestBoundIsTheLeastOfEvery(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvBound(t *testing.T) {
+	t.Parallel()
+
+	bound, err := envBound("")
+	require.NoError(t, err)
+	require.Zero(t, bound)
+
+	bound, err = envBound("512Mi")
+	require.NoError(t, err)
+	require.Equal(t, uint64(536870912), bound)
+
+	for _, value := range []string{"0", "-1", "lots", "1152921504606846977", "18446744073709551616", " "} {
+		_, err = envBound(value)
+		require.ErrorContains(t, err, "OOMORI_MEMORY_LIMIT", "%q", value)
+	}
+}

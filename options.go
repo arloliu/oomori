@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/arloliu/oomori/internal/bytesize"
 	"github.com/arloliu/oomori/internal/cgroup"
 )
 
@@ -20,6 +21,9 @@ const (
 
 	// partsPerUnit is the resolution of the safety margin: parts per million.
 	partsPerUnit = 1000000
+
+	// envLimit names the environment variable that holds an upper bound supplied by the caller.
+	envLimit = "OOMORI_MEMORY_LIMIT"
 )
 
 // StalePolicy says what a guard does with a request while it is stale.
@@ -217,7 +221,7 @@ func WithMemoryLimit(bytes uint64) Option {
 // An empty string is an error: an option that was passed never means no bound.
 func WithMemoryLimitString(size string) Option {
 	return func(c *config) error {
-		bound, err := parseSize(size)
+		bound, err := bytesize.Parse(size)
 		if err != nil {
 			return fmt.Errorf("memory limit: %w", err)
 		}
@@ -255,6 +259,20 @@ func configure(env string, opts []Option) (config, error) {
 	}
 
 	return c, nil
+}
+
+// envBound returns the bound that the value of the environment variable gives.
+// Unset and empty mean no bound, which is 0; anything else has to be a size.
+func envBound(value string) (uint64, error) {
+	if value == "" {
+		return 0, nil
+	}
+	bound, err := bytesize.Parse(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s is not a size: %w", envLimit, err)
+	}
+
+	return bound, nil
 }
 
 // fractionParts returns a fraction of the total in parts per million, for the option named name.

@@ -1,4 +1,4 @@
-package oomori
+package bytesize
 
 import (
 	"strings"
@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestParseSize(t *testing.T) {
+func TestParse(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -31,14 +31,14 @@ func TestParseSize(t *testing.T) {
 		t.Run(tt.text, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := parseSize(tt.text)
+			got, err := Parse(tt.text)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, got)
 		})
 	}
 }
 
-func TestParseSizeErrors(t *testing.T) {
+func TestParseErrors(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -66,49 +66,32 @@ func TestParseSizeErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := parseSize(tt.text)
+			_, err := Parse(tt.text)
 			require.Error(t, err)
 		})
 	}
 }
 
 // Leading zeros are a valid number, so only the length makes the longer text fail.
-func TestParseSizeLength(t *testing.T) {
+func TestParseLength(t *testing.T) {
 	t.Parallel()
 
-	got, err := parseSize(strings.Repeat("0", maxSizeText-1) + "7")
+	got, err := Parse(strings.Repeat("0", maxSizeText-1) + "7")
 	require.NoError(t, err)
 	require.Equal(t, uint64(7), got)
 
-	_, err = parseSize(strings.Repeat("0", maxSizeText) + "7")
+	_, err = Parse(strings.Repeat("0", maxSizeText) + "7")
 	require.Error(t, err)
 }
 
 // Only the variable reads empty as "no bound"; the parser of a size does not.
-func TestEnvBound(t *testing.T) {
-	t.Parallel()
-
-	bound, err := envBound("")
-	require.NoError(t, err)
-	require.Zero(t, bound)
-
-	bound, err = envBound("512Mi")
-	require.NoError(t, err)
-	require.Equal(t, uint64(536870912), bound)
-
-	for _, value := range []string{"0", "-1", "lots", "1152921504606846977", "18446744073709551616", " "} {
-		_, err = envBound(value)
-		require.ErrorContains(t, err, "OOMORI_MEMORY_LIMIT", "%q", value)
-	}
-}
-
-func FuzzParseSize(f *testing.F) {
+func FuzzParse(f *testing.F) {
 	for _, text := range []string{"536870912", "512Mi", "512mib", "512M", "0", "1.5Gi", "16777216Ti", "512K", ""} {
 		f.Add(text)
 	}
 
 	f.Fuzz(func(t *testing.T, text string) {
-		got, err := parseSize(text)
+		got, err := Parse(text)
 		if len(text) > maxSizeText {
 			require.Error(t, err)
 		}

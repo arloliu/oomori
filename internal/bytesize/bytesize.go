@@ -1,4 +1,5 @@
-package oomori
+// Package bytesize parses a size in bytes written with a unit.
+package bytesize
 
 import (
 	"fmt"
@@ -7,14 +8,9 @@ import (
 	"github.com/arloliu/oomori/internal/cgroup"
 )
 
-const (
-	// envLimit names the environment variable that holds an upper bound supplied by the caller.
-	envLimit = "OOMORI_MEMORY_LIMIT"
-
-	// maxSizeText is the longest size that is parsed, in bytes of text.
-	// Leading zeros make a valid number of any length, so the text is bounded and not only the number.
-	maxSizeText = 64
-)
+// maxSizeText is the longest size that is parsed, in bytes of text.
+// Leading zeros make a valid number of any length, so the text is bounded and not only the number.
+const maxSizeText = 64
 
 // units maps a unit, in lower case, to what it multiplies by.
 // A unit with an i is a power of 1024 and one without is a power of 1000:
@@ -31,14 +27,14 @@ var units = map[string]uint64{
 	"t": 1e12, "tb": 1e12,
 }
 
-// parseSize parses a size: a whole number in base 10 with no sign or space, and optionally a unit after it.
+// Parse parses a size: a whole number in base 10 with no sign or space, and optionally a unit after it.
 // Units are B, Ki, Mi, Gi, Ti, K, M, G and T, the last eight also with a final B, without regard to case.
 //
 // Returns:
 //   - uint64: the size in bytes, from 1 to 2^60
 //   - error: an empty text, no number, a fraction, a sign, a space, an unknown unit,
 //     a size of 0, or one above 2^60 bytes
-func parseSize(s string) (uint64, error) {
+func Parse(s string) (uint64, error) {
 	if len(s) > maxSizeText {
 		return 0, fmt.Errorf("a size of %d characters is longer than %d", len(s), maxSizeText)
 	}
@@ -66,20 +62,6 @@ func parseSize(s string) (uint64, error) {
 	}
 
 	return n * multiplier, nil
-}
-
-// envBound returns the bound that the value of the environment variable gives.
-// Unset and empty mean no bound, which is 0; anything else has to be a size.
-func envBound(value string) (uint64, error) {
-	if value == "" {
-		return 0, nil
-	}
-	bound, err := parseSize(value)
-	if err != nil {
-		return 0, fmt.Errorf("%s is not a size: %w", envLimit, err)
-	}
-
-	return bound, nil
 }
 
 // lowerASCII lowers the letters A to Z and nothing else.

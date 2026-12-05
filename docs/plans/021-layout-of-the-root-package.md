@@ -57,7 +57,7 @@ Out of scope:
 ## Steps
 
 - [x] `free.go`.
-- [ ] `internal/bytesize`.
+- [x] `internal/bytesize`.
 - [ ] The reader of the levels into `internal/cgroup`.
 - [ ] `internal/hostmem`, and the root without build tags.
 - [ ] The workflow, and the design where it names a file or a package.
