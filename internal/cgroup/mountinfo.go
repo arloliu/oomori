@@ -101,8 +101,10 @@ func parseMount(line string) (Mount, error) {
 	if !ok || fstype == "" {
 		return Mount{}, errors.New("no file system type")
 	}
+	// The kernel always writes rw or ro there, and a cgroup v1 mount is chosen by its options:
+	// a line cut short before them must not read as a mount without the memory controller.
 	_, options, ok := strings.Cut(rest, " ")
-	if !ok {
+	if !ok || options == "" {
 		return Mount{}, errors.New("no options of the file system")
 	}
 

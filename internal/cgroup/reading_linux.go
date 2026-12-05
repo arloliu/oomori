@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"syscall"
 )
 
-// errNewController is returned when a cgroup v2 level that had no memory controller when it was resolved lists one:
-// the level has memory files now, and a limit on it applies, so the levels have to be resolved again.
+// errNewController is returned when a cgroup v2 level that had no memory files when it was resolved has them:
+// a limit on it applies now, so the levels have to be resolved again.
 var errNewController = errors.New("the memory controller was enabled after the level was resolved")
 
 // ErrNotMember is returned on cgroup v1 when tasks of the process's own level does not list the process's main thread,
@@ -22,8 +23,8 @@ var ErrNotMember = errors.New("the process is not in the cgroup its level was re
 // Each file is opened anew, relative to the directory the resolution verified and kept, never through a symbolic link.
 // The mount of a file is checked when the levels are resolved, not here.
 //
-// A cgroup v2 level that had no memory controller is asked for its controllers again,
-// since one enabled later brings memory files and a limit with it.
+// A cgroup v2 level that had no memory files is looked at again,
+// since a controller enabled later brings the files and a limit with it.
 //
 // Returns:
 //   - []Reading: one for each level that has memory files, the process's own first when it is among them
@@ -38,6 +39,11 @@ func (r *Resolution) Read() ([]Reading, error) {
 	for _, lv := range r.Levels {
 		if lv.bare {
 			if err := lv.stillBare(); err != nil {
+				return nil, fmt.Errorf("level %s: %w", lv.Path, err)
+			}
+		}
+		if lv.root {
+			if err := lv.stillRoot(); err != nil {
 				return nil, fmt.Errorf("level %s: %w", lv.Path, err)
 			}
 		}
@@ -102,6 +108,26 @@ func (lv *Level) stillBare() error {
 	}
 
 	return nil
+}
+
+// stillRoot returns errNewController when the level taken for the real root has a memory.max.
+// The open is expected to fail at every sample, so its error is not wrapped: wrapping would allocate.
+func (lv *Level) stillRoot() error {
+	for {
+		fd, err := syscall.Openat(int(lv.dir.Fd()), "memory.max", fileFlags, 0)
+		switch {
+		case err == nil:
+			_ = syscall.Close(fd)
+
+			return errNewController
+		case errors.Is(err, syscall.EINTR):
+			continue
+		case errors.Is(err, syscall.ENOENT):
+			return nil
+		default:
+			return fmt.Errorf("open memory.max: %w", err)
+		}
+	}
 }
 
 // read reads one level that has memory files.

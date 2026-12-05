@@ -129,6 +129,10 @@ func ParseControllers(r io.Reader) ([]string, error) {
 	if strings.Contains(text, "\n") {
 		return nil, errors.New("more than one line")
 	}
+	// A name the kernel writes is printable; a damaged "memory" must not read as another controller.
+	if i := strings.IndexFunc(text, func(r rune) bool { return r < ' ' || r == 0x7f }); i >= 0 {
+		return nil, fmt.Errorf("a control character at byte %d", i)
+	}
 
 	return strings.Fields(text), nil
 }

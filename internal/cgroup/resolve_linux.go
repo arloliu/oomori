@@ -67,8 +67,12 @@ type Level struct {
 	// dir is the directory of the level, verified to be on Mount and kept open.
 	dir *os.File
 	// bare is true for a cgroup v2 level whose cgroup.controllers did not list memory when it was resolved.
-	// The controller can be enabled later, so every read asks again; the real root is not bare.
+	// The controller can be enabled later, so every read asks again.
 	bare bool
+	// root is true for a level taken for the real root of cgroup v2: it listed memory and had no memory.max.
+	// The root of a cgroup namespace reads the same while its controller is switched off and on,
+	// so every read looks for the file again.
+	root bool
 }
 
 // Resolution is the outcome of resolving the cgroup of the process.
@@ -305,7 +309,10 @@ func supply(src Source, version int, walks []walked, k int, own bool) (lv Level,
 			return Level{}, true, fmt.Errorf("through mount %d: %w", w.mount.ID, err)
 		}
 		if ok {
-			return Level{Memory: kind == levelMemory, Mount: w.mount, dir: w.dirs[j], bare: kind == levelBare}, true, nil
+			lv := Level{Memory: kind == levelMemory, Mount: w.mount, dir: w.dirs[j]}
+			lv.bare, lv.root = kind == levelBare, kind == levelRoot
+
+			return lv, true, nil
 		}
 	}
 	if visible {

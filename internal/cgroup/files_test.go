@@ -191,6 +191,12 @@ func TestParseControllers(t *testing.T) {
 
 	_, err = ParseControllers(strings.NewReader("cpu\nmemory\n"))
 	require.Error(t, err)
+
+	// A name with a control character in it is not another controller: the file is refused.
+	for _, text := range []string{"cpu mem\x00ory\n", "cpu\tmemory\n", "cpu memory\x7f\n"} {
+		_, err = ParseControllers(strings.NewReader(text))
+		require.Error(t, err, "%q", text)
+	}
 }
 
 func TestParseTasks(t *testing.T) {

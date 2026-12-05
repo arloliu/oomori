@@ -35,11 +35,11 @@ func TestHostFromMemoryStatusFixture(t *testing.T) {
 		uint64(24 << 30), uint64(9 << 30),
 		uint64(128 << 40), uint64(127 << 40), uint64(0),
 	} {
-		require.NoError(t, binary.Write(&raw, binary.LittleEndian, v))
+		require.NoError(t, binary.Write(&raw, binary.NativeEndian, v))
 	}
 	require.Equal(t, 64, raw.Len())
 
-	// Windows fills the struct's memory, as this copy does; both are little-endian.
+	// Windows fills the struct's memory in the byte order of its machine, as this copy does on the machine of the test.
 	var s memoryStatusEx
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(&s)), unsafe.Sizeof(s)), raw.Bytes())
 	total, available, err := fromMemoryStatus(s)

@@ -308,6 +308,24 @@ func TestLevelsControllerEnabledInPlace(t *testing.T) {
 	assert.Equal(t, 2, tg.resolutions(), "and nothing is resolved again after that")
 }
 
+// A level that listed the memory controller and had no memory.max is taken for the real root.
+// The root of a cgroup namespace reads so while its controller is switched off and on again:
+// once the file is there, the level must not stay out of the readings.
+func TestLevelsRootThatGainsMemoryFiles(t *testing.T) {
+	t.Parallel()
+	tr := newV2Tree(t)
+	tg := newTreeGuard(t, tr)
+	require.Len(t, tg.Stats().Cgroups, 2, "the level at the mount point gives no reading")
+	require.NoError(t, tg.sample())
+	require.Equal(t, 1, tg.resolutions(), "a level still without the file resolves nothing")
+
+	tr.V2Level("/cg", "67108864", "1048576", "inactive_file 0\n")
+	require.NoError(t, tg.sample())
+	assert.Equal(t, 2, tg.resolutions(), "the levels are resolved again")
+	require.Len(t, tg.Stats().Cgroups, 3)
+	assert.Equal(t, uint64(64*mib), tg.Stats().Total, "the limit at the mount point is in the total")
+}
+
 func TestLevelsProcessMoves(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

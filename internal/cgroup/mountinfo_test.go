@@ -162,6 +162,7 @@ func TestParseMountinfoErrors(t *testing.T) {
 		{"a mount ID too large for an int", good + "2147483648 35 0:31 / /mnt2 rw - cgroup2 cgroup2 rw\n"},
 		{"no mount source and no options", good + "37 35 0:31 / /mnt2 rw - cgroup2\n"},
 		{"no options", good + "37 35 0:31 / /mnt2 rw - cgroup2 cgroup2\n"},
+		{"a line cut short before its options", good + "37 35 0:31 / /mnt2 rw - cgroup cgroup \n"},
 		{"an empty line in the middle", good + "\n" + good},
 	}
 	for _, tt := range tests {
