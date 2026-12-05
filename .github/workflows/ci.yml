@@ -20,8 +20,10 @@ jobs:
       # the kernel tests need a guest and run outside CI.
       - name: build for other platforms
         run: |
+          # Each go vet is a command of its own: after "&&" a failure would not end the step.
           for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 freebsd/amd64; do
-            GOOS=${target%/*} GOARCH=${target#*/} go vet ./... && echo "$target ok"
+            GOOS=${target%/*} GOARCH=${target#*/} go vet ./...
+            echo "$target ok"
           done
 
   # The oldest Go that go.mod allows builds the module and passes its tests; no newer toolchain is fetched.
