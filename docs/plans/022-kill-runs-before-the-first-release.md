@@ -1,6 +1,6 @@
 # 022 — The kill runs before the first release
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -40,9 +40,9 @@ Out of scope:
 ## Steps
 
 - [x] The guest script runs one pair of the sweep.
-- [ ] The runs on 6.8.
-- [ ] The runs on 5.4.
-- [ ] The report, and the design where a figure changes.
+- [x] The runs on 6.8.
+- [x] The runs on 5.4.
+- [x] The report, and the design where a figure changes.
 
 ## Verification
 
@@ -65,3 +65,19 @@ Written before the runs.
 
 ## Outcome
 
+- **Run** at `be7bc52`, whose library is that of `ecd9fc2`, on both kernels
+  ([report](../research/2026-12-06-kill-runs-before-the-first-release.md)).
+- **The gate is met**: no enforced run of the 15 cells was killed in 59, on 6.8 and on 5.4.
+- **The first consumer's configuration**, asking alone at `GOMEMLIMIT` 90%, was killed about as often as before:
+  5 of 20 on 6.8 and 21 of 80 on 5.4.
+  The shares of 40% with a margin of 5% were never killed, in 200 runs.
+- **One cell met the rule for worse**: reserving at 90% on 5.4, with 5 of 20.
+  The owner had the part run 60 times more: 9 of the 60, and 14 of 80, 17.5%, where plan 009 had 4 of 40.
+  The two are not told apart, and a rise is not ruled out; its cause was not looked for.
+- **Differs from the plan**:
+  - The 60 further runs of `consumer` on 5.4, of all four cells, since the part runs no cell alone.
+  - The rule for worse took plan 009's rate as exact, which it is not;
+    the report reads the cell by an interval and an exact test as well.
+  - A first run on 6.8, with the library of `7251f43`, does not count: the library changed after two outside reviews.
+    The report gives its figures.
+- The design has the figures where it names these cells.

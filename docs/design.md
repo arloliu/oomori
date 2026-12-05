@@ -397,6 +397,10 @@ These follow from the visibility table; the [user guide](guide.md#what-the-guard
   Under the present rule, in 20 runs, 1 on 5.4 and none on 6.8;
   with `GOMEMLIMIT` at 90% of the limit in each process, 4 of 40 on 5.4 and 2 of 40 on 6.8,
   and 11 and 10 of 40 when both only ask with `CanAllocate`.
+  Before the first release, under the rules as they stand, 14 of 80 on 5.4 and 1 of 20 on 6.8,
+  and 21 of 80 and 5 of 20 when both only ask
+  ([measured](research/2026-12-06-kill-runs-before-the-first-release.md));
+  the 14 of 80 are not told apart from the 4 of 40, and a rise on 5.4 is not ruled out.
   A pair that lived refused nearly every request:
   nothing collects a burst that was live at the last collection and dropped after it,
   and these processes do not call `Reclaim`
@@ -1087,6 +1091,9 @@ What the net that backs off changed is in the list after this one:
   After a cache held for 100 s, past calls that did not help, both took 20 to 30 s.
 - No enforced run of the burst that does not fit, of retained growth or of the free heap in pieces was killed,
   in 59 runs each.
+  Under the rules as they stand that held again before the first release, on both kernels,
+  and for the sweep's burst at `GOMEMLIMIT` 85% and the default margin
+  ([measured](research/2026-12-06-kill-runs-before-the-first-release.md)).
 
 In the design envelope, with heaps that are all live and every process asking ten times a second
 ([measured](research/2026-11-30-pressure-level-and-reclaim.md)):
