@@ -26,7 +26,7 @@ const followWindow = 5 * time.Second
 // The breaker puts the fixed limit back for followWindow once the collector took more than -follow-breaker
 // of -follow-cores over the last followWindow.
 type follower struct {
-	g              oomori.Guard
+	g              *oomori.Guard
 	fixed, margin  int64
 	allowance      float64
 	breaker, cores float64
@@ -151,7 +151,7 @@ type reclaimer struct {
 }
 
 // afterReject calls Reclaim, unless another worker is in it or the time it gave has not passed.
-func (r *reclaimer) afterReject(g oomori.Guard, limit time.Duration, traced bool) {
+func (r *reclaimer) afterReject(g *oomori.Guard, limit time.Duration, traced bool) {
 	if !r.mu.TryLock() {
 		return
 	}
@@ -178,7 +178,7 @@ func (r *reclaimer) afterReject(g oomori.Guard, limit time.Duration, traced bool
 // trace prints one line of what the guard reads now: the wall clock, the budget, what is held in reservations,
 // the tightest term, the room of the tightest cgroup level and what the runtime holds from the system.
 // The clock orders the lines of two processes, and gives the time of the last admission before a kill.
-func trace(g oomori.Guard, what, more string) {
+func trace(g *oomori.Guard, what, more string) {
 	s := g.Stats()
 	room, used := int64(math.MaxInt64), int64(0)
 	for _, lv := range s.Cgroups {

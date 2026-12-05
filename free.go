@@ -30,7 +30,7 @@ const callGapFactor = 20
 // freeLoop returns free memory to the system on each request, then asks the sampler for a fresh sample,
 // so the room it gave back is published without waiting for the next tick.
 // It runs apart from the sampler, so a long collection does not hold a sample back.
-func (g *guard) freeLoop() {
+func (g *Guard) freeLoop() {
 	for {
 		select {
 		case <-g.stop:
@@ -59,7 +59,7 @@ func (g *guard) freeLoop() {
 // watchRoom returns netGap to 0 once the room is no longer short.
 // A failed read of the runtime leaves the call unjudged: netGap stays, and freeGap grows only as after a call of the guard's own.
 // A call that Reclaim asked for is judged like any other, and is not one of the guard's own.
-func (g *guard) freeOnce() {
+func (g *Guard) freeOnce() {
 	g.mu.Lock()
 	// What is dropped from here on may survive the collection, so a Reclaim from here on is owed another.
 	g.freeRunning, g.owed = true, false
@@ -103,7 +103,7 @@ func (g *guard) freeOnce() {
 }
 
 // readFreeRuntime reads the Go runtime for freeOnce, through a reader of its own.
-func (g *guard) readFreeRuntime() (goRuntime, error) {
+func (g *Guard) readFreeRuntime() (goRuntime, error) {
 	if g.seams.freeRuntime == nil {
 		return goRuntime{}, errors.New("no reader of the Go runtime")
 	}
@@ -114,7 +114,7 @@ func (g *guard) readFreeRuntime() (goRuntime, error) {
 // watchHead counts the publishes the first waiter in line has waited through,
 // and asks for free memory to be returned to the system once it has waited two.
 // The caller holds mu.
-func (g *guard) watchHead() {
+func (g *Guard) watchHead() {
 	if len(g.queue) == 0 {
 		g.head, g.headWaits = nil, 0
 
@@ -134,7 +134,7 @@ func (g *guard) watchHead() {
 // less than the estimate of the garbage;
 // or, once no collection has completed for netWait, less than every heap object and the free heap.
 // The caller holds mu.
-func (g *guard) watchRoom(s sampled) {
+func (g *Guard) watchRoom(s sampled) {
 	now := g.seams.clock.now()
 	if s.cycles != g.cycles || g.cycleAt.IsZero() {
 		g.cycles, g.cycleAt = s.cycles, now
@@ -164,7 +164,7 @@ func (g *guard) watchRoom(s sampled) {
 // and returns freeGap to 0 once there has been no such sample and no call for as long as freeGap is.
 // One sample that is not short does not return it: after a call that helped the estimate is next to nothing.
 // The caller holds mu.
-func (g *guard) watchShort(now time.Time, garbage bool) {
+func (g *Guard) watchShort(now time.Time, garbage bool) {
 	if garbage || g.headWaits >= 2 {
 		g.lastShort = now
 	} else if now.Sub(g.lastShort) >= g.freeGap && now.Sub(g.lastFree) >= g.freeGap {
@@ -176,7 +176,7 @@ func (g *guard) watchShort(now time.Time, garbage bool) {
 // netAge, or netGap or the gap when longer, and up to half as much again by the share drawn for this collection,
 // so that processes whose collections fell together do not call together.
 // The caller holds mu.
-func (g *guard) netWait() time.Duration {
+func (g *Guard) netWait() time.Duration {
 	wait := max(netAge, g.netGap, g.gap())
 
 	return wait + time.Duration(g.netShare*float64(wait/2))
@@ -186,7 +186,7 @@ func (g *guard) netWait() time.Duration {
 // unless the calls are off, one runs, or the last ended less than the gap ago.
 // net says the net of watchRoom alone asks, with no estimate of garbage behind it.
 // The caller holds mu.
-func (g *guard) askFree(net bool) {
+func (g *Guard) askFree(net bool) {
 	if !g.cfg.freeOS || g.freeing {
 		return
 	}
@@ -197,7 +197,7 @@ func (g *guard) askFree(net bool) {
 }
 
 // startFree asks freeLoop for one call; the caller holds mu and has seen that none is asked for.
-func (g *guard) startFree(net bool) {
+func (g *Guard) startFree(net bool) {
 	g.freeing, g.freeNet = true, net
 	// freeing keeps the channel empty until the call ends, so this never blocks.
 	g.freeReq <- struct{}{}
@@ -206,6 +206,6 @@ func (g *guard) startFree(net bool) {
 // gap is the least time from the end of one call to return memory to the start of the next:
 // one interval, or freeGap when longer, and at least callGapFactor times the last call.
 // The caller holds mu.
-func (g *guard) gap() time.Duration {
+func (g *Guard) gap() time.Duration {
 	return max(g.cfg.interval, g.freeGap, callGapFactor*g.lastCall)
 }

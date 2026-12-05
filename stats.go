@@ -74,7 +74,7 @@ func (s State) String() string {
 }
 
 // Stats returns the statistics of the guard, in every state.
-func (g *guard) Stats() MemoryStats {
+func (g *Guard) Stats() MemoryStats {
 	g.mu.Lock()
 	st := MemoryStats{
 		LastSuccess:   g.lastSuccess,

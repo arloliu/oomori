@@ -25,7 +25,7 @@ const rejectEvery = 500
 
 type workload struct {
 	o options
-	g oomori.Guard
+	g *oomori.Guard
 
 	requests, admitted, rejected, stale, falseRejections, hitErrors, allocated atomic.Int64
 	printed, frees, lastFree                                                   atomic.Int64
@@ -68,7 +68,7 @@ func ownHits() (string, error) {
 	return "", errors.New("no memory cgroup in /proc/self/cgroup")
 }
 
-func newWorkload(o options, g oomori.Guard) (*workload, error) {
+func newWorkload(o options, g *oomori.Guard) (*workload, error) {
 	switch o.workload {
 	case "burst", "steady", "unwritten", "grow", "frag", "drop", "queue", "shed", "fill", "waiters":
 	default:

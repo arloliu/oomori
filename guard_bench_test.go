@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func benchGuard(b *testing.B, host uint64) *guard {
+func benchGuard(b *testing.B, host uint64) *Guard {
 	b.Helper()
 	h := newHarness(host)
 	g, err := newGuard(h.seams(), "", []Option{WithSafetyMargin(0)})

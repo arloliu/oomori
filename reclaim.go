@@ -34,7 +34,7 @@ type Reclaimed struct {
 // Returns:
 //   - Reclaimed: the room there is, whether the guard collected, and when to ask again
 //   - error: ErrClosed, ErrStale whatever the stale policy, or the context's error
-func (g *guard) Reclaim(ctx context.Context) (Reclaimed, error) {
+func (g *Guard) Reclaim(ctx context.Context) (Reclaimed, error) {
 	if err := g.reclaimable(); err != nil {
 		return Reclaimed{}, err
 	}
@@ -75,7 +75,7 @@ func (g *guard) Reclaim(ctx context.Context) (Reclaimed, error) {
 }
 
 // reclaimable returns the error of a guard that cannot reclaim: closed, or stale under either policy.
-func (g *guard) reclaimable() error {
+func (g *Guard) reclaimable() error {
 	switch State(g.state.Load()) {
 	case StateClosed:
 		return ErrClosed
@@ -91,7 +91,7 @@ func (g *guard) reclaimable() error {
 // waitCollected waits until the call numbered want has ended and a sample that began after it is published,
 // the guard becomes stale or closed, or ctx is done.
 // The caller holds mu.
-func (g *guard) waitCollected(ctx context.Context, want uint64) error {
+func (g *Guard) waitCollected(ctx context.Context, want uint64) error {
 	for g.freeCalls.Load() < want || g.published <= g.freeAfter {
 		if err := g.reclaimable(); err != nil {
 			return err
@@ -115,7 +115,7 @@ func (g *guard) waitCollected(ctx context.Context, want uint64) error {
 // one interval, and at least callGapFactor times that call.
 // The longer gap after calls that did not help spaces the guard's own calls only.
 // The caller holds mu.
-func (g *guard) leastGap() time.Duration {
+func (g *Guard) leastGap() time.Duration {
 	return max(g.cfg.interval, callGapFactor*g.askedCall)
 }
 
@@ -123,7 +123,7 @@ func (g *guard) leastGap() time.Duration {
 // one interval after the last call ended, whoever asked for it, and leastGap after the last that Reclaim waited for.
 // A call the guard made on its own does not hold Reclaim back for longer: what the caller dropped may be newer than it.
 // The caller holds mu.
-func (g *guard) untilFree() time.Duration {
+func (g *Guard) untilFree() time.Duration {
 	now := g.seams.clock.now()
 	var wait time.Duration
 	if !g.lastFree.IsZero() {
@@ -138,7 +138,7 @@ func (g *guard) untilFree() time.Duration {
 
 // watchOwed makes the call a Reclaim was refused, once leastGap has passed and no call is asked for.
 // The caller holds mu.
-func (g *guard) watchOwed() {
+func (g *Guard) watchOwed() {
 	if g.owed && !g.freeing && g.seams.freeOS != nil && g.untilFree() == 0 {
 		g.startFree(false)
 		g.freeAsked = true

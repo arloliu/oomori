@@ -1160,19 +1160,20 @@ On macOS the read part runs with the tests of every change, on one version of th
 The Godoc of the package is the reference of the names; the behaviour of each call is below.
 
 ```go
-func New(opts ...Option) (Guard, error)
-func Unlimited() Guard
+func New(opts ...Option) (*Guard, error)
+func Unlimited() *Guard
 
-type Guard interface {
-    Available() int64
-    CanAllocate(bytes int64) bool
-    TryReserve(bytes int64) (Reservation, error)
-    Reserve(ctx context.Context, bytes int64) (Reservation, error)
-    Level() Level
-    Reclaim(ctx context.Context) (Reclaimed, error)
-    Stats() MemoryStats
-    Close() error
-}
+// Guard is a struct, so that a method added later breaks no caller.
+type Guard struct{ /* unexported */ }
+
+func (g *Guard) Available() int64
+func (g *Guard) CanAllocate(bytes int64) bool
+func (g *Guard) TryReserve(bytes int64) (Reservation, error)
+func (g *Guard) Reserve(ctx context.Context, bytes int64) (Reservation, error)
+func (g *Guard) Level() Level
+func (g *Guard) Reclaim(ctx context.Context) (Reclaimed, error)
+func (g *Guard) Stats() MemoryStats
+func (g *Guard) Close() error
 
 // Reservation is a value, so that TryReserve allocates nothing.
 // Its zero value is valid and releases nothing.
@@ -1470,7 +1471,7 @@ These choices were made there; each is the owner's to overturn.
 | Decision | Alternative |
 |---|---|
 | A caller releases once the memory was written: straight after a buffer is filled, or when its work is done; the guard keeps the amount held until a sample has seen it. The owner has seen this and named the filled buffer as the usual case. | Release straight after allocating, which leaves unwritten memory in no account. |
-| `New` returns an error; a `Reservation` is a value type; four named errors. | The interface types of the first sketch. |
+| `New` returns an error; a `Reservation` is a value type; four named errors. The owner made `Guard` a struct as well on 2026-12-05. | The interface types of the first sketch. |
 | A bad value of the bound is an error. | Ignoring it. |
 | The safety margin is a fraction of `total`. | A fraction of the limit of the level with the least headroom. |
 | cgroup v1 with `memory.use_hierarchy` of 0 is refused. | Computing from the leaf alone. |

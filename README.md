@@ -171,6 +171,7 @@ A value that is not a size is an error, never ignored.
 
 `New` fails where it cannot read the memory safely, such as cgroup v1 with `memory.use_hierarchy` of 0.
 `Unlimited` returns a guard that admits every request and reads nothing; it also stands in for a guard in tests.
+For a test that needs a refusal, the [guide](docs/guide.md#test-what-your-program-does-on-a-refusal) shows a guard of your own.
 
 ```go
 g, err := oomori.New()

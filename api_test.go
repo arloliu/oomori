@@ -110,20 +110,20 @@ func TestAPIDoneContextOnArrival(t *testing.T) {
 	t.Parallel()
 	setups := map[string]struct {
 		policy StalePolicy
-		setup  func(h *harness, g *guard)
+		setup  func(h *harness, g *Guard)
 		want   error
 	}{
-		"healthy":  {StaleReject, func(*harness, *guard) {}, context.Canceled},
-		"degraded": {StaleReject, func(h *harness, g *guard) { h.reads.hostErr = errRead; _ = g.sample() }, context.Canceled},
-		"stale, reject": {StaleReject, func(h *harness, g *guard) {
+		"healthy":  {StaleReject, func(*harness, *Guard) {}, context.Canceled},
+		"degraded": {StaleReject, func(h *harness, g *Guard) { h.reads.hostErr = errRead; _ = g.sample() }, context.Canceled},
+		"stale, reject": {StaleReject, func(h *harness, g *Guard) {
 			h.clock.advance(2 * time.Second)
 			g.watch()
 		}, ErrStale},
-		"stale, admit": {StaleAdmit, func(h *harness, g *guard) {
+		"stale, admit": {StaleAdmit, func(h *harness, g *Guard) {
 			h.clock.advance(2 * time.Second)
 			g.watch()
 		}, context.Canceled},
-		"closed": {StaleReject, func(_ *harness, g *guard) { _ = g.Close() }, ErrClosed},
+		"closed": {StaleReject, func(_ *harness, g *Guard) { _ = g.Close() }, ErrClosed},
 	}
 	for name, tt := range setups {
 		t.Run(name, func(t *testing.T) {
@@ -163,7 +163,7 @@ func TestAPIReleaseAfterCloseAndConcurrentClose(t *testing.T) {
 	assert.Equal(t, int64(100), g.pending.Load())
 }
 
-func unsupported(t *testing.T, opts ...Option) *guard {
+func unsupported(t *testing.T, opts ...Option) *Guard {
 	t.Helper()
 	h := newHarness(0)
 	s := h.seams()
@@ -372,15 +372,15 @@ func TestReserveWokenByCloseAndStale(t *testing.T) {
 	t.Parallel()
 	changes := map[string]struct {
 		policy StalePolicy
-		change func(h *harness, g *guard)
+		change func(h *harness, g *Guard)
 		want   error
 	}{
-		"closed": {StaleReject, func(_ *harness, g *guard) { _ = g.Close() }, ErrClosed},
-		"stale, reject": {StaleReject, func(h *harness, g *guard) {
+		"closed": {StaleReject, func(_ *harness, g *Guard) { _ = g.Close() }, ErrClosed},
+		"stale, reject": {StaleReject, func(h *harness, g *Guard) {
 			h.clock.advance(2 * time.Second)
 			g.watch()
 		}, ErrStale},
-		"stale, admit": {StaleAdmit, func(h *harness, g *guard) {
+		"stale, admit": {StaleAdmit, func(h *harness, g *Guard) {
 			h.clock.advance(2 * time.Second)
 			g.watch()
 		}, nil},
@@ -537,7 +537,7 @@ func TestReserveFairness(t *testing.T) {
 }
 
 // inLine reports whether a waiter for n bytes is in the line.
-func (g *guard) inLine(n int64) bool {
+func (g *Guard) inLine(n int64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
@@ -545,7 +545,7 @@ func (g *guard) inLine(n int64) bool {
 }
 
 // wakeAllLocked wakes every waiter as a published sample does, without a sample.
-func (g *guard) wakeAllLocked() {
+func (g *Guard) wakeAllLocked() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.wakeAll()

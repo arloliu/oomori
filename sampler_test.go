@@ -94,7 +94,7 @@ func TestNewTakesOneSampleBeforeItReturns(t *testing.T) {
 	block := make(chan struct{})
 	h.reads.block = block
 
-	done := make(chan *guard)
+	done := make(chan *Guard)
 	go func() {
 		g, err := newGuard(h.seams(), "", nil)
 		assert.NoError(t, err)

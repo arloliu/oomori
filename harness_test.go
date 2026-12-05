@@ -122,7 +122,7 @@ func (h *harness) seams() seams {
 
 // guard creates a guard with no safety margin unless an option sets one, and closes it at the end of the test.
 // Neither the sampler nor the watchdog runs: the test calls sample and watch.
-func (h *harness) guard(t *testing.T, opts ...Option) *guard {
+func (h *harness) guard(t *testing.T, opts ...Option) *Guard {
 	t.Helper()
 	g, err := newGuard(h.seams(), "", append([]Option{WithSafetyMargin(0)}, opts...))
 	require.NoError(t, err)
@@ -162,9 +162,9 @@ func (gt *gate) wait() { <-gt.entered }
 
 func (gt *gate) open() { close(gt.release) }
 
-func (g *guard) stateNow() State { return State(g.state.Load()) }
+func (g *Guard) stateNow() State { return State(g.state.Load()) }
 
-func (g *guard) lastSuccessAt() time.Time {
+func (g *Guard) lastSuccessAt() time.Time {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 

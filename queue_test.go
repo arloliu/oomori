@@ -17,7 +17,7 @@ type pendingReserve struct {
 }
 
 // lineUp starts Reserve(n) and returns once it waits in line, behind the ones already there.
-func lineUp(t *testing.T, ctx context.Context, g *guard, n int64) *pendingReserve {
+func lineUp(t *testing.T, ctx context.Context, g *Guard, n int64) *pendingReserve {
 	t.Helper()
 	before := g.queued.Load()
 	p := &pendingReserve{done: make(chan struct{})}
@@ -151,12 +151,12 @@ func TestQueueCloseAndStaleDecideEveryWaiter(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
 		policy StalePolicy
-		change func(h *harness, g *guard)
+		change func(h *harness, g *Guard)
 		want   error
 	}{
-		"closed":        {StaleReject, func(_ *harness, g *guard) { _ = g.Close() }, ErrClosed},
-		"stale, reject": {StaleReject, func(h *harness, g *guard) { h.clock.advance(2 * time.Second); g.watch() }, ErrStale},
-		"stale, admit":  {StaleAdmit, func(h *harness, g *guard) { h.clock.advance(2 * time.Second); g.watch() }, nil},
+		"closed":        {StaleReject, func(_ *harness, g *Guard) { _ = g.Close() }, ErrClosed},
+		"stale, reject": {StaleReject, func(h *harness, g *Guard) { h.clock.advance(2 * time.Second); g.watch() }, ErrStale},
+		"stale, admit":  {StaleAdmit, func(h *harness, g *Guard) { h.clock.advance(2 * time.Second); g.watch() }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -184,11 +184,11 @@ func TestQueueCloseAndStaleDecideEveryWaiter(t *testing.T) {
 func TestReserveLargeRechecksTheStateAfterItsFreshSample(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
-		change func(h *harness, g *guard)
+		change func(h *harness, g *Guard)
 		want   error
 	}{
-		"stale":  {func(h *harness, g *guard) { h.clock.advance(2 * time.Second); g.watch() }, ErrStale},
-		"closed": {func(_ *harness, g *guard) { _ = g.Close() }, ErrClosed},
+		"stale":  {func(h *harness, g *Guard) { h.clock.advance(2 * time.Second); g.watch() }, ErrStale},
+		"closed": {func(_ *harness, g *Guard) { _ = g.Close() }, ErrClosed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

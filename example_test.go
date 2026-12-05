@@ -75,6 +75,36 @@ func ExampleUnlimited() {
 	// Output: true unsupported
 }
 
+// admitter is the one call this program makes: a *oomori.Guard satisfies it, and so does a type of a test.
+type admitter interface {
+	CanAllocate(bytes int64) bool
+}
+
+// full refuses every request.
+type full struct{}
+
+func (full) CanAllocate(int64) bool { return false }
+
+// Guard is a struct, so a test that needs a refusal puts a type of its own behind an interface of the program.
+func ExampleGuard_inTests() {
+	handle := func(g admitter, msg []byte) string {
+		if !g.CanAllocate(int64(len(msg))) {
+			return "refused"
+		}
+
+		return "handled"
+	}
+
+	g := oomori.Unlimited()
+	defer g.Close()
+
+	fmt.Println(handle(g, []byte("payload")))
+	fmt.Println(handle(full{}, []byte("payload")))
+	// Output:
+	// handled
+	// refused
+}
+
 // A reservation takes its size out of the available amount until it is released.
 func ExampleGuard_reserve() {
 	g := oomori.Unlimited()

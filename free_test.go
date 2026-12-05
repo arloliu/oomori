@@ -11,7 +11,7 @@ import (
 // stuck is a guard whose whole budget of 100 is held by r, with a Reserve of 50, w, waiting in line.
 type stuck struct {
 	h *harness
-	g *guard
+	g *Guard
 	r Reservation
 	w *pendingReserve
 }
@@ -29,7 +29,7 @@ func stuckGuard(t *testing.T, opts ...Option) stuck {
 }
 
 // requested reports whether the guard asked for memory to be returned, and takes the request.
-func requested(g *guard) bool {
+func requested(g *Guard) bool {
 	select {
 	case <-g.freeReq:
 		return true
@@ -39,7 +39,7 @@ func requested(g *guard) bool {
 }
 
 // call takes a call that was asked for, lets it run for d and ends it, as freeLoop would.
-func call(t *testing.T, h *harness, g *guard, d time.Duration) {
+func call(t *testing.T, h *harness, g *Guard, d time.Duration) {
 	t.Helper()
 	require.True(t, requested(g), "a call was asked for")
 	h.clock.advance(d)
@@ -47,7 +47,7 @@ func call(t *testing.T, h *harness, g *guard, d time.Duration) {
 }
 
 // gapAfterCall checks that, with the head still first, no call is asked for until want after the last one ended.
-func gapAfterCall(t *testing.T, h *harness, g *guard, want time.Duration) {
+func gapAfterCall(t *testing.T, h *harness, g *Guard, want time.Duration) {
 	t.Helper()
 	require.NoError(t, g.sample())
 	assert.False(t, requested(g), "at the end of the call")
@@ -130,7 +130,7 @@ func TestFreeOSMemoryRunsApartFromTheSampler(t *testing.T) {
 	assert.Empty(t, entered, "no call follows straight after")
 }
 
-func roomGuard(t *testing.T, opts ...Option) (*harness, *guard) {
+func roomGuard(t *testing.T, opts ...Option) (*harness, *Guard) {
 	t.Helper()
 	h := newHarness(1000)
 	h.reads.set(func(f *fakeReads) {
@@ -170,7 +170,7 @@ func TestReclaimable(t *testing.T) {
 }
 
 // giveBack makes each call to return memory lower what the runtime holds by n bytes, as the runtime would report.
-func giveBack(h *harness, g *guard, n uint64) {
+func giveBack(h *harness, g *Guard, n uint64) {
 	g.seams.freeOS = func() { h.reads.set(func(f *fakeReads) { f.rt.released += n }) }
 }
 

@@ -91,6 +91,26 @@ defer g.Close()
 `Unlimited` reads nothing, runs no sampler and reports `StateUnsupported`.
 Use it in tests as well.
 
+### Test what your program does on a refusal
+
+`Guard` is a struct, not an interface, so that oomori can add a method without breaking a program.
+A test that needs a guard that refuses, or one that reads low, declares an interface of the calls the program makes.
+A `*oomori.Guard` satisfies it, and so does a type of the test:
+
+```go
+// The calls this program makes.
+type memoryGuard interface {
+    CanAllocate(bytes int64) bool
+    Level() oomori.Level
+}
+
+// In a test: a guard that refuses everything and reads critical.
+type fullGuard struct{}
+
+func (fullGuard) CanAllocate(int64) bool { return false }
+func (fullGuard) Level() oomori.Level    { return oomori.LevelCritical }
+```
+
 ## Which call to use
 
 | Call | Takes the room | Waits | Use it for |

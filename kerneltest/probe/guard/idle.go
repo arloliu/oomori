@@ -105,7 +105,7 @@ func idle(interval, duration, poll time.Duration) error {
 
 // freshness polls the guard every poll for duration and returns the oldest its last successful sample got,
 // and how many polls found it not healthy; with poll 0 it only sleeps, so that the processor time is the guard's alone.
-func freshness(g oomori.Guard, duration, poll time.Duration) (time.Duration, int) {
+func freshness(g *oomori.Guard, duration, poll time.Duration) (time.Duration, int) {
 	if poll <= 0 {
 		time.Sleep(duration)
 

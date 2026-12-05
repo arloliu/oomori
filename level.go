@@ -43,14 +43,16 @@ func nextLevel(prev Level, budget, low, hyst int64) Level {
 	return LevelNormal
 }
 
-// Level returns the pressure level, by one atomic load.
-func (g *guard) Level() Level {
+// Level returns the pressure level of the last published sample, by one atomic load.
+// It is computed from the budget, so what is held in reservations does not move it.
+// A sample that fails keeps the level, and so does a stale guard: Stats tells that the guard cannot sample.
+func (g *Guard) Level() Level {
 	return Level(g.level.Load())
 }
 
 // setLevel stores the level the sample s gives.
 // The caller holds mu.
-func (g *guard) setLevel(s sampled) {
+func (g *Guard) setLevel(s sampled) {
 	// Each threshold is a share of a total of at most 2^60.
 	low := int64(margin(s.total, g.cfg.lowParts))   //nolint:gosec // at most 2^60
 	hyst := int64(margin(s.total, g.cfg.hystParts)) //nolint:gosec // at most 2^60

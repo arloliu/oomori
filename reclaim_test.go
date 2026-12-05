@@ -19,7 +19,7 @@ type pendingReclaim struct {
 }
 
 // reclaim starts Reclaim and returns once it waits for its collection.
-func reclaim(t *testing.T, g *guard) *pendingReclaim {
+func reclaim(t *testing.T, g *Guard) *pendingReclaim {
 	t.Helper()
 	ctx, cancel := newSignalCtx(t)
 	t.Cleanup(cancel)
@@ -59,7 +59,7 @@ func (p *pendingReclaim) wait(t *testing.T) Reclaimed {
 }
 
 // reclaimGuard is a guard with 100 available of 1000, an interval of 100 ms, and a call to return memory that does nothing.
-func reclaimGuard(t *testing.T, opts ...Option) (*harness, *guard) {
+func reclaimGuard(t *testing.T, opts ...Option) (*harness, *Guard) {
 	t.Helper()
 	h := newHarness(1000)
 	h.reads.set(func(f *fakeReads) { f.available, f.rt.total = 100, 1000 })
@@ -227,19 +227,19 @@ func TestReclaimEndsWhenClosedStaleOrCancelled(t *testing.T) {
 	t.Parallel()
 	changes := map[string]struct {
 		policy StalePolicy
-		change func(h *harness, g *guard, cancel context.CancelFunc)
+		change func(h *harness, g *Guard, cancel context.CancelFunc)
 		want   error
 	}{
-		"closed": {StaleReject, func(_ *harness, g *guard, _ context.CancelFunc) { _ = g.Close() }, ErrClosed},
-		"stale, reject": {StaleReject, func(h *harness, g *guard, _ context.CancelFunc) {
+		"closed": {StaleReject, func(_ *harness, g *Guard, _ context.CancelFunc) { _ = g.Close() }, ErrClosed},
+		"stale, reject": {StaleReject, func(h *harness, g *Guard, _ context.CancelFunc) {
 			h.clock.advance(2 * time.Second)
 			g.watch()
 		}, ErrStale},
-		"stale, admit": {StaleAdmit, func(h *harness, g *guard, _ context.CancelFunc) {
+		"stale, admit": {StaleAdmit, func(h *harness, g *Guard, _ context.CancelFunc) {
 			h.clock.advance(2 * time.Second)
 			g.watch()
 		}, ErrStale},
-		"cancelled": {StaleReject, func(_ *harness, _ *guard, cancel context.CancelFunc) { cancel() }, context.Canceled},
+		"cancelled": {StaleReject, func(_ *harness, _ *Guard, cancel context.CancelFunc) { cancel() }, context.Canceled},
 	}
 	for name, tt := range changes {
 		t.Run(name, func(t *testing.T) {

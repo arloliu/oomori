@@ -177,7 +177,7 @@ func run(o options) error {
 	if o.goRatio > 0 {
 		setGoLimit(o.goRatio)
 	}
-	var g oomori.Guard
+	var g *oomori.Guard
 	if o.guard != "none" && o.guard != "idle" {
 		opts := []oomori.Option{oomori.WithInterval(o.interval)}
 		if o.low >= 0 {

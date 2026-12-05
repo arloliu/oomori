@@ -11,7 +11,7 @@ import (
 )
 
 // churn reserves 1 to 8 MiB, fills it, releases it and keeps the buffer up to 50 ms, until stop is closed.
-func churn(g oomori.Guard, stop <-chan struct{}) {
+func churn(g *oomori.Guard, stop <-chan struct{}) {
 	for {
 		select {
 		case <-stop:

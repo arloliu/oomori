@@ -5,7 +5,7 @@ import (
 )
 
 // start runs the sampler and the watchdog until Close.
-func (g *guard) start() {
+func (g *Guard) start() {
 	sampleTicks, stopSample := g.seams.clock.ticker(g.cfg.interval)
 	watchTicks, stopWatch := g.seams.clock.ticker(g.cfg.interval)
 	g.done.Go(func() {
@@ -42,7 +42,7 @@ func (g *guard) start() {
 //
 // Returns:
 //   - error: why the sample was not published
-func (g *guard) sample() error {
+func (g *Guard) sample() error {
 	g.mu.Lock()
 	g.started++
 	number := g.started
@@ -103,7 +103,7 @@ func (g *guard) sample() error {
 }
 
 // read takes every reading of one sample; a sample is complete only when each of them succeeded.
-func (g *guard) read() (sampled, error) {
+func (g *Guard) read() (sampled, error) {
 	t := terms{bound: g.cfg.bound}
 	var visible bool
 	var err error
@@ -125,7 +125,7 @@ func (g *guard) read() (sampled, error) {
 
 // watch makes the guard stale when its last successful sample began longer ago than the stale age.
 // It reads the clock under the mutex, so a sample published meanwhile is seen.
-func (g *guard) watch() {
+func (g *Guard) watch() {
 	run(g.seams.hooks.beforeWatch)
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -144,11 +144,11 @@ func (g *guard) watch() {
 }
 
 // takePending takes everything released so far, when a sample begins.
-func (g *guard) takePending() int64 {
+func (g *Guard) takePending() int64 {
 	return g.pending.Swap(0)
 }
 
 // giveBack returns to pending what a sample took, when the sample failed or was discarded.
-func (g *guard) giveBack(took int64) {
+func (g *Guard) giveBack(took int64) {
 	g.pending.Add(took)
 }

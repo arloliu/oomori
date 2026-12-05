@@ -20,7 +20,7 @@ func helpedGuard(t *testing.T, opts ...Option) stuck {
 }
 
 // netGuard is a guard short of room over a heap that was all live at the last collection: only the net asks.
-func netGuard(t *testing.T) (*harness, *guard) {
+func netGuard(t *testing.T) (*harness, *Guard) {
 	t.Helper()
 	h := newHarness(1000)
 	h.reads.set(func(f *fakeReads) {
@@ -34,7 +34,7 @@ func netGuard(t *testing.T) (*harness, *guard) {
 	return h, g
 }
 
-func freeGap(g *guard) time.Duration {
+func freeGap(g *Guard) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 

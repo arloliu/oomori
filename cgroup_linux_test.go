@@ -38,7 +38,7 @@ func (c *countingSource) ProcCgroup() (io.ReadCloser, error) {
 
 // treeGuard is a guard on a fixture tree, with a host of 8 GiB and GOMEMLIMIT unset.
 type treeGuard struct {
-	*guard
+	*Guard
 	src   *countingSource
 	clock *fakeClock
 	host  *fakeReads
@@ -60,7 +60,7 @@ func newTreeGuard(t *testing.T, tr *cgrouptest.Tree) *treeGuard {
 	g, err := newGuard(s, "", []Option{WithSafetyMargin(0), WithInterval(100 * time.Millisecond)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = g.Close() })
-	tg.guard = g
+	tg.Guard = g
 
 	return tg
 }
@@ -125,8 +125,8 @@ func TestLevelsHiddenLevelsFailUntilRestored(t *testing.T) {
 			t.Parallel()
 			tr := newV2Tree(t)
 			tg := newTreeGuard(t, tr)
-			live := reserve(t, tg.guard, 100*mib)
-			released := reserve(t, tg.guard, 50*mib)
+			live := reserve(t, tg.Guard, 100*mib)
+			released := reserve(t, tg.Guard, 50*mib)
 			released.Release()
 			available := tg.Available()
 

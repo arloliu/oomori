@@ -10,19 +10,19 @@ import (
 )
 
 // newTestGuard returns a guard on which one sample with the given budget was published.
-func newTestGuard(budget int64) *guard {
-	g := &guard{}
+func newTestGuard(budget int64) *Guard {
+	g := &Guard{}
 	g.publish(budget, g.takePending())
 
 	return g
 }
 
 // sample takes a whole successful sample that saw the given budget.
-func sample(g *guard, budget int64) {
+func sample(g *Guard, budget int64) {
 	g.publish(budget, g.takePending())
 }
 
-func reserve(t *testing.T, g *guard, n int64) Reservation {
+func reserve(t *testing.T, g *Guard, n int64) Reservation {
 	t.Helper()
 	r, ok := g.reserveRoom(n)
 	require.True(t, ok, "reserve %d with %d available", n, g.available.Load())
