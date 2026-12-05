@@ -72,6 +72,8 @@ type sampled struct {
 	goRoom    uint64
 	goLimited bool
 	budget    int64
+	// levelBudget is the budget with no free heap added to the room the kernel reports: the level is read from it.
+	levelBudget int64
 	// reclaimable is what the Go runtime could give back, as goRuntime.reclaimable says,
 	// and garbage what it likely gives back, as goRuntime.garbage says.
 	reclaimable uint64
@@ -109,15 +111,20 @@ func compute(t terms, visible bool, rt goRuntime, parts uint64) sampled {
 	// It is room for the process only where the runtime, without it, leaves less room than the kernel:
 	// then the runtime returns the free heap before it grows past GOMEMLIMIT, though the heap be in pieces too small to reuse.
 	// Elsewhere a large allocation the pieces cannot hold makes the runtime map more than the kernel's room.
+	levelRoom := s.raw
 	if spare := rt.spare(); spare > 0 && s.goLimited && cgroup.Sub(s.goRoom, spare) <= s.raw {
 		s.raw = min(s.raw+spare, s.total)
 	}
 	room := s.raw
 	if s.goLimited {
 		room = min(room, s.goRoom)
+		levelRoom = min(levelRoom, s.goRoom)
 	}
 	// Each operand is at most 2^60, so neither the conversions nor the difference leave the int64 range.
 	s.budget = int64(room) - int64(margin(s.total, parts)) //nolint:gosec // both are at most 2^60
+	// The budget drops the free heap in one sample, when the kernel's room falls under the runtime's less the free heap.
+	// The level never adds it, so it falls with the kernel's room.
+	s.levelBudget = int64(levelRoom) - int64(margin(s.total, parts)) //nolint:gosec // both are at most 2^60
 
 	return s
 }

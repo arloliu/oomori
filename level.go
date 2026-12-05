@@ -54,5 +54,5 @@ func (g *guard) setLevel(s sampled) {
 	// Each threshold is a share of a total of at most 2^60.
 	low := int64(margin(s.total, g.cfg.lowParts))   //nolint:gosec // at most 2^60
 	hyst := int64(margin(s.total, g.cfg.hystParts)) //nolint:gosec // at most 2^60
-	g.level.Store(int32(nextLevel(Level(g.level.Load()), s.budget, low, hyst)))
+	g.level.Store(int32(nextLevel(Level(g.level.Load()), s.levelBudget, low, hyst)))
 }
