@@ -86,14 +86,16 @@ What a program drops still counts as used until the runtime collects it:
 `Reclaim` asks for that collection and waits for a sample taken after it.
 
 ```go
-switch g.Level() {
-case oomori.LevelNormal:
+level := g.Level()
+if level == oomori.LevelNormal {
     return nil
-case oomori.LevelLow:
-    cache.DropOldest(0.1)
-case oomori.LevelCritical:
-    cache.DropOldest(0.5) // critical can come with no low before it
 }
+
+part := 0.1
+if level == oomori.LevelCritical {
+    part = 0.5 // critical can come with no low before it
+}
+cache.DropOldest(part)
 
 r, err := g.Reclaim(ctx)
 if err != nil {

@@ -108,15 +108,17 @@ func ExampleGuard_shed() {
 
 	dropOldest := func(part float64) { fmt.Println("dropped", part) } // the program's own shedding
 
-	switch g.Level() {
-	case oomori.LevelNormal:
+	level := g.Level()
+	if level == oomori.LevelNormal {
 		fmt.Println("nothing to shed")
 		return
-	case oomori.LevelLow:
-		dropOldest(0.1)
-	case oomori.LevelCritical:
-		dropOldest(0.5) // critical can come with no low before it
 	}
+
+	part := 0.1
+	if level == oomori.LevelCritical {
+		part = 0.5 // critical can come with no low before it
+	}
+	dropOldest(part)
 
 	r, err := g.Reclaim(context.Background())
 	if err != nil {
