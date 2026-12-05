@@ -18,7 +18,8 @@
 # change     the limit lowered while the guard runs, and the process moved to another cgroup:
 #            how long until the guard's total follows, at an interval of 100 ms
 # sweep      GOMEMLIMIT at 75, 80 and 85% against a margin of 10, 15 and 20%: the kill rate of the burst,
-#            and the false rejections, in shadow, of a burst that fits
+#            and the false rejections, in shadow, of a burst that fits;
+#            sweepgl=0.85 sweepm=0.2 before it runs that pair alone
 # steady     128 MiB live in a scope of 256 MiB and garbage, as fast as it goes and at 200 MiB/s:
 #            throughput and false rejections, at the default margin and at 50%
 # gomemlimit the burst with GOMEMLIMIT unset, then set to half the limit 2 s into the run
@@ -325,10 +326,13 @@ change() {
 
 sweep() {
 	local gl m
-	for gl in 0.75 0.8 0.85; do
+	# The lists are split into words on purpose: sweepgl and sweepm name the pairs to run.
+	# shellcheck disable=SC2086
+	for gl in ${sweepgl:-0.75 0.8 0.85}; do
 		many "sweep fit gomemlimit=$gl guard=none" 256M \
 			-workload burst -guard none -gomemlimit "$gl" -workers 4 -size 25165824 -hold 100ms -duration 5s
-		for m in 0.1 0.15 0.2; do
+		# shellcheck disable=SC2086
+		for m in ${sweepm:-0.1 0.15 0.2}; do
 			many "sweep kill gomemlimit=$gl margin=$m guard=enforce" 256M \
 				-workload burst -guard enforce -gomemlimit "$gl" -margin "$m" -workers 8 -size 33554432 -hold 100ms -duration 5s
 			many "sweep fit gomemlimit=$gl margin=$m" 256M \
@@ -1263,7 +1267,7 @@ fi
 describe
 for p in "$@"; do
 	case $p in
-	rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=* | fill3=* | fill10=* | gap3=* | gap10=* | gapw=* | near=* | hold=*)
+	sweepgl=* | sweepm=* | rate3=* | rate10=* | herd_trace=* | herd_duration=* | herd_first=* | fill3=* | fill10=* | gap3=* | gap10=* | gapw=* | near=* | hold=*)
 		declare "$p"
 		continue
 		;;
