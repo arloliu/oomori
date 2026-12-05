@@ -18,7 +18,7 @@ On any other platform both functions return `errors.ErrUnsupported` and the guar
 
 On macOS the available memory is the free, file-backed and purgeable pages, read through `sysctl`.
 Tools that count the free and inactive pages report less, about a tenth of the total on the two machines measured.
-oomori builds with the standard library alone; its tests use testify.
+oomori builds with the standard library alone, on Go 1.25 or later; its tests use testify.
 
 ```go
 total, err := oomori.TotalMemory()         // the most the process can use, in bytes

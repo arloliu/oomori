@@ -23,6 +23,18 @@ jobs:
             GOOS=${target%/*} GOARCH=${target#*/} go vet ./... && echo "$target ok"
           done
 
+  # The oldest Go that go.mod allows builds the module and passes its tests; no newer toolchain is fetched.
+  minimum-go:
+    runs-on: ubuntu-24.04
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go version && go vet ./... && go test ./... -short -race
+
   # The reader of macOS is run here against sysctl and vm_stat; nothing else runs the code of that system.
   macos:
     runs-on: macos-latest
