@@ -45,7 +45,7 @@ Read any file whose topic matches the task before editing code or documents.
 | `300-testing.md` | Test organization, fixtures, real-kernel tests, async rules |
 | `400-documentation.md` | Godoc format, comment and prose line breaking (semantic linefeeds) |
 | `450-docs-and-plans.md` | Specification, design, plans and research: what goes where, plan status |
-| `500-workflow.md` | Setup, pre-commit checks, make targets |
+| `500-workflow.md` | Setup, pre-commit checks, the steps of a release, make targets |
 | `550-git-conventions.md` | Branch, commit-message and pull-request conventions |
 | `600-perf-sec.md` | The query fast path and the parsing of kernel files |
 | `700-lint-after-write.md` | Lint workflow |
