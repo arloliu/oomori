@@ -1,5 +1,9 @@
 # oomori 大盛り 🍚
 
+<p align="center">
+  <img src="docs/oomori-logo.png" alt="oomori logo: a Go gopher eating an extra-large bowl of rice while the memory gauge reads 97%" width="240">
+</p>
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/arloliu/oomori.svg)](https://pkg.go.dev/github.com/arloliu/oomori)
 [![ci](https://github.com/arloliu/oomori/actions/workflows/ci.yml/badge.svg)](https://github.com/arloliu/oomori/actions/workflows/ci.yml)
 
@@ -256,3 +260,6 @@ log.Printf("state=%s level=%s available=%d of %d, tightest=%s, rejections=%d",
 ## License
 
 [Apache License 2.0](LICENSE)
+
+The Go gopher was designed by [Renée French](https://reneefrench.blogspot.com/)
+and is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
