@@ -595,7 +595,8 @@ func TestResolveClosesDescriptors(t *testing.T) { //nolint:paralleltest,tparalle
 
 	res, err := Resolve(v2Tree(cgrouptest.New(t, v2Path, v2Mount+v2Second), "/cg", "/cg2").On("/cg", 36).On("/cg2", 38))
 	require.NoError(t, err)
-	require.Equal(t, before+3, count())
+	// The directory of each of the three levels, and the three files of each of the two that have memory files.
+	require.Equal(t, before+9, count())
 	require.NoError(t, res.Close())
 	require.Equal(t, before, count())
 }

@@ -314,6 +314,12 @@ func TestMemoryClosesDescriptors(t *testing.T) {
 	tr = v2Levels(t, "max", "209715200", "536870912", "104857600").File("/cg/a/memory.current", "max\n")
 	_ = bothFail(t, tr, machine, "")
 	require.Equal(t, before, count())
+
+	// The level above fails once the files of the process's own level are open.
+	tr = v2Levels(t, "max", "209715200", "536870912", "104857600")
+	require.NoError(t, os.Remove(tr.Path("/cg/a/memory.stat")))
+	_ = bothFail(t, tr, machine, "")
+	require.Equal(t, before, count())
 }
 
 // termsFrom takes one set of readings from a source of cgroup files and a reader of the machine.

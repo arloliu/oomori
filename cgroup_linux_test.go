@@ -90,20 +90,25 @@ func TestLevelsUnchangedPathResolvesNothing(t *testing.T) {
 	assert.Equal(t, "/a", tg.Stats().Tightest)
 }
 
-func TestLevelsFileRemovedDuringASampleResolvesOnce(t *testing.T) {
+// unreadable is what a test writes into a kept file to fail the read of it.
+// Removing the file would not: the fixture is a tree of regular files, and a kept descriptor of one that was removed
+// still reads, where one of a removed cgroup fails.
+const unreadable = "not a number\n"
+
+func TestLevelsFileUnreadableDuringASampleResolvesOnce(t *testing.T) {
 	t.Parallel()
 	tr := newV2Tree(t)
 	tg := newTreeGuard(t, tr)
 
-	require.NoError(t, os.Remove(tr.Path("/cg/a/b/memory.current")))
-	// The file is back by the time the resolution checks it.
+	tr.File("/cg/a/b/memory.current", unreadable)
+	// The file reads again by the time the resolution checks it.
 	tr.After("/cg", func() { tr.File("/cg/a/b/memory.current", "104857600\n") })
 	require.NoError(t, tg.sample())
 	assert.Equal(t, 2, tg.resolutions(), "one resolution, then every file read anew")
 
-	require.NoError(t, os.Remove(tr.Path("/cg/a/b/memory.current")))
+	tr.File("/cg/a/b/memory.current", unreadable)
 	require.Error(t, tg.sample())
-	assert.Equal(t, 3, tg.resolutions(), "gone for good: it fails after that one attempt")
+	assert.Equal(t, 3, tg.resolutions(), "unreadable for good: it fails after that one attempt")
 }
 
 func TestLevelsHiddenLevelsFailUntilRestored(t *testing.T) {
@@ -112,6 +117,7 @@ func TestLevelsHiddenLevelsFailUntilRestored(t *testing.T) {
 		hide    string
 		restore func(tr *cgrouptest.Tree)
 	}{
+		// The kept files of a removed level fail their read, as those of a removed cgroup do.
 		"the leaf": {"/cg/a/b", func(tr *cgrouptest.Tree) {
 			tr.V2Level("/cg/a/b", "2147483648", "104857600", "inactive_file 0\n")
 		}},
@@ -130,6 +136,7 @@ func TestLevelsHiddenLevelsFailUntilRestored(t *testing.T) {
 			released.Release()
 			available := tg.Available()
 
+			tr.File(tt.hide+"/memory.current", unreadable)
 			require.NoError(t, os.RemoveAll(tr.Path(tt.hide)))
 			for i := range 2 {
 				require.ErrorIs(t, tg.sample(), cgroup.ErrLostLevel)
@@ -164,7 +171,7 @@ func TestLevelsLevelMovesToAnotherMount(t *testing.T) {
 
 	// A failed read makes the next sample resolve again, and the leaf is then hidden on the first mount.
 	tr.On("/cg/a/b", 99)
-	require.NoError(t, os.Remove(tr.Path("/cg/a/b/memory.current")))
+	tr.File("/cg/a/b/memory.current", unreadable)
 	require.NoError(t, tg.sample())
 	assert.Equal(t, 2, tg.resolutions())
 	assert.Len(t, tg.Stats().Cgroups, 2, "every level stays visible")
@@ -359,4 +366,38 @@ func TestLevelsProcessMoves(t *testing.T) {
 			assert.Equal(t, tt.leaf, tg.Stats().Cgroups[0].Path)
 		})
 	}
+}
+
+// A guard leaves no descriptor open once it is closed, whatever its samples resolved, kept and dropped.
+// It is not parallel: it counts the descriptors of the whole process.
+func TestLevelsCloseLeavesNoDescriptor(t *testing.T) { //nolint:paralleltest // counts the descriptors of the process
+	count := func() int {
+		entries, err := os.ReadDir("/proc/self/fd")
+		require.NoError(t, err)
+
+		return len(entries)
+	}
+	before := count()
+
+	tr := newV2Tree(t)
+	tg := newTreeGuard(t, tr)
+	// The directory of each of the three levels, and the three files of each of the two that have memory files.
+	require.Equal(t, before+9, count())
+
+	// A sample that resolves again and succeeds holds as many as the first.
+	tr.File("/cg/a/b/memory.current", unreadable)
+	tr.After("/cg", func() { tr.File("/cg/a/b/memory.current", "104857600\n") })
+	require.NoError(t, tg.sample())
+	require.Equal(t, before+9, count())
+
+	// One that resolves again and fails holds none.
+	tr.File("/cg/a/memory.current", unreadable)
+	require.Error(t, tg.sample())
+	require.Equal(t, before, count())
+
+	tr.File("/cg/a/memory.current", "629145600\n")
+	require.NoError(t, tg.sample())
+	require.Equal(t, before+9, count())
+	require.NoError(t, tg.Close())
+	require.Equal(t, before, count())
 }

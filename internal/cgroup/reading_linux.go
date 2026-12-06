@@ -36,7 +36,9 @@ var ErrNotMember = errors.New("the process is not in the cgroup its level was re
 //     a failed read is never taken as "no limit"
 func (r *Resolution) Read() ([]Reading, error) {
 	readings := make([]Reading, 0, len(r.Levels))
-	for _, lv := range r.Levels {
+	for i := range r.Levels {
+		// The level itself and not a copy: the kept files it reads through are in it.
+		lv := &r.Levels[i]
 		if lv.bare {
 			if err := lv.stillBare(); err != nil {
 				return nil, fmt.Errorf("level %s: %w", lv.Path, err)
@@ -93,13 +95,7 @@ func (lv *Level) member() error {
 // shortcut: this read allocates, where the other reads of a sample do not;
 // parse it in place if a process with levels that lack the controller is found to sample often.
 func (lv *Level) stillBare() error {
-	f, err := lv.open("cgroup.controllers")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-
-	controllers, err := ParseControllers(f)
+	controllers, err := ParseControllers(lv.rewound(keptControllers))
 	if err != nil {
 		return fmt.Errorf("cgroup.controllers: %w", err)
 	}
@@ -130,7 +126,7 @@ func (lv *Level) stillRoot() error {
 	}
 }
 
-// read reads one level that has memory files.
+// read reads one level that has memory files, through the files it keeps open.
 func (lv *Level) read(version int) (Reading, error) {
 	rd := Reading{Path: lv.Path}
 	names := [3]string{"memory.max", "memory.current", "memory.stat"}
@@ -138,34 +134,19 @@ func (lv *Level) read(version int) (Reading, error) {
 		names = [3]string{"memory.limit_in_bytes", "memory.usage_in_bytes", "memory.stat"}
 	}
 
-	limit, err := lv.open(names[0])
-	if err != nil {
-		return Reading{}, err
-	}
-	defer func() { _ = limit.Close() }()
-	usage, err := lv.open(names[1])
-	if err != nil {
-		return Reading{}, err
-	}
-	defer func() { _ = usage.Close() }()
-	stat, err := lv.open(names[2])
-	if err != nil {
-		return Reading{}, err
-	}
-	defer func() { _ = stat.Close() }()
-
-	if rd.Usage, err = ParseNumber(usage); err != nil {
-		return Reading{}, fmt.Errorf("%s: %w", names[1], err)
+	var err error
+	if rd.Usage, err = ParseNumber(lv.rewound(keptUsage)); err != nil {
+		return Reading{}, fmt.Errorf("%s: %w", names[keptUsage], err)
 	}
 	if version == 1 {
 		if err := lv.hierarchical(); err != nil {
 			return Reading{}, err
 		}
-		own, err := ParseNumber(limit)
+		own, err := ParseNumber(lv.rewound(keptLimit))
 		if err != nil {
-			return Reading{}, fmt.Errorf("%s: %w", names[0], err)
+			return Reading{}, fmt.Errorf("%s: %w", names[keptLimit], err)
 		}
-		values, err := ParseStat(stat, "total_inactive_file", "hierarchical_memory_limit")
+		values, err := ParseStat(lv.rewound(keptStat), "total_inactive_file", "hierarchical_memory_limit")
 		if err != nil {
 			return Reading{}, err
 		}
@@ -175,11 +156,11 @@ func (lv *Level) read(version int) (Reading, error) {
 		}
 	} else {
 		var unlimited bool
-		if rd.Limit, unlimited, err = ParseMax(limit); err != nil {
-			return Reading{}, fmt.Errorf("%s: %w", names[0], err)
+		if rd.Limit, unlimited, err = ParseMax(lv.rewound(keptLimit)); err != nil {
+			return Reading{}, fmt.Errorf("%s: %w", names[keptLimit], err)
 		}
 		rd.Limited = !unlimited
-		values, err := ParseStat(stat, "inactive_file")
+		values, err := ParseStat(lv.rewound(keptStat), "inactive_file")
 		if err != nil {
 			return Reading{}, err
 		}
@@ -199,13 +180,7 @@ func (lv *Level) read(version int) (Reading, error) {
 
 // hierarchical returns ErrNoHierarchy when memory.use_hierarchy of the level reads 0.
 func (lv *Level) hierarchical() error {
-	f, err := lv.open("memory.use_hierarchy")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-
-	on, err := ParseUseHierarchy(f)
+	on, err := ParseUseHierarchy(lv.rewound(keptHierarchy))
 	if err != nil {
 		return fmt.Errorf("memory.use_hierarchy: %w", err)
 	}
@@ -216,7 +191,16 @@ func (lv *Level) hierarchical() error {
 	return nil
 }
 
-// open opens one file of the level, relative to its kept directory.
+// rewound returns the kept file i of the level, set to be read from its start:
+// a read that failed part of the way leaves the file anywhere.
+func (lv *Level) rewound(i int) *kept {
+	k := &lv.files[i]
+	k.off = 0
+
+	return k
+}
+
+// open opens one file of the level anew, relative to its kept directory.
 func (lv *Level) open(name string) (file, error) {
 	return openRead(int(lv.dir.Fd()), name, fileFlags)
 }

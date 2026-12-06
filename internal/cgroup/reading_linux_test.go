@@ -2,6 +2,7 @@ package cgroup
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -146,18 +147,44 @@ func TestReadErrors(t *testing.T) {
 	}
 }
 
-// A file that is gone after the levels were resolved fails the read.
-func TestReadMissingFile(t *testing.T) {
+// A level is read through the files whose mount the resolution checked, which stay open:
+// another file put under the name of one, as a mount placed over it would, is not read.
+func TestReadKeepsTheCheckedFiles(t *testing.T) {
 	t.Parallel()
 
-	for _, file := range []string{"memory.max", "memory.current", "memory.stat"} {
-		tr := v2Tree(cgrouptest.New(t, v2Path, v2Mount), "/cg").On("/cg", 36)
-		res := mustResolve(t, tr)
-		rm(t, tr, "/cg/a/b/"+file)
+	tr := v2Tree(cgrouptest.New(t, v2Path, v2Mount), "/cg").On("/cg", 36)
+	res := mustResolve(t, tr)
+	want, err := res.Read()
+	require.NoError(t, err)
 
-		_, err := res.Read()
-		require.Error(t, err, file)
+	for _, file := range []string{"memory.max", "memory.current", "memory.stat"} {
+		rm(t, tr, "/cg/a/b/"+file)
+		tr.File("/cg/a/b/"+file, "another file\n")
 	}
+	got, err := res.Read()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+// Every read of a kept file begins at its start, also the one after a read that failed part of the way.
+func TestReadStartsEachFileAtItsStart(t *testing.T) {
+	t.Parallel()
+
+	tr := v2Tree(cgrouptest.New(t, v2Path, v2Mount), "/cg").On("/cg", 36)
+	res := mustResolve(t, tr)
+	want, err := res.Read()
+	require.NoError(t, err)
+
+	// Longer than a file of one number may be: the read stops past the bound, part of the way through.
+	tr.File("/cg/a/b/memory.current", strings.Repeat("1", 4096)+"\n")
+	_, err = res.Read()
+	require.Error(t, err)
+
+	tr.File("/cg/a/b/memory.current", "8192\n")
+	got, err := res.Read()
+	require.NoError(t, err)
+	want[0].Usage = 8192
+	require.Equal(t, want, got)
 }
 
 // The values at the edge of what a reading may be: 2^60 is used, and so is the number just below it.

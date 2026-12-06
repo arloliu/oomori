@@ -36,6 +36,21 @@ const (
 	levelBare
 	// levelRoot is the real root of cgroup v2, which has the controller and no memory.max.
 	levelRoot
+	// levelElsewhere is a level with a file on another mount than its directory, which a bind mount over that one file causes:
+	// this candidate does not supply the level.
+	levelElsewhere
+)
+
+// Where each kept file of a level is in Level.files.
+// A cgroup v2 level without the memory controller keeps cgroup.controllers alone, first.
+const (
+	keptLimit = iota
+	keptUsage
+	keptStat
+	// keptHierarchy is memory.use_hierarchy, which cgroup v1 alone has.
+	keptHierarchy
+
+	keptControllers = 0
 )
 
 // Proc is the Source of the running process.
@@ -66,6 +81,11 @@ type Level struct {
 
 	// dir is the directory of the level, verified to be on Mount and kept open.
 	dir *os.File
+	// files are the files the level is read through, by the kept constants:
+	// each is the descriptor whose mount the resolution checked, kept open until the levels are resolved again.
+	// A mount placed over the name of one later does not change what it reads,
+	// and one of a cgroup that was removed fails its read, which resolves the levels again.
+	files []kept
 	// bare is true for a cgroup v2 level whose cgroup.controllers did not list memory when it was resolved.
 	// The controller can be enabled later, so every read asks again.
 	bare bool
@@ -95,6 +115,13 @@ type Resolution struct {
 type file int
 
 var _ io.ReadCloser = file(0)
+
+// kept is a file of a level that stays open; see Level.files.
+// It reads from off, which Level.rewound sets to the start of the file before each read to the end.
+type kept struct {
+	f   *os.File
+	off int64
+}
 
 type procSource struct{}
 
@@ -188,6 +215,8 @@ func Resolve(src Source) (*Resolution, error) {
 		// The process's own level below the root, which is the one Read asks for its tasks.
 		lv, visible, err := supply(src, pc.Version, walks, k, k > 0 && k == len(want))
 		if err != nil {
+			// The levels below this one were supplied, and their files are open.
+			_ = res.closeFiles()
 			res.Levels = nil
 
 			return nil, fmt.Errorf("level %s: %w", levelPath(want, k), err)
@@ -328,12 +357,12 @@ func supply(src Source, version int, walks []walked, k int, own bool) (lv Level,
 		}
 		visible = true
 		// Only the mount point of a mount that shows the whole hierarchy can be the real root.
-		kind, ok, err := checkFiles(src, version, w.dirs[j], w.mount.ID, k == 0, own)
+		kind, files, err := checkFiles(src, version, w.dirs[j], w.mount.ID, k == 0, own)
 		if err != nil {
 			return Level{}, true, fmt.Errorf("through mount %d: %w", w.mount.ID, err)
 		}
-		if ok {
-			lv := Level{Memory: kind == levelMemory, Mount: w.mount, dir: w.dirs[j]}
+		if kind != levelElsewhere {
+			lv := Level{Memory: kind == levelMemory, Mount: w.mount, dir: w.dirs[j], files: files}
 			lv.bare, lv.root = kind == levelBare, kind == levelRoot
 
 			return lv, true, nil
@@ -347,77 +376,114 @@ func supply(src Source, version int, walks []walked, k int, own bool) (lv Level,
 }
 
 // checkFiles checks every file a level is read through: each has to be there and on the mount of dir.
-// On cgroup v1 the process's own level below the root, own, is also read through tasks.
+// On cgroup v1 the process's own level below the root, own, is also read through tasks, which is checked and not kept.
 //
 // Returns:
 //   - kind: levelMemory for a level with memory files, levelBare for a cgroup v2 level without the memory controller,
-//     and levelRoot for the real root of cgroup v2
-//   - ok: false when a file is on another mount, which a bind mount over that one file causes
+//     levelRoot for the real root of cgroup v2, and levelElsewhere when a file is on another mount
+//   - files: the files of the level that stay open, as Level.files has them; the caller closes them
 //   - error: a file that is missing without being an expected absence, or that cannot be opened or checked
-func checkFiles(src Source, version int, dir *os.File, id int, root, own bool) (kind int, ok bool, err error) {
+func checkFiles(src Source, version int, dir *os.File, id int, root, own bool) (kind int, files []kept, err error) {
 	if version == 1 {
 		names := []string{"memory.limit_in_bytes", "memory.usage_in_bytes", "memory.stat", "memory.use_hierarchy"}
 		if own {
 			names = append(names, "tasks")
 		}
-		states, err := checkAll(src, dir, id, names)
+		states, open, err := checkAll(src, dir, id, names)
 		if err != nil || slices.Contains(states, fileOffMount) {
-			return 0, false, err
+			closeAll(open)
+
+			return levelElsewhere, nil, err
 		}
 		if i := slices.Index(states, fileAbsent); i >= 0 {
-			return 0, false, fmt.Errorf("%s does not exist", names[i])
-		}
+			closeAll(open)
 
-		return levelMemory, true, nil
+			return 0, nil, fmt.Errorf("%s does not exist", names[i])
+		}
+		// tasks is opened anew at every sample; see Level.member.
+		closeAll(open[keptHierarchy+1:])
+
+		return levelMemory, keep(open[:keptHierarchy+1]), nil
 	}
 
 	f, state, err := checkFile(src, dir, id, "cgroup.controllers")
 	if err != nil || state == fileOffMount {
-		return 0, false, err
+		return levelElsewhere, nil, err
 	}
 	if state == fileAbsent {
-		return 0, false, errors.New("cgroup.controllers does not exist")
+		return 0, nil, errors.New("cgroup.controllers does not exist")
 	}
 	controllers, err := ParseControllers(f)
-	_ = f.Close()
 	if err != nil {
-		return 0, false, fmt.Errorf("cgroup.controllers: %w", err)
+		_ = f.Close()
+
+		return 0, nil, fmt.Errorf("cgroup.controllers: %w", err)
 	}
 	if !slices.Contains(controllers, "memory") {
-		return levelBare, true, nil
+		return levelBare, keep([]*os.File{f}), nil
 	}
+	_ = f.Close()
 
 	names := []string{"memory.max", "memory.current", "memory.stat"}
-	states, err := checkAll(src, dir, id, names)
+	states, open, err := checkAll(src, dir, id, names)
 	if err != nil || slices.Contains(states, fileOffMount) {
-		return 0, false, err
+		closeAll(open)
+
+		return levelElsewhere, nil, err
 	}
 	// The real root of the hierarchy has neither file; the root of a cgroup namespace has both.
 	if root && states[0] == fileAbsent && states[1] == fileAbsent {
-		return levelRoot, true, nil
+		closeAll(open)
+
+		return levelRoot, nil, nil
 	}
 	if i := slices.Index(states, fileAbsent); i >= 0 {
-		return 0, false, fmt.Errorf("%s does not exist", names[i])
+		closeAll(open)
+
+		return 0, nil, fmt.Errorf("%s does not exist", names[i])
 	}
 
-	return levelMemory, true, nil
+	return levelMemory, keep(open), nil
 }
 
-// checkAll checks each of the named files of dir and closes it.
-func checkAll(src Source, dir *os.File, id int, names []string) ([]int, error) {
+// checkAll checks each of the named files of dir.
+//
+// Returns:
+//   - []int: what the check of each file found
+//   - []*os.File: the files that are open, in the order of names, nil where a file is absent or on another mount;
+//     the caller closes them, also when the error is not nil
+//   - error: a file that cannot be opened or checked
+func checkAll(src Source, dir *os.File, id int, names []string) ([]int, []*os.File, error) {
 	states := make([]int, len(names))
+	open := make([]*os.File, len(names))
 	for i, name := range names {
 		f, state, err := checkFile(src, dir, id, name)
 		if err != nil {
-			return nil, err
+			return nil, open, err
 		}
+		states[i], open[i] = state, f
+	}
+
+	return states, open, nil
+}
+
+// keep returns the checked files as the files a level keeps.
+func keep(open []*os.File) []kept {
+	files := make([]kept, len(open))
+	for i, f := range open {
+		files[i].f = f
+	}
+
+	return files
+}
+
+// closeAll closes the files that are open; a nil stands for one that is not.
+func closeAll(open []*os.File) {
+	for _, f := range open {
 		if f != nil {
 			_ = f.Close()
 		}
-		states[i] = state
 	}
-
-	return states, nil
 }
 
 // checkFile opens one file of dir and asks which mount it is on.
@@ -477,15 +543,36 @@ func isHidden(err error) bool {
 	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
 }
 
-// Close closes the directories that are kept open for the levels.
+// Close closes the directories and the files that are kept open for the levels.
 func (r *Resolution) Close() error {
-	var err error
+	err := r.closeFiles()
 	for _, lv := range r.Levels {
 		err = errors.Join(err, lv.dir.Close())
 	}
 	r.Levels = nil
 
 	return err
+}
+
+// closeFiles closes the files that are kept open for the levels, and leaves their directories.
+func (r *Resolution) closeFiles() error {
+	var err error
+	for i := range r.Levels {
+		for _, k := range r.Levels[i].files {
+			err = errors.Join(err, k.f.Close())
+		}
+		r.Levels[i].files = nil
+	}
+
+	return err
+}
+
+// Read implements io.Reader: it reads on from where the last read of the file ended.
+func (k *kept) Read(p []byte) (int, error) {
+	n, err := k.f.ReadAt(p, k.off)
+	k.off += int64(n)
+
+	return n, err
 }
 
 // Read implements io.Reader.
