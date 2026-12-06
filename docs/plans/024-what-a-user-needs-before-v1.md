@@ -155,7 +155,7 @@ Out of scope, with the gap it leaves:
 - [x] The compatibility section, the Godoc of the levels, the option table, and the design's table of decisions.
 - [x] The environments as run, and what a bound is compared with, in the README and the guide.
 - [x] `SECURITY.md`, and the steps of a release in the workflow rule.
-- [ ] The arm64 job, and the documents that say what the workflow runs.
+- [x] The arm64 job, and the documents that say what the workflow runs.
 - [x] The part `controller` of the guest script, its run on 6.8, the report and the design.
 
 ## Verification

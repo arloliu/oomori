@@ -38,6 +38,15 @@ jobs:
           go-version-file: go.mod
       - run: go version && go vet ./... && go test ./... -short -race
 
+  # Linux on arm64: the unit tests with the race detector.
+  # Nothing else runs the code on that processor; the guests of the kernel tests are amd64.
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: make test
+
   # The reader of macOS is run here against sysctl and vm_stat; nothing else runs the code of that system.
   macos:
     runs-on: macos-latest
