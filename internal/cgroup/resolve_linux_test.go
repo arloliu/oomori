@@ -571,7 +571,9 @@ func TestResolveUnreadableProcFiles(t *testing.T) {
 	require.Error(t, err)
 }
 
-// A resolution keeps one directory open for each visible level and nothing else, whether it succeeds or fails.
+// A resolution that succeeds keeps the directory of each visible level and the files the level is read through,
+// and nothing else: not tasks, and no file of a candidate that did not supply the level.
+// One that fails keeps nothing, wherever it failed.
 // It is not parallel: it counts the descriptors of the whole process.
 func TestResolveClosesDescriptors(t *testing.T) { //nolint:paralleltest,tparallel // counts the descriptors of the process
 	count := func() int {
@@ -599,6 +601,32 @@ func TestResolveClosesDescriptors(t *testing.T) { //nolint:paralleltest,tparalle
 	require.Equal(t, before+9, count())
 	require.NoError(t, res.Close())
 	require.Equal(t, before, count())
+
+	two := func(version int) *cgrouptest.Tree {
+		if version == 1 {
+			return v1Tree(cgrouptest.New(t, v1Path, v1Mount+v1Second), "/cg", "/cg2").On("/cg", 49).On("/cg2", 51)
+		}
+
+		return v2Tree(cgrouptest.New(t, v2Path, v2Mount+v2Second), "/cg", "/cg2").On("/cg", 36).On("/cg2", 38)
+	}
+	// The last file a level is checked through, which is found after the others were opened.
+	last := map[int]string{1: "/cg/a/b/tasks", 2: "/cg/a/b/memory.stat"}
+	// The directories of three levels; on cgroup v1 four files of each, on cgroup v2 three of each of two.
+	open := map[int]int{1: 3 + 3*4, 2: 3 + 2*3}
+	for _, version := range []int{1, 2} {
+		// The first candidate is passed over for the process's own level, and the files it had opened are closed.
+		res, err := Resolve(two(version).On(last[version], 99))
+		require.NoError(t, err)
+		require.Equal(t, "/a/b through /cg2", shape(res)[0])
+		require.Equal(t, before+open[version], count(), version)
+		require.NoError(t, res.Close())
+		require.Equal(t, before, count(), version)
+
+		// The check fails part of the way through the files of a level.
+		_, err = Resolve(two(version).NoMountID(last[version]))
+		require.Error(t, err)
+		require.Equal(t, before, count(), version)
+	}
 }
 
 // The Source of the running process reads the mount ID the kernel reports.

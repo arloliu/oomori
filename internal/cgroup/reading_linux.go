@@ -20,8 +20,9 @@ var ErrNotMember = errors.New("the process is not in the cgroup its level was re
 
 // Read reads the limit, the usage and the inactive file pages of every visible level that has memory files.
 //
-// Each file is opened anew, relative to the directory the resolution verified and kept, never through a symbolic link.
-// The mount of a file is checked when the levels are resolved, not here.
+// Each file is read from its start through the descriptor the resolution checked the mount of and kept,
+// so the mount of a file is checked when the levels are resolved, not here.
+// tasks of cgroup v1 alone is opened anew, relative to the directory the resolution verified and kept.
 //
 // A cgroup v2 level that had no memory files is looked at again,
 // since a controller enabled later brings the files and a limit with it.

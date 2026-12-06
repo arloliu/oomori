@@ -166,6 +166,21 @@ func TestReadKeepsTheCheckedFiles(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
+// A file longer than one read takes is read on from where the read before it ended.
+func TestReadFileLongerThanOneRead(t *testing.T) {
+	t.Parallel()
+
+	tr := v2Tree(cgrouptest.New(t, v2Path, v2Mount), "/cg").On("/cg", 36)
+	res := mustResolve(t, tr)
+	tr.File("/cg/a/b/memory.stat", strings.Repeat("anon 4096\n", 1000)+"inactive_file 12288\n")
+
+	for range 2 {
+		got, err := res.Read()
+		require.NoError(t, err)
+		require.Equal(t, uint64(12288), got[0].InactiveFile)
+	}
+}
+
 // Every read of a kept file begins at its start, also the one after a read that failed part of the way.
 func TestReadStartsEachFileAtItsStart(t *testing.T) {
 	t.Parallel()
