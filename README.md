@@ -247,6 +247,7 @@ log.Printf("state=%s level=%s available=%d of %d, tightest=%s, rejections=%d",
 | Document | What it holds |
 |---|---|
 | [docs/guide.md](docs/guide.md) | how to use oomori: every call, every option, sizing and what to expect |
+| [CHANGELOG.md](CHANGELOG.md) | what each release added and changed |
 | [pkg.go.dev](https://pkg.go.dev/github.com/arloliu/oomori) | the reference of the API |
 | [docs/spec.md](docs/spec.md) | what oomori must do, and the decisions behind it |
 | [docs/design.md](docs/design.md) | how it works, what was measured and the known blind spots |

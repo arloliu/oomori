@@ -5,6 +5,9 @@
 - Each public package has a `doc.go` with a package-level overview.
 - Keep `README.md` and `docs/guide.md` in sync with the current exported API.
   `example_test.go` holds the calls the README shows, so that they are compiled with the tests.
+- `CHANGELOG.md` follows Keep a Changelog and Semantic Versioning.
+  A change a user of the library can see goes under `[Unreleased]` in the commit that makes it;
+  a release moves that section under its version and date.
 
 ## Line breaking (semantic linefeeds)
 
