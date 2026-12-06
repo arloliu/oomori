@@ -656,12 +656,14 @@ and when the path changed and the process's own level is not visible.
 Between them these cover a guard that had visible levels and now has none.
 A failed sample never becomes the baseline.
 The files of a level are opened anew for each sample, relative to the level's verified directory descriptor.
-Keeping the files themselves open is an optimisation that is not built; open question 5 has it.
-If it is adopted, every descriptor is dropped whenever the levels are resolved again,
-because a descriptor of a removed cgroup still reads.
+Keeping the files themselves open was built and measured, and is not adopted; open question 5 has it.
 A kept file descriptor stays on the mount it was checked on, so a mount placed over its name later does not change what it reads
 and a kept descriptor of the limit file, the usage file and `memory.stat` returns the current value on each `pread`
 ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md) on 5.4 and 6.8, cgroup v1 and v2).
+A kept descriptor of a file of a cgroup that was removed fails its read with `ENODEV`,
+and one of `tasks` on cgroup v1 did not show a process moved in or out at the first read after the move,
+where the file opened anew did
+([measured](research/2026-12-06-cgroup-files-kept-open.md), the first on 5.4 and 6.8, the second on 5.4).
 The check of a file against its directory's mount is made when the levels are resolved, not when a sample opens the file again.
 
 | State | Entered when | Queries |
@@ -1302,6 +1304,11 @@ a recommendation is not a decision.
    On 5.4 and 6.8 a kept descriptor of the limit file, the usage file and `memory.stat` does return the current value
    ([measured](research/2026-11-26-mount-id-and-kept-descriptors.md)).
    Settled: left as a limit, by the owner's choice of 2026-12-03.
+   The owner reopened it on 2026-12-06, and plan 023 built the kept files, the tag `exp/2026-12-06-kept-files`:
+   a sample made 27 system calls where it makes 45,
+   and the processor time of a whole guard at 100 ms on 6.8 was not lower by more than two runs of one build differ
+   ([measured](research/2026-12-06-cgroup-files-kept-open.md)).
+   Not adopted, by the condition the plan set before the runs.
    What a read costs on a level with a large number of descendants was not measured;
    the design envelope is one container in a pod.
 6. **Reclaimable garbage counted as used.**
