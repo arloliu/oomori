@@ -46,3 +46,15 @@ jobs:
       - uses: jdx/mise-action@v2
       - run: make test
       - run: go test -run TestHostMemoryOnThisMachine -v ./internal/hostmem
+
+  # The reader of Windows is run here against the system's management interface; nothing else runs the code of that system.
+  # Without the race detector, which needs cgo and a C compiler on Windows.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./... -short
+      - run: go test -run TestHostMemoryOnThisMachine -v ./internal/hostmem
