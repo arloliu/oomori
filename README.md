@@ -252,8 +252,8 @@ log.Printf("state=%s level=%s available=%d of %d, tightest=%s, rejections=%d",
 - **Not counted:** `memory.high`, which is not a limit, and swap, which is not available memory.
 - **A bound is compared with the usage of the whole cgroup of the process**, not of the process alone.
   It is for a container; the [guide](docs/guide.md#a-limit-the-process-cannot-see) says what it reads elsewhere.
-- **Before v1.0.0 a minor release can change the API.**
-  The [guide](docs/guide.md#compatibility) says what a release keeps from v1.0.0 on.
+- **The API is stable from v1.0.0.**
+  The [guide](docs/guide.md#compatibility) says what a release keeps, and what a minor release can add or change.
 
 ## Documentation
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-07
+
+The API is stable from this release:
+the [user guide](docs/guide.md#compatibility) says what a release keeps until a new major version,
+and what a minor release can add or change.
+No rule of the guard changed since 0.1.0: what it admits, when it samples and when it returns memory are the same.
+
 ### Added
 
 - **`ErrInvalidConfig` tells a wrong setting from a machine that cannot be read.**
@@ -21,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It reads its files by the bare descriptor, with 45 system calls for three cgroup levels where it made 63,
   and allocates about 0.5 KiB where it allocated 2 KiB.
   `Level` is no longer slowed by reservations made on other processors.
+  The change was run on Linux 5.4 and 6.8 before the release
+  ([measured](docs/research/2026-12-07-runs-owed-before-v1.md)).
+- **The guide says what the runs before this release showed of processes held at the margin:**
+  with 10 processes in one container, one of them can go on collecting more often than once in 30 seconds.
+  The rule is that of 0.1.0.
 - **Linux on arm64 runs at every change.**
   A job of the workflow runs the unit tests there with the race detector;
   the runs on the target kernels stay on amd64.
@@ -107,5 +119,6 @@ The guard is a hint, not a defence: it lowers the chance of a kill and does not 
 - A memory controller enabled while the guard runs is tested on fixture trees, and not on a real kernel.
 - macOS is run on arm64, on one version of the system.
 
-[Unreleased]: https://github.com/arloliu/oomori/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/arloliu/oomori/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/arloliu/oomori/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/arloliu/oomori/releases/tag/v0.1.0
