@@ -1148,7 +1148,7 @@ which the [user guide](guide.md#several-processes-in-one-container) points out.
 | Platform | Total | Available | Verified by |
 |---|---|---|---|
 | Linux | as above | as above | unit tests on fixture trees; real kernels |
-| Windows | `ullTotalPhys` from `GlobalMemoryStatusEx` in `kernel32.dll`, standard library only (read) | `ullAvailPhys` from the same call (read) | cross-compilation, `go vet`, fixture tests of the decoding |
+| Windows | `ullTotalPhys` from `GlobalMemoryStatusEx` in `kernel32.dll`, standard library only (read) | `ullAvailPhys` from the same call (read) | fixture tests of the decoding; the tests run on Windows at every change, with the reader against `Win32_ComputerSystem` and `Win32_OperatingSystem` |
 | macOS | sysctl `hw.memsize`, standard library only (measured) | the free, file-backed and purgeable pages times the page size: sysctl `vm.page_free_count`, `vm.page_pageable_external_count`, `vm.page_purgeable_count` and `vm.pagesize` (measured) | fixture tests of the decoding; the tests run on macOS at every change, with the reader against `sysctl` and `vm_stat` |
 | other | `errors.ErrUnsupported` | `errors.ErrUnsupported` | cross-compilation |
 
@@ -1181,11 +1181,8 @@ Each of the two platforms is split in two parts for testing:
 The guard reaches the host layer through one reader interface,
 so the guard logic of both platforms is tested on Linux with a fake reader.
 
-Known risk: the read part of Windows is never executed.
-It is hand-written,
-so a wrong procedure name, struct size or calling convention passes compilation and every test,
-and shows only when someone runs it on a real machine.
-On macOS the read part runs with the tests of every change, on one version of the system and on arm64 only.
+The read parts of Windows and macOS run with the tests of every change,
+each on one version of its system: Windows on amd64 only, macOS on arm64 only.
 
 ## API
 

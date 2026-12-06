@@ -43,7 +43,7 @@ Requirement 10 extends support to every other container environment on Linux.
 Windows and macOS are development machines, not production targets.
 On them oomori reads host memory only,
 and that code is verified by compilation and by tests on fixtures;
-on macOS the tests of every change also run it, and on Windows it is never run.
+on macOS and Windows the tests of every change also run it.
 On any other platform the package compiles and the functions return `errors.ErrUnsupported`;
 the guard admits every request and says so in its statistics.
 
@@ -170,7 +170,6 @@ None is a guarantee, and the plan that measures one states its sizes and rates.
 - Pushing the pressure level to the caller.
 - Using `go:linkname` to read Go runtime internals.
 - On Windows and macOS: detecting container or job limits and running out-of-memory experiments.
-  On Windows: verifying the code by execution.
 
 ## Starting parameters
 
@@ -302,3 +301,4 @@ The first consumer calls the guard once per message on its hot path, and runs a 
 | 2026-12-06 | A level taken for the real root of cgroup v2 is looked at again at every sample, and the levels are resolved again once it has a `memory.max`. | Owner's choice, on the same review: the root of a cgroup namespace reads like the real root while its controller is switched off and on, and stayed out of the readings after it. |
 | 2026-12-06 | The documentation says that the level usually turns low before a refusal, and that what a process can admit within an interval is the sum of the requests it starts in that time, which is more than it has in flight at once where requests are dropped faster than an interval. | Owner's choice, on the same review: a level follows the budget and can skip low, and what is dropped counts as used until a collection. |
 | 2026-12-06 | The kill runs before the first release are accepted: the gate of acceptance criterion 4 is met on both kernels, and the first release is not held for the one cell that is not settled, two processes that reserve with `GOMEMLIMIT` at 90% of the limit each, on 5.4. | Owner's choice, on plan 022 ([report](research/2026-12-06-kill-runs-before-the-first-release.md)): no enforced run of the 15 gated cells was killed in 59 on either kernel. That cell was killed in 14 of 80 runs where it had been 4 of 40, which the runs do not tell apart; the kill rate is the last of the priorities, that configuration was killed before, and the shares the documentation advises were never killed in 200 runs. |
+| 2026-12-06 | The Windows reader is verified by execution: a job of the workflow runs the tests on Windows at every change, and a test compares the reader with what the system's management interface reports. This replaces "verified without execution" of 2026-11-25 for Windows. | Owner's choice after the first release: the reader had never been run, and a hosted Windows runner runs it at no cost to the repository. |

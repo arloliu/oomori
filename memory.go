@@ -33,7 +33,6 @@ type terms struct {
 //
 // On Windows and macOS there is no cgroup: it is the least of the memory of the machine and that bound,
 // and a limit on the process, such as a job object or a container, is not read.
-// On Windows the read of the machine has never been run.
 // On any other platform it returns errors.ErrUnsupported and reads nothing.
 //
 // Returns:

@@ -220,7 +220,7 @@ log.Printf("state=%s level=%s available=%d of %d, tightest=%s, rejections=%d",
 |---|---|---|
 | Linux | the machine and every cgroup level the process can see, v1 and v2 | unit tests, and runs on kernels 5.4 and 6.8 |
 | macOS | the machine only, through `sysctl` | the tests run on macOS at every change |
-| Windows | the machine only, through `GlobalMemoryStatusEx` | cross-compiled and vetted; never run |
+| Windows | the machine only, through `GlobalMemoryStatusEx` | the tests run on Windows at every change, on amd64 |
 | other | nothing | the guard admits every request and reports `StateUnsupported` |
 
 - On a platform of the last row `TotalMemory` and `AvailableMemory` return `errors.ErrUnsupported`.

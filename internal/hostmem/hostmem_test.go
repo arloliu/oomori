@@ -24,7 +24,8 @@ func TestMemoryStatusExLayout(t *testing.T) {
 	assert.Equal(t, uintptr(56), unsafe.Offsetof(s.availExtendedVirtual))
 }
 
-// The fixture is written from the documented layout, not captured from a machine: Windows has never run these tests.
+// The fixture is written from the documented layout, not captured from a machine;
+// on Windows, TestHostMemoryOnThisMachine checks the reader against the machine.
 // A machine with 16 GiB, 6 GiB of it available, and page file and virtual amounts that must not be taken instead.
 func TestHostFromMemoryStatusFixture(t *testing.T) {
 	t.Parallel()

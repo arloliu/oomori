@@ -9,7 +9,7 @@ import (
 // kernel32.dll is one of the known DLLs of Windows, which the loader takes from the system directory only.
 var globalMemoryStatusEx = syscall.NewLazyDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
-// read is the Reader of Windows: GlobalMemoryStatusEx. It has never been run.
+// read is the Reader of Windows: GlobalMemoryStatusEx.
 func read() (total, available uint64, err error) {
 	s := newMemoryStatusEx()
 	//nolint:gosec // the call fills the struct the pointer names, whose length it was given

@@ -576,7 +576,7 @@ and the design has the others:
 |---|---|---|---|
 | Linux | the machine and every visible cgroup level | the least room over them | unit tests on fixtures; runs on kernels 5.4 and 6.8 |
 | macOS | `hw.memsize` | the free, file-backed and purgeable pages | the tests run on macOS at every change, on arm64 |
-| Windows | `GlobalMemoryStatusEx` | the same call | cross-compilation and `go vet`; never run |
+| Windows | `GlobalMemoryStatusEx` | the same call | the tests run on Windows at every change, on amd64 |
 | other | `errors.ErrUnsupported` | `errors.ErrUnsupported` | cross-compilation |
 
 - **Windows and macOS are development machines, not production targets.**

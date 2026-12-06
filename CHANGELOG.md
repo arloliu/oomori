@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Windows reader runs at every change.**
+  A job of the workflow runs the tests on Windows, amd64,
+  and compares `GlobalMemoryStatusEx` with what the system's management interface reports.
+
 ## [0.1.0] - 2026-12-06
 
 The first release: a runtime memory guard for Go processes.
