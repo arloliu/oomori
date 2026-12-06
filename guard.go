@@ -39,6 +39,11 @@ var (
 	ErrClosed = errors.New("oomori: guard closed")
 )
 
+// ErrInvalidConfig is returned by New, TotalMemory and AvailableMemory for a setting that is not valid:
+// an option, or the value of OOMORI_MEMORY_LIMIT.
+// A failed read of the memory is not one, so a program that runs on when New fails can still stop on a mistake.
+var ErrInvalidConfig = errors.New("oomori: invalid configuration")
+
 var (
 	// errTooSlow is the error of a sample that completed more than the stale age after it began.
 	errTooSlow = errors.New("oomori: the sample took longer than the stale age")
@@ -183,7 +188,7 @@ type Guard struct {
 //
 // Returns:
 //   - *Guard: a guard whose first sample succeeded; the caller closes it
-//   - error: an invalid option, a bound that is not a size from 1 to 2^60 bytes,
+//   - error: ErrInvalidConfig for an invalid option or a bound that is not a size from 1 to 2^60 bytes,
 //     or a failed resolution or first sample, such as cgroup v1 with memory.use_hierarchy of 0
 func New(opts ...Option) (*Guard, error) {
 	g, err := newGuard(platform(), os.Getenv(envLimit), opts)

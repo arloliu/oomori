@@ -176,9 +176,10 @@ func TestHostTerms(t *testing.T) {
 	assert.Equal(t, uint64(2*gib), tm.rawAvailable(), "the bound less the 6 GiB the machine uses")
 
 	_, err = readTerms(noLevels, func() (uint64, uint64, error) { panic("read before the bound was checked") }, "0")
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrInvalidConfig)
 
 	errHost := errors.New("no reading")
 	_, err = readTerms(noLevels, func() (uint64, uint64, error) { return 0, 0, errHost }, "")
 	require.ErrorIs(t, err, errHost)
+	require.NotErrorIs(t, err, ErrInvalidConfig)
 }

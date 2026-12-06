@@ -96,7 +96,7 @@ func TestWithMaxFreeGap(t *testing.T) {
 
 	for _, d := range []time.Duration{0, -time.Second, maxFreeGap + 1} {
 		_, err := configure("", []Option{WithMaxFreeGap(d)})
-		require.Error(t, err, "%v", d)
+		require.ErrorIs(t, err, ErrInvalidConfig, "%v", d)
 	}
 	c, err := configure("", []Option{WithMaxFreeGap(maxFreeGap)})
 	require.NoError(t, err)

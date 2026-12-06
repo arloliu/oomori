@@ -120,6 +120,7 @@ func TestNewFailsOnAFailedFirstSample(t *testing.T) {
 	h.reads.hostErr = errRead
 	_, err := newGuard(h.seams(), "", nil)
 	require.ErrorIs(t, err, errRead)
+	require.NotErrorIs(t, err, ErrInvalidConfig, "a failed read is not a mistake in a setting")
 }
 
 func TestNewDefaultsAndMargin(t *testing.T) {

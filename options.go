@@ -246,10 +246,10 @@ func configure(env string, opts []Option) (config, error) {
 	}
 	for _, opt := range opts {
 		if opt == nil {
-			return config{}, errors.New("a nil option")
+			return config{}, invalid(errors.New("a nil option"))
 		}
 		if err := opt(&c); err != nil {
-			return config{}, err
+			return config{}, invalid(err)
 		}
 	}
 	if c.staleAge == 0 {
@@ -260,10 +260,15 @@ func configure(env string, opts []Option) (config, error) {
 		}
 	}
 	if c.staleAge < c.interval {
-		return config{}, fmt.Errorf("stale age %v is below one interval of %v", c.staleAge, c.interval)
+		return config{}, invalid(fmt.Errorf("stale age %v is below one interval of %v", c.staleAge, c.interval))
 	}
 
 	return c, nil
+}
+
+// invalid marks err as a setting that is not valid, so that errors.Is finds ErrInvalidConfig in it.
+func invalid(err error) error {
+	return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 }
 
 // envBound returns the bound that the value of the environment variable gives.
@@ -274,7 +279,7 @@ func envBound(value string) (uint64, error) {
 	}
 	bound, err := bytesize.Parse(value)
 	if err != nil {
-		return 0, fmt.Errorf("%s is not a size: %w", envLimit, err)
+		return 0, invalid(fmt.Errorf("%s is not a size: %w", envLimit, err))
 	}
 
 	return bound, nil

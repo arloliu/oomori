@@ -38,7 +38,8 @@ type terms struct {
 // Returns:
 //   - uint64: the total, in bytes
 //   - error: a file that cannot be read or understood, a cgroup that cannot be resolved,
-//     cgroup v1 with memory.use_hierarchy of 0, a value of OOMORI_MEMORY_LIMIT that is not a size from 1 to 2^60 bytes,
+//     cgroup v1 with memory.use_hierarchy of 0,
+//     ErrInvalidConfig for a value of OOMORI_MEMORY_LIMIT that is not a size from 1 to 2^60 bytes,
 //     or errors.ErrUnsupported on a platform without a reader
 func TotalMemory() (uint64, error) {
 	t, err := platformTerms(os.Getenv(envLimit))

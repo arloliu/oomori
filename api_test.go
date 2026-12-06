@@ -202,14 +202,16 @@ func TestAPIUnsupported(t *testing.T) {
 	s := newHarness(0).seams()
 	s.host = nil
 	_, err = newGuard(s, "0", nil)
-	require.Error(t, err, "a bad bound in the environment is an error there too")
+	require.ErrorIs(t, err, ErrInvalidConfig, "a bad bound in the environment is an error there too")
 	_, err = newGuard(s, "", []Option{WithSafetyMargin(1)})
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrInvalidConfig)
 }
 
 // Unlimited is the unsupported mode on any platform, with no option and no variable read.
 func TestAPIUnlimited(t *testing.T) {
 	t.Setenv(envLimit, "0")
+	_, bad := envBound("0")
+	require.ErrorIs(t, bad, ErrInvalidConfig, "the value New would refuse")
 	g := Unlimited()
 
 	assert.Equal(t, int64(math.MaxInt64), g.Available())

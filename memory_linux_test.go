@@ -239,6 +239,7 @@ func TestMemoryRefusesBadBound(t *testing.T) {
 	for _, value := range []string{"0", "-1", "lots", "1152921504606846977", "18446744073709551616", "512 Mi"} {
 		err := bothFail(t, nil, nil, value)
 		require.ErrorContains(t, err, "OOMORI_MEMORY_LIMIT", "%q", value)
+		require.ErrorIs(t, err, ErrInvalidConfig, "%q", value)
 	}
 }
 

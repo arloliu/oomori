@@ -39,7 +39,7 @@ func ExampleNew() { //nolint:testableexamples // what it prints depends on the m
 		oomori.WithInterval(500*time.Millisecond), // sample less often
 		oomori.WithSafetyMargin(0.1),              // keep back 10% of the total
 		oomori.WithLowLevel(0.2),                  // turn low earlier
-		oomori.WithMemoryLimitString("512Mi"),     // an upper bound of your own
+		oomori.WithMemoryLimitString("512Mi"),     // an upper bound, for a container
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -66,6 +66,23 @@ func ExampleTotalMemory() { //nolint:testableexamples // what it prints depends 
 }
 
 // A program that must start when New fails runs on with a guard that admits everything.
+// It stops on a setting that is wrong, which is a mistake to fix and not a machine that cannot be read.
+func ExampleNew_fallback() { //nolint:testableexamples // what it prints depends on the machine
+	g, err := oomori.New()
+	if errors.Is(err, oomori.ErrInvalidConfig) {
+		fmt.Println(err) // an option or OOMORI_MEMORY_LIMIT is not valid
+		return
+	}
+	if err != nil {
+		fmt.Printf("memory guard is off: %v\n", err)
+		g = oomori.Unlimited()
+	}
+	defer g.Close()
+
+	fmt.Println(g.Stats().State)
+}
+
+// Unlimited admits every request and reads nothing.
 // The same guard stands in for a real one in tests.
 func ExampleUnlimited() {
 	g := oomori.Unlimited()

@@ -24,7 +24,8 @@
 // a whole number of bytes, optionally with a unit, such as 536870912, 512Mi or 512MiB.
 // A unit with an i is a power of 1024 and one without is a power of 1000, without regard to case.
 // The bound never raises a limit that was read.
-// A value that is not a size from 1 to 2^60 bytes is an error from both functions; it is never ignored.
+// A value that is not a size from 1 to 2^60 bytes is an error from both functions, ErrInvalidConfig;
+// it is never ignored.
 //
 // The usage of the other cgroups under a level the process cannot see is not visible either,
 // so the available amount can be optimistic even with a bound.

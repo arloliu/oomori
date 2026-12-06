@@ -3,6 +3,7 @@ package oomori
 import (
 	"math"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,15 +57,17 @@ func TestOptionsRefused(t *testing.T) {
 		"bound of 0":             {WithMemoryLimit(0)},
 		"bound above 2^60":       {WithMemoryLimit(1<<60 + 1)},
 		"nil option":             {nil},
+		"empty bound":            {WithMemoryLimitString("")},
+		"max free gap of 0":      {WithMaxFreeGap(0)},
 		"one valid, one invalid": {WithMemoryLimit(1 << 30), WithMemoryLimitString("1.5Gi")},
 	}
 	for name, opts := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, err := configure("", opts)
-			require.Error(t, err)
+			require.ErrorIs(t, err, ErrInvalidConfig)
 			_, err = newGuard(newHarness(1000).seams(), "", opts)
-			require.Error(t, err)
+			require.ErrorIs(t, err, ErrInvalidConfig)
 		})
 	}
 }
@@ -107,7 +110,8 @@ func TestBoundStringOption(t *testing.T) {
 	assert.Zero(t, c.bound, "an empty variable and no option give no bound")
 
 	_, err = configure("0", nil)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrInvalidConfig)
+	assert.Equal(t, 1, strings.Count(err.Error(), ErrInvalidConfig.Error()), "wrapped once: %v", err)
 }
 
 func TestBoundIsTheLeastOfEvery(t *testing.T) {
@@ -156,5 +160,6 @@ func TestEnvBound(t *testing.T) {
 	for _, value := range []string{"0", "-1", "lots", "1152921504606846977", "18446744073709551616", " "} {
 		_, err = envBound(value)
 		require.ErrorContains(t, err, "OOMORI_MEMORY_LIMIT", "%q", value)
+		require.ErrorIs(t, err, ErrInvalidConfig, "%q", value)
 	}
 }
