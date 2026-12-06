@@ -1,6 +1,6 @@
 # 024 — What a user needs before v1.0.0
 
-- Status: wip
+- Status: done
 
 ## Goal
 
@@ -98,13 +98,12 @@ In scope, by the number of its gap:
   the README, the guide, the design and the rules.
   A released section of the changelog, a finished plan and a research report are not edited.
 - **The steps of a release (4, 9)**, in `.agents/rules/500-workflow.md`, in order:
-  the commit that is released and its workflow run;
   what changed since the last release, and what each kind of change owes before a release by the rules there are:
-  a parser its fuzz target, the query path its benchmarks,
-  what a sample costs its benchmarks, and the cost runs where they rise,
+  a parser its fuzz target, the query path its benchmarks, what a sample costs the cost runs,
   a rule of the guard 20 kill runs on each target kernel and the cost runs, by the specification;
   the cost runs are named by the report that last confirmed the cost;
   the changelog moved under the version and its date;
+  the commit that is released, which is that one, and its workflow run;
   an annotated tag on that commit, pushed, and read back from the remote before `make update-pkg-cache`.
   And what v1.0.0 waits for beyond those:
   the owner has read the compatibility section, and the specification's decision log has it;
@@ -203,3 +202,51 @@ Out of scope, with the gap it leaves:
 - An outside review of the plan before the work, and one of the branch after it.
 
 ## Outcome
+
+- **Built** as scoped, in the order of the steps:
+  - `ErrInvalidConfig`, with the fallback of the README, the guide and the examples returning on it,
+    and the owner's choice in the specification's decision log.
+  - The compatibility section of the guide, a row for it in the design's decisions made in review,
+    the Godoc of the three levels with the hysteresis, and the refused fraction under the option table.
+  - The environments the readings were run in and what a bound is compared with, in the guide and the README.
+  - `SECURITY.md`, and the steps of a release in `.agents/rules/500-workflow.md`,
+    with what each kind of change owes and what v1.0.0 waits for.
+  - The job `linux-arm64` of the workflow,
+    and the README, the guide, the design and the rule on pull requests in step with it.
+  - The part `controller` of `kerneltest/guest/guard.sh`, its run on 6.8,
+    and the [report](../research/2026-12-06-memory-controller-enabled-under-a-running-guard.md):
+    both views passed, and the probe printed the new level about 0.2 s after the change.
+- **Verified**:
+  - The lint and the unit tests with the race detector pass,
+    and `go vet` passes for Windows, macOS and FreeBSD.
+  - `go doc -short .` gains `ErrInvalidConfig` and nothing else.
+  - The tests hold each row of the error's table but one, which is read from the code:
+    on a platform without a reader the two functions return `errors.ErrUnsupported`, and no test on Linux reaches that.
+  - The benchmarks of the query path allocate nothing, and a sample makes 17 allocations, as before.
+  - Every job of the workflow passed on `3a983c8`, `linux-arm64` among them, which was its first run;
+    the commits after it change tests, the guest script and documents.
+  - The steps of a release were read against the five releases of the verification.
+  - Two outside reviews of the plan, and one of the branch, by another model.
+    The first of the plan found that the second view of the controller could not show the rule
+    for a level taken for the real root, which left the scope;
+    the second, that the Godoc of the levels did not hold through the hysteresis.
+    The one of the branch found three things, each corrected:
+    the guide said too much of a bound under the usage of its cgroup,
+    the tests left rows of the error's table open,
+    and the steps of a release asked for the workflow run of a commit they made later.
+- **Left to the owner**, and held by the steps of a release for v1.0.0:
+  - Private reporting of vulnerabilities is off on the repository, so gap 8 is open until it is enabled:
+    `SECURITY.md` points a reporter at it.
+  - The compatibility section is the author's, and the specification's decision log has no line for it yet.
+  - The first consumer has not run a release under its own load.
+- **Differs from the plan**:
+  - The plan was rewritten once on its first review, after its first commit; the scope above is the rewritten one.
+  - The research report was corrected before the branch was merged, on the review of the branch:
+    it had the probe's clock starting before `READY`, and read the second sample out of a probe that sees no samples.
+    The part of the guest script was reworked on the same review and run again; the report names that commit.
+  - The row on what a sample costs, in the steps of a release, asks for the cost runs:
+    a first form asked for them only where the benchmarks of a sample rise, which the specification does not allow.
+- **Not checked**:
+  - The job on arm64 runs the unit tests; no guest of the kernel tests is arm64.
+  - The controller was run by root on the node of one guest, not in a container an engine made,
+    and a controller taken away again was not run.

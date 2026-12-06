@@ -436,8 +436,9 @@ The room under a bound is the bound less a usage, and that usage is not the memo
 - where no level gives one, as on Windows and macOS, the used memory of the whole machine.
 
 In a container the first is the program and little else.
-In a login session, or in a service that shares its cgroup, a bound under what that cgroup already uses leaves no room:
-the level reads critical and every request above 0 is refused.
+In a login session, or in a service that shares its cgroup, a bound under what that cgroup already uses has no room under it.
+The guard can then admit only into free heap that the Go runtime holds under a `GOMEMLIMIT`,
+and with none the level reads critical and every request above 0 is refused.
 
 **The bound corrects the total, and nothing else.**
 The usage of the other cgroups under a level the process cannot see stays invisible,

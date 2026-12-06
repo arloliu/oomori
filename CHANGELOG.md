@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A job of the workflow runs the unit tests there with the race detector;
   the runs on the target kernels stay on amd64.
 - **A memory controller enabled while the guard runs was run on a real kernel**, Linux 6.8:
-  the guard read the new level and its limit two intervals after the change,
+  the guard read the new level and its limit about 0.2 s after the change, at an interval of 100 ms,
   from the host's mount and from inside a cgroup namespace.
   It was tested on fixture trees only.
 - **The documents say more of what to expect:**

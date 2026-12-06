@@ -302,7 +302,7 @@ It opens the directory and asks the kernel which mount the directory is on.
    A level taken for the real root is looked at again as well: every read tries its `memory.max`.
    The root of a cgroup namespace reads like the real root while its controller is switched off and on again,
    and would otherwise stay out of the readings.
-   The first was followed on 6.8 two intervals after the change,
+   The first was followed on 6.8 about 0.2 s after the change, at an interval of 100 ms,
    from the host's mount and from the root of a cgroup namespace
    ([measured](research/2026-12-06-memory-controller-enabled-under-a-running-guard.md)).
    The second is tested on a fixture tree and unverified on a real kernel:

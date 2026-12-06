@@ -51,7 +51,8 @@ func both(t *testing.T, src cgroup.Source, host hostmem.Reader, limit string) (t
 }
 
 // bothFail checks that the two functions return an error for one fixture, of one kind:
-// both a mistake in a setting or neither. It returns that of the first.
+// both a mistake in a setting or neither.
+// It returns that of the first.
 func bothFail(t *testing.T, src cgroup.Source, host hostmem.Reader, limit string) error {
 	t.Helper()
 
