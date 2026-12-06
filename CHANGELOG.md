@@ -53,9 +53,8 @@ The guard is a hint, not a defence: it lowers the chance of a kill and does not 
   A guard whose samples fail for the stale age rejects with `ErrStale`, or admits under `StaleAdmit`;
   `WithStaleAge` and `WithStalePolicy` set the two.
 - **The errors of a request:** `ErrInsufficientMemory`, `ErrInvalidSize`, `ErrStale` and `ErrClosed`.
-- **`WithInterval`, `WithSafetyMargin` and `WithLargeThreshold`**
-  set the sampling interval, the part of the total that is never admitted,
-  and the size from which `Reserve` first waits for a fresh sample.
+- **`WithInterval`, `WithSafetyMargin` and `WithLargeThreshold`** set the sampling interval,
+  the part of the total that is never admitted, and the size from which `Reserve` first waits for a fresh sample.
 - **Platforms.**
   Linux reads the machine and the cgroup levels.
   macOS reads the machine through `sysctl`, and Windows through `GlobalMemoryStatusEx`;
