@@ -60,7 +60,7 @@ In this order:
    | a rule of the guard: what it admits, when it samples, when it returns memory | 20 kill runs on each target kernel, and the cost runs (`docs/spec.md`, acceptance 1 and 4) |
 
    The cost runs are the fixed set the decision of 2026-12-04 in `docs/spec.md` asks for after a change:
-   the cells of the report that last confirmed the cost, today `docs/research/2026-12-04-one-gap-with-a-ceiling.md`,
+   the cells of the report that last confirmed the cost, today `docs/research/2026-12-07-runs-owed-before-v1.md`,
    read against the control that waits as a refused caller does.
    What the owner accepted in the decision log of `docs/spec.md` is not run again to clear it.
 2. **The version**, by the compatibility section of `docs/guide.md`:

@@ -603,6 +603,8 @@ and the design has the others:
   and then at a wait that doubles to 2 minutes.
 - **Held at the margin**, where nearly every collection helps,
   each guard collects once in 30 seconds once its wait has grown.
+  With 10 processes in one container the wait of one of them did not grow, in three runs of four:
+  it collected 25 to 40 times in 5 minutes, where the others collected 10 to 12 times.
 - **A caller that asks again 10 ms after each refusal spends more than the guards do.**
   Shed on a refusal; do not spin on it.
 

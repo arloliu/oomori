@@ -1142,7 +1142,9 @@ and 26 s while the buffers are held so that no call can help
 ([measured](research/2026-11-29-calls-to-return-memory.md)).
 Under the rule above a process held at the margin went up to 28.5 s without an admission,
 and a waiter that follows others waited 30.1 s
-([measured](research/2026-12-04-one-gap-with-a-ceiling.md)).
+([measured](research/2026-12-04-one-gap-with-a-ceiling.md));
+in the runs before v1.0.0 one process of ten went 36.9 s
+([measured](research/2026-12-07-runs-owed-before-v1.md)).
 
 oomori only reads `GOMEMLIMIT`.
 The caller sets it through `memlimit`.
@@ -1464,6 +1466,9 @@ a recommendation is not a decision.
     - A process held at the margin calls once in 30 s once its gap has grown:
       11 to 14 times in 300 s with 3 processes and 10 to 20 with 10, where it called once in 1.4 to 1.9 s.
       No process was killed.
+      In the runs before v1.0.0 the gap of one process of ten did not grow to the ceiling, in three runs of four:
+      it made 25 to 40 calls in 300 s
+      ([report](research/2026-12-07-runs-owed-before-v1.md)).
     - Against the same processes without a guard the guards still cost 4.4% of the limit with 3 processes
       and 16.4% to 16.7% with 10;
       more than half of that is the probe's callers,
