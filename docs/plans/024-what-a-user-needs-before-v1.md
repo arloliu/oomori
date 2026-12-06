@@ -1,6 +1,6 @@
 # 024 — What a user needs before v1.0.0
 
-- Status: done
+- Status: wip
 
 ## Goal
 
@@ -214,7 +214,7 @@ Out of scope, with the gap it leaves:
   - The job `linux-arm64` of the workflow,
     and the README, the guide, the design and the rule on pull requests in step with it.
   - The part `controller` of `kerneltest/guest/guard.sh`, its run on 6.8,
-    and the [report](../research/2026-12-06-memory-controller-enabled-under-a-running-guard.md):
+    and the [report](../research/2026-12-06-memory-controller-enabled-run-again.md):
     both views passed, and the probe printed the new level about 0.2 s after the change.
 - **Verified**:
   - The lint and the unit tests with the race detector pass,
@@ -241,9 +241,10 @@ Out of scope, with the gap it leaves:
   - The first consumer has not run a release under its own load.
 - **Differs from the plan**:
   - The plan was rewritten once on its first review, after its first commit; the scope above is the rewritten one.
-  - The research report was corrected before the branch was merged, on the review of the branch:
-    it had the probe's clock starting before `READY`, and read the second sample out of a probe that sees no samples.
-    The part of the guest script was reworked on the same review and run again; the report names that commit.
+  - Two research reports where the plan has one.
+    The [first](../research/2026-12-06-memory-controller-enabled-under-a-running-guard.md) had the probe's clock starting before `READY`,
+    and read the second sample out of a probe that sees no samples.
+    The part of the guest script was reworked on the review of the branch and run again, and the second report supersedes the first.
   - The row on what a sample costs, in the steps of a release, asks for the cost runs:
     a first form asked for them only where the benchmarks of a sample rise, which the specification does not allow.
 - **Not checked**:

@@ -257,6 +257,16 @@ func TestMemoryErrors(t *testing.T) {
 		require.NotErrorIs(t, bothFail(t, tr, machine, ""), ErrInvalidConfig)
 	})
 
+	t.Run("a file of a level cannot be understood", func(t *testing.T) {
+		t.Parallel()
+
+		for _, file := range []string{"memory.current", "memory.max", "memory.stat"} {
+			tr := v2Levels(t, "max", "209715200", "536870912", "104857600")
+			tr.File("/cg/a/"+file, "lots of it\n")
+			require.NotErrorIs(t, bothFail(t, tr, machine, ""), ErrInvalidConfig, file)
+		}
+	})
+
 	t.Run("memory.use_hierarchy of 0", func(t *testing.T) {
 		t.Parallel()
 

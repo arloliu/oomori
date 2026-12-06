@@ -304,7 +304,7 @@ It opens the directory and asks the kernel which mount the directory is on.
    and would otherwise stay out of the readings.
    The first was followed on 6.8 about 0.2 s after the change, at an interval of 100 ms,
    from the host's mount and from the root of a cgroup namespace
-   ([measured](research/2026-12-06-memory-controller-enabled-under-a-running-guard.md)).
+   ([measured](research/2026-12-06-memory-controller-enabled-run-again.md)).
    The second is tested on a fixture tree and unverified on a real kernel:
    a level other than the real root lists `memory` and has no `memory.max` only between two steps of a resolution.
    Otherwise the level's `memory.max`, `memory.current` and `memory.stat` must be readable, with one exception:
