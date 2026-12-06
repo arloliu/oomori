@@ -549,7 +549,7 @@ Worth a metric or an alert:
 ## What it costs
 
 A query is one or two atomic loads.
-A sample reads a few small files; one sample of three levels allocates about 2 KiB.
+A sample reads a few small files; one sample of three levels allocates about 0.5 KiB.
 
 Measured on the two target kernels, as a share of the CPU limit of the container;
 the first two rows are from the [report on the sampler under a CPU quota](research/2026-11-29-sampler-under-cpu-quota.md),

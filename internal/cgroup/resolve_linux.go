@@ -86,6 +86,16 @@ type Resolution struct {
 	Levels []Level
 }
 
+// file is the descriptor of a file that a sample opens, reads to its end and closes.
+// An os.File costs each such file a call to fcntl, two allocations and a finalizer,
+// and a file of /proc a try at the poller; a sample opens eleven files for three levels.
+//
+// shortcut: as an io.Reader it allocates nothing only while the descriptor is under 256, the numbers the runtime keeps boxed,
+// and 8 bytes for each file above that; keep a reader in the level if a process with that many open files is found to matter.
+type file int
+
+var _ io.ReadCloser = file(0)
+
 type procSource struct{}
 
 var _ Source = procSource{}
@@ -189,6 +199,20 @@ func Resolve(src Source) (*Resolution, error) {
 	}
 
 	return res, nil
+}
+
+// OpenFile opens the file at path for one read, without the cost of an os.File; see file.
+//
+// Returns:
+//   - io.ReadCloser: the open file; the caller closes it
+//   - error: a failed open
+func OpenFile(path string) (io.ReadCloser, error) {
+	f, err := openRead(atCWD, path, syscall.O_RDONLY|syscall.O_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+
+	return f, nil
 }
 
 func readProcCgroup(src Source) (ProcCgroup, error) {
@@ -421,18 +445,28 @@ func checkFile(src Source, dir *os.File, id int, name string) (*os.File, int, er
 	return f, fileOnMount, nil
 }
 
-// openAt opens name relative to the directory at.
+// openAt opens name relative to the directory at, as a file that is kept or asked for its mount.
 func openAt(at int, name string, flags int) (*os.File, error) {
+	f, err := openRead(at, name, flags)
+	if err != nil {
+		return nil, err
+	}
+
+	return os.NewFile(uintptr(f), name), nil
+}
+
+// openRead opens name relative to the directory at, for one read.
+func openRead(at int, name string, flags int) (file, error) {
 	for {
 		fd, err := syscall.Openat(at, name, flags, 0)
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("open %s: %w", name, err)
+			return -1, fmt.Errorf("open %s: %w", name, err)
 		}
 
-		return os.NewFile(uintptr(fd), name), nil
+		return file(fd), nil
 	}
 }
 
@@ -454,9 +488,32 @@ func (r *Resolution) Close() error {
 	return err
 }
 
+// Read implements io.Reader.
+func (f file) Read(p []byte) (int, error) {
+	for {
+		n, err := syscall.Read(int(f), p)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if n == 0 && len(p) > 0 {
+			return 0, io.EOF
+		}
+
+		return n, nil
+	}
+}
+
+// Close implements io.Closer.
+func (f file) Close() error {
+	return syscall.Close(int(f))
+}
+
 // ProcCgroup opens /proc/self/cgroup.
 func (procSource) ProcCgroup() (io.ReadCloser, error) {
-	return os.Open("/proc/self/cgroup")
+	return OpenFile("/proc/self/cgroup")
 }
 
 // Mountinfo opens /proc/self/mountinfo.

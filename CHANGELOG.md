@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A sample costs less.**
+  It reads its files by the bare descriptor, with 45 system calls for three cgroup levels where it made 63,
+  and allocates about 0.5 KiB where it allocated 2 KiB.
+  `Level` is no longer slowed by reservations made on other processors.
 - **The Windows reader runs at every change.**
   A job of the workflow runs the tests on Windows, amd64,
   and compares `GlobalMemoryStatusEx` with what the system's management interface reports.

@@ -133,3 +133,38 @@ func BenchmarkSampleLiveCold(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkLevelBesideReservations measures Level, which loads one value that only the sampler writes,
+// while other goroutines reserve and release without a pause.
+// It shows whether what those goroutines write shares a cache line with what Level reads.
+func BenchmarkLevelBesideReservations(b *testing.B) {
+	for _, writers := range []int{0, 1, 4, 16} {
+		b.Run(fmt.Sprintf("writers=%d", writers), func(b *testing.B) {
+			g := benchGuard(b, 1<<60)
+			stop := make(chan struct{})
+			var wg sync.WaitGroup
+			for range writers {
+				wg.Go(func() {
+					for {
+						select {
+						case <-stop:
+							return
+						default:
+						}
+						for range 1000 {
+							if r, err := g.TryReserve(1); err == nil {
+								r.Release()
+							}
+						}
+					}
+				})
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = g.Level()
+			}
+			close(stop)
+			wg.Wait()
+		})
+	}
+}

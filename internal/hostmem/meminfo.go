@@ -48,8 +48,16 @@ func parseMeminfo(r io.Reader) (meminfo, error) {
 			if found[i] {
 				return fmt.Errorf("%s is there twice", key)
 			}
-			f := bytes.Fields(rest)
-			if len(f) != 2 || string(f[1]) != "kB" {
+			// The fields are counted without a slice of them, which a sample would allocate twice.
+			var f [2][]byte
+			n := 0
+			for field := range bytes.FieldsSeq(rest) {
+				if n < len(f) {
+					f[n] = field
+				}
+				n++
+			}
+			if n != 2 || string(f[1]) != "kB" {
 				return fmt.Errorf("line %q is not a number of kB", line)
 			}
 			v, err := strconv.ParseUint(string(f[0]), 10, 64)

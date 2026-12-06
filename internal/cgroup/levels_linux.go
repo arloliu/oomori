@@ -95,12 +95,11 @@ func (c *Levels) Read() ([]Reading, bool, error) {
 
 // Commit implements LevelReader.
 func (c *Levels) Commit() {
-	if c.candidate != nil {
-		c.installed, c.candidate = c.candidate, nil
-	}
-	if c.installed == nil {
+	// Without a candidate the sample read through what is installed, whose baseline is already there.
+	if c.candidate == nil {
 		return
 	}
+	c.installed, c.candidate = c.candidate, nil
 	b := &baseline{version: c.installed.Version, path: c.installed.Path}
 	for _, lv := range c.installed.Levels {
 		b.levels = append(b.levels, lv.Path)

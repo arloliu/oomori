@@ -46,6 +46,10 @@ var (
 	errCancelled = errors.New("oomori: the wait was cancelled")
 )
 
+// linePad keeps the fields on its two sides on different cache lines:
+// 128 bytes is the line of arm64 as the Go runtime pads for it, and two lines of amd64.
+type linePad [128]byte
+
 // State is the state of a guard; see the State constants.
 type State int32
 
@@ -81,11 +85,8 @@ type Guard struct {
 	pending atomic.Int64
 	// budget is the budget of the last published sample.
 	// Only the sampler writes it.
-	budget atomic.Int64
-	state  atomic.Int32
-	// level is the pressure level of the last published sample.
-	// Only the sampler writes it.
-	level      atomic.Int32
+	budget     atomic.Int64
+	state      atomic.Int32
 	rejections atomic.Uint64
 	// freeCalls counts the calls to return memory that ended, and freeHelped those that helped.
 	freeCalls  atomic.Uint64
@@ -94,6 +95,15 @@ type Guard struct {
 	queued atomic.Int32
 	// inFlight is what the running sample took from pending, until it is published or given back.
 	inFlight atomic.Int64
+
+	// The atomic values above share a cache line or two with the available amount, which every reservation writes.
+	// A query that loads the available amount needs that line whatever is beside it.
+	// Level does not: the pad keeps what it loads off that line, wherever the allocator puts the guard,
+	// so reservations on other processors do not slow it.
+	_ linePad
+	// level is the pressure level of the last published sample.
+	// Only the sampler writes it.
+	level atomic.Int32
 
 	cfg   config
 	seams seams
@@ -111,7 +121,7 @@ type Guard struct {
 	// covered is how many calls to return memory had ended when the last published sample began:
 	// a Reclaim that waited for one of them has its sample.
 	covered uint64
-	// wake is closed and replaced to wake every caller that waits for a fresh sample.
+	// wake is closed to wake every caller that waits for a fresh sample, and nil while none waits; see wakeChan.
 	wake chan struct{}
 	// queue is the line of the calls to Reserve that wait for room, the first in front.
 	queue []*waiter
@@ -212,7 +222,7 @@ func newGuard(s seams, env string, opts []Option) (*Guard, error) {
 	}
 	g := &Guard{
 		cfg: cfg, seams: s,
-		wake: make(chan struct{}), request: make(chan struct{}, 1), freeReq: make(chan struct{}, 1), stop: make(chan struct{}),
+		request: make(chan struct{}, 1), freeReq: make(chan struct{}, 1), stop: make(chan struct{}),
 	}
 	if s.host == nil {
 		g.state.Store(int32(StateUnsupported))
@@ -463,7 +473,7 @@ func (g *Guard) waitFresh(cancel <-chan struct{}) error {
 		if s := State(g.state.Load()); s == StateStale || s == StateClosed {
 			return nil
 		}
-		wake := g.wake
+		wake := g.wakeChan()
 		g.mu.Unlock()
 		select {
 		case <-wake:
@@ -478,8 +488,20 @@ func (g *Guard) waitFresh(cancel <-chan struct{}) error {
 	return nil
 }
 
+// wakeChan returns the channel that the next wakeAll closes; the caller holds mu.
+// It is made for the first caller that waits, so a sample that nobody waits for allocates none.
+func (g *Guard) wakeChan() <-chan struct{} {
+	if g.wake == nil {
+		g.wake = make(chan struct{})
+	}
+
+	return g.wake
+}
+
 // wakeAll wakes every waiter; the caller holds mu.
 func (g *Guard) wakeAll() {
-	close(g.wake)
-	g.wake = make(chan struct{})
+	if g.wake != nil {
+		close(g.wake)
+		g.wake = nil
+	}
 }

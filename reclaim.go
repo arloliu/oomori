@@ -97,7 +97,7 @@ func (g *Guard) waitCollected(ctx context.Context, want uint64) error {
 		if err := g.reclaimable(); err != nil {
 			return err
 		}
-		wake := g.wake
+		wake := g.wakeChan()
 		g.mu.Unlock()
 		select {
 		case <-wake:

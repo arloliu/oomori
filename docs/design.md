@@ -1416,8 +1416,13 @@ a recommendation is not a decision.
 18. **What a sample allocates.**
     Settled ([measured](research/2026-12-03-what-a-sample-allocates.md)):
     a sample reads each file into a buffer that is used again and parses the bytes.
-    One sample of three levels allocates about 2 KiB in 45 allocations, where it allocated 25 KiB in 98
-    (measured on a workstation, by a benchmark); most of what is left is the opening of the files.
+    One sample of three levels then allocated about 2 KiB in 45 allocations, where it allocated 25 KiB in 98
+    (measured on a workstation, by a benchmark); most of what was left was the opening of the files.
+    Read by the bare descriptor and not through an `os.File`,
+    with the baseline of the levels and the channel that wakes waiting callers made only when they are needed,
+    it allocates about 0.5 KiB in 17 allocations and makes 45 system calls, where it made 63
+    ([measured](research/2026-12-06-sample-system-calls-and-guard-layout.md) on a workstation);
+    12 of the 17 are the names of the files, which the open copies.
     The look at a level taken for the real root adds one allocation of 16 bytes, where the process sees that level.
     At an interval of 100 ms the earlier figure was a hundredth of 1 GiB in about 42 s,
     and a guard with less available than that garbage called `debug.FreeOSMemory` to return it:

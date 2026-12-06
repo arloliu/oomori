@@ -217,6 +217,6 @@ func (lv *Level) hierarchical() error {
 }
 
 // open opens one file of the level, relative to its kept directory.
-func (lv *Level) open(name string) (*os.File, error) {
-	return openAt(int(lv.dir.Fd()), name, fileFlags)
+func (lv *Level) open(name string) (file, error) {
+	return openRead(int(lv.dir.Fd()), name, fileFlags)
 }

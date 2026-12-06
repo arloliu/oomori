@@ -2,6 +2,7 @@ package cgroup
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -624,4 +625,28 @@ func TestProcMountID(t *testing.T) {
 func rm(t *testing.T, tr *cgrouptest.Tree, p string) {
 	t.Helper()
 	require.NoError(t, os.Remove(tr.Path(p)))
+}
+
+func TestOpenFileReadsToTheEnd(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "value")
+	require.NoError(t, os.WriteFile(path, []byte("4096\n"), 0o600))
+
+	f, err := OpenFile(path)
+	require.NoError(t, err)
+	n, err := ParseNumber(f)
+	require.NoError(t, err)
+	require.Equal(t, uint64(4096), n)
+	require.NoError(t, f.Close())
+
+	// A read that fails is an error, and is not taken for the end of the file.
+	f, err = OpenFile(t.TempDir())
+	require.NoError(t, err)
+	_, err = ParseNumber(f)
+	require.ErrorIs(t, err, syscall.EISDIR)
+	require.NoError(t, f.Close())
+
+	f, err = OpenFile(filepath.Join(t.TempDir(), "absent"))
+	require.ErrorIs(t, err, syscall.ENOENT)
+	require.Nil(t, f)
 }
