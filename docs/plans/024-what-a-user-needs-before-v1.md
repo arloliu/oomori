@@ -227,8 +227,8 @@ Out of scope, with the gap it leaves:
     the commits after it change tests, the guest script and documents.
   - The steps of a release were read against the five releases of the verification.
   - Two outside reviews of the plan, and one of the branch, by another model.
-    The first of the plan found that the second view of the controller could not show the rule
-    for a level taken for the real root, which left the scope;
+    The first of the plan found that the second view of the controller could not show the rule for a level taken for the real root,
+    which left the scope;
     the second, that the Godoc of the levels did not hold through the hysteresis.
     The one of the branch found three things, each corrected:
     the guide said too much of a bound under the usage of its cgroup,
