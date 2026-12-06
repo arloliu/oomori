@@ -1,0 +1,2 @@
+# Fixtures are copies of kernel files, byte for byte: no line-ending conversion on checkout, as Windows does by default.
+**/testdata/** -text
