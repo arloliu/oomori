@@ -51,6 +51,7 @@ make test    # all packages, -short, -race
 make bench   # every benchmark
 make ci      # check + test
 make plans   # every plan with its status
+make update-pkg-cache  # after a release: the proxy fetches the newest v* tag
 ```
 
 Run `make` with no target for the help list.

@@ -8,16 +8,19 @@ endif
 
 TEST_TIMEOUT := 5m
 GOLANGCI     ?= golangci-lint
+MODULE       := github.com/arloliu/oomori
+# The newest release tag; the exp/ tags of measured builds are not releases.
+LATEST_TAG   := $(shell git tag -l 'v*' --sort=-v:refname | head -n 1)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help lint fmt vet check test bench ci plans
+.PHONY: help lint fmt vet check test bench ci plans update-pkg-cache
 
 ##@ General
 
 help: ## Print this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m [VAR=value ...]\n"} \
-		/^[a-zA-Z0-9_.-]+:.*?##/ { printf "  \033[36m%-8s\033[0m %s\n", $$1, $$2 } \
+		/^[a-zA-Z0-9_.-]+:.*?##/ { printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2 } \
 		/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 
 ##@ Lint
@@ -49,3 +52,10 @@ ci: check test ## Run check + test
 
 plans: ## List every plan with its status
 	@grep -H '^- Status:' docs/plans/*.md
+
+##@ Release
+
+update-pkg-cache: ## Ask the Go module proxy for the newest release tag, so that pkg.go.dev lists it
+	@test -n "$(LATEST_TAG)" || { echo "no release tag"; exit 1; }
+	@echo "Fetching $(MODULE)@$(LATEST_TAG) through proxy.golang.org"
+	@curl -sSf "https://proxy.golang.org/$(MODULE)/@v/$(LATEST_TAG).info" && echo
