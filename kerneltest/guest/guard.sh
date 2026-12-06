@@ -3,7 +3,8 @@
 # Each run is a transient systemd scope with a memory limit, so the guard reads a cgroup with a limit,
 # on cgroup v1 and v2 alike.
 #
-# Usage: guard.sh [cost] [burst] [stall] [degraded] [unhelpful] [deep] [rename] [quota]; with no argument, the first four.
+# Usage: guard.sh [cost] [burst] [stall] [degraded] [unhelpful] [deep] [rename] [controller] [quota];
+#        with no argument, the first four.
 #
 # cost      the processor time of a guard alone, at 100 ms and 250 ms, beside a control without a guard
 # burst     reservations of 1, 16 and 64 MiB in 4 and 16 goroutines, at both intervals, 15 s each
@@ -13,6 +14,8 @@
 # deep      five cgroup levels, the tightest in the middle: the cost and an hour's load cut to 5 minutes
 # rename    the guard's own cgroup replaced under the same path while it runs:
 #           renamed away on cgroup v1, removed and made again on cgroup v2, and the process moved into the new one
+# controller a cgroup v2 level that gains the memory controller and a limit while the guard runs in it:
+#           seen from the host's mount, and from the root of a cgroup namespace on a mount of its own
 # quota     1, 6 and 10 guards in one scope held to 30% of a processor, the quota Kubernetes sets for a limit of 300m:
 #           their processor time and the throttling at 100 ms and 500 ms, their freshness with the quota kept busy,
 #           and how long debug.FreeOSMemory takes there over a live heap of bytes and of pointers
@@ -142,6 +145,60 @@ rename() {
 	sudo rmdir "$cg" 2>/dev/null || true
 }
 
+# controller: the parent has 384 MiB and passes no controller down, so the process's own level starts without memory files;
+# the limit that level then gets is 320 MiB, so the total the guard reads tells the two apart.
+# In the second run the process is at the root of a cgroup namespace, on a cgroup mount of its own:
+# its level reads like the real root until the files exist, and the parent is not visible.
+controller() {
+	if [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+		echo "cgroup v1: a level has no controller to enable"
+		return
+	fi
+	local top=/sys/fs/cgroup/oomori-controller out=$dir/controller-watch.txt view start ready change
+	# The time since boot in ms: the clock of date is set by the guest's time service while a run goes on.
+	now() { awk '{ printf "%d", $1 * 1000 }' /proc/uptime; }
+	tidy() {
+		echo -memory | sudo tee "$top/cgroup.subtree_control" >/dev/null 2>&1 || true
+		sudo rmdir "$top/leaf" "$top" 2>/dev/null || true
+	}
+	for view in host namespace; do
+		echo "-- controller view=$view"
+		sudo mkdir -p "$top/leaf"
+		echo 402653184 | sudo tee "$top/memory.max" >/dev/null
+		echo "before: the parent passes down '$(cat "$top/cgroup.subtree_control")'," \
+			"and the leaf has $(find "$top/leaf" -name memory.max | wc -l) memory.max"
+		start="exec $probe -mode watch -duration 10s"
+		if [ "$view" = namespace ]; then
+			# As a container engine does it: the mount of the host goes, and the namespace's own takes its place.
+			start="exec unshare --cgroup --mount sh -c 'umount -l /sys/fs/cgroup && mount -t cgroup2 none /sys/fs/cgroup &&
+				grep cgroup2 /proc/self/mountinfo && cat /proc/self/cgroup && $start'"
+		fi
+		# shellcheck disable=SC2024 # the file is the user's, beside the script
+		sudo sh -c "echo \$\$ >$top/leaf/cgroup.procs && $start" >"$out" 2>&1 &
+		for _ in $(seq 100); do
+			if grep -q READY "$out" 2>/dev/null; then break; fi
+			sleep 0.05
+		done
+		if ! grep -q READY "$out"; then
+			echo "the probe did not start:"
+			cat "$out"
+			wait
+			tidy
+			continue
+		fi
+		ready=$(now)
+		sleep 3
+		change=$(now)
+		echo +memory | sudo tee "$top/cgroup.subtree_control" >/dev/null
+		echo 335544320 | sudo tee "$top/leaf/memory.max" >/dev/null
+		# READY is looked for every 50 ms, so the probe's own clock is up to that much ahead of this one.
+		echo "changed $((change - ready)) ms after READY was seen, in $(($(now) - change)) ms"
+		wait
+		cat "$out"
+		tidy
+	done
+}
+
 # inquota N SPIN ARGS...: N probes with ARGS in one scope held to 30% of a processor,
 # with SPIN 1 beside a loop that keeps the quota busy; prints what each probe prints, then the scope's cpu.stat.
 inquota() {
@@ -201,7 +258,7 @@ parts=("$@")
 [ ${#parts[@]} -gt 0 ] || parts=(cost burst stall degraded)
 for p in "${parts[@]}"; do
 	case $p in
-	cost | burst | stall | degraded | unhelpful | deep | rename | quota) ;;
+	cost | burst | stall | degraded | unhelpful | deep | rename | controller | quota) ;;
 	*) echo "unknown part $p" >&2; exit 2 ;;
 	esac
 	echo "== $p"
