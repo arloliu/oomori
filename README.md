@@ -53,6 +53,7 @@ if !g.CanAllocate(int64(len(msg))) {
 - **Any container environment.**
   A host, a systemd service, Docker, Podman or Kubernetes.
   Where a limit cannot be seen from inside the container, `OOMORI_MEMORY_LIMIT` supplies it.
+  The [guide](docs/guide.md#containers-and-kubernetes) names the environments it was run in, and those it was not.
 - **Safe when it cannot read.**
   A failed read is never taken as "no limit", and a guard that cannot sample says so.
 - **No dependencies.**
@@ -175,10 +176,14 @@ A value that is not a size is an error, never ignored.
 
 `New` fails where it cannot read the memory safely, such as cgroup v1 with `memory.use_hierarchy` of 0.
 `Unlimited` returns a guard that admits every request and reads nothing; it also stands in for a guard in tests.
+A setting that is wrong, an option or `OOMORI_MEMORY_LIMIT`, fails with `ErrInvalidConfig`: stop on that one.
 For a test that needs a refusal, the [guide](docs/guide.md#test-what-your-program-does-on-a-refusal) shows a guard of your own.
 
 ```go
 g, err := oomori.New()
+if errors.Is(err, oomori.ErrInvalidConfig) {
+    return err // a mistake to fix, not a machine that cannot be read
+}
 if err != nil {
     log.Printf("memory guard is off: %v", err)
     g = oomori.Unlimited()
@@ -193,7 +198,7 @@ g, err := oomori.New(
     oomori.WithInterval(500*time.Millisecond), // sample less often
     oomori.WithSafetyMargin(0.1),              // keep back 10% of the total
     oomori.WithLowLevel(0.2),                  // turn low earlier
-    oomori.WithMemoryLimitString("512Mi"),     // an upper bound of your own
+    oomori.WithMemoryLimitString("512Mi"),     // an upper bound, for a container
 )
 ```
 
@@ -203,7 +208,7 @@ g, err := oomori.New(
 | `WithSafetyMargin` | 0.2 | the part of the total that is never admitted |
 | `WithLowLevel` | 0.1 | the budget under which the level is low, as a part of the total |
 | `WithLevelHysteresis` | 0.02 | how far the budget must rise before a level is left |
-| `WithMemoryLimit`, `WithMemoryLimitString` | none | an upper bound, beside `OOMORI_MEMORY_LIMIT` |
+| `WithMemoryLimit`, `WithMemoryLimitString` | none | an upper bound for a container, beside `OOMORI_MEMORY_LIMIT` |
 | `WithStaleAge` | 10 intervals | how long without a sample before the guard is stale |
 | `WithStalePolicy` | `StaleReject` | whether a stale guard rejects or admits |
 | `WithMaxFreeGap` | 30 s | the most the gap between the guard's own collections grows to |
@@ -222,7 +227,7 @@ log.Printf("state=%s level=%s available=%d of %d, tightest=%s, rejections=%d",
 
 | Platform | What is read | How it is verified |
 |---|---|---|
-| Linux | the machine and every cgroup level the process can see, v1 and v2 | unit tests, and runs on kernels 5.4 and 6.8 |
+| Linux | the machine and every cgroup level the process can see, v1 and v2 | the tests run at every change, on amd64 and arm64; runs on kernels 5.4 and 6.8, on amd64 |
 | macOS | the machine only, through `sysctl` | the tests run on macOS at every change |
 | Windows | the machine only, through `GlobalMemoryStatusEx` | the tests run on Windows at every change, on amd64 |
 | other | nothing | the guard admits every request and reports `StateUnsupported` |
@@ -245,6 +250,10 @@ log.Printf("state=%s level=%s available=%d of %d, tightest=%s, rejections=%d",
   and no setting of the guard covers requests in flight that add up to more than the margin.
   The [guide](docs/guide.md#several-processes-in-one-container) says how to size them.
 - **Not counted:** `memory.high`, which is not a limit, and swap, which is not available memory.
+- **A bound is compared with the usage of the whole cgroup of the process**, not of the process alone.
+  It is for a container; the [guide](docs/guide.md#a-limit-the-process-cannot-see) says what it reads elsewhere.
+- **Before v1.0.0 a minor release can change the API.**
+  The [guide](docs/guide.md#compatibility) says what a release keeps from v1.0.0 on.
 
 ## Documentation
 

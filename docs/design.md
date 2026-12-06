@@ -302,7 +302,11 @@ It opens the directory and asks the kernel which mount the directory is on.
    A level taken for the real root is looked at again as well: every read tries its `memory.max`.
    The root of a cgroup namespace reads like the real root while its controller is switched off and on again,
    and would otherwise stay out of the readings.
-   Both are tested on a fixture tree and unverified on a real kernel.
+   The first was followed on 6.8 two intervals after the change,
+   from the host's mount and from the root of a cgroup namespace
+   ([measured](research/2026-12-06-memory-controller-enabled-under-a-running-guard.md)).
+   The second is tested on a fixture tree and unverified on a real kernel:
+   a level other than the real root lists `memory` and has no `memory.max` only between two steps of a resolution.
    Otherwise the level's `memory.max`, `memory.current` and `memory.stat` must be readable, with one exception:
    at the mount point of a mount whose root field is `/`, when `memory.max` and `memory.current` both do not exist,
    the level is the real root of the hierarchy and is skipped (measured on 6.8 and 6.17).
@@ -1185,6 +1189,7 @@ so the guard logic of both platforms is tested on Linux with a fake reader.
 
 The read parts of Windows and macOS run with the tests of every change,
 each on one version of its system: Windows on amd64 only, macOS on arm64 only.
+On Linux the unit tests run with every change on amd64 and on arm64; the guests of the kernel tests are amd64.
 
 ## API
 
@@ -1513,8 +1518,9 @@ These choices were made there; each is the owner's to overturn.
 | Decision | Alternative |
 |---|---|
 | A caller releases once the memory was written: straight after a buffer is filled, or when its work is done; the guard keeps the amount held until a sample has seen it. The owner has seen this and named the filled buffer as the usual case. | Release straight after allocating, which leaves unwritten memory in no account. |
-| `New` returns an error; a `Reservation` is a value type; four named errors. The owner made `Guard` a struct as well on 2026-12-05. | The interface types of the first sketch. |
+| `New` returns an error; a `Reservation` is a value type; four named errors of a request, and since 2026-12-06 `ErrInvalidConfig` for a setting that is not valid, by the owner's choice. The owner made `Guard` a struct as well on 2026-12-05. | The interface types of the first sketch. |
 | A bad value of the bound is an error. | Ignoring it. |
+| From v1.0.0 the documented meaning of the API is kept until a new major version; a minor release can add to it, and can change a default or what the guard does on its own, which the changelog then names. The [user guide](guide.md#compatibility) has the list. | Promising the defaults and the guard's own rules as well, which freezes numbers that a measurement can still move. |
 | The safety margin is a fraction of `total`. | A fraction of the limit of the level with the least headroom. |
 | cgroup v1 with `memory.use_hierarchy` of 0 is refused. | Computing from the leaf alone. |
 | A level is visible only when the kernel reports its directory on the expected mount. | Inferring visibility from the order of `mountinfo`. |

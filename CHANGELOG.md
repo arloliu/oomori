@@ -7,12 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ErrInvalidConfig` tells a wrong setting from a machine that cannot be read.**
+  `New`, `TotalMemory` and `AvailableMemory` return it for an invalid option
+  and for a value of `OOMORI_MEMORY_LIMIT` that is not a size.
+  A program that falls back to `Unlimited` when `New` fails can stop on it,
+  so that a mistyped value does not turn the guard off.
+
 ### Changed
 
 - **A sample costs less.**
   It reads its files by the bare descriptor, with 45 system calls for three cgroup levels where it made 63,
   and allocates about 0.5 KiB where it allocated 2 KiB.
   `Level` is no longer slowed by reservations made on other processors.
+- **Linux on arm64 runs at every change.**
+  A job of the workflow runs the unit tests there with the race detector;
+  the runs on the target kernels stay on amd64.
+- **A memory controller enabled while the guard runs was run on a real kernel**, Linux 6.8:
+  the guard read the new level and its limit two intervals after the change,
+  from the host's mount and from inside a cgroup namespace.
+  It was tested on fixture trees only.
+- **The documents say more of what to expect:**
+  what a release keeps from v1.0.0 on, which environments the readings were run in,
+  what a bound is compared with outside a container, and how to report a vulnerability.
 - **The Windows reader runs at every change.**
   A job of the workflow runs the tests on Windows, amd64,
   and compares `GlobalMemoryStatusEx` with what the system's management interface reports.

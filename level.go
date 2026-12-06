@@ -1,12 +1,16 @@
 package oomori
 
 // The pressure levels of a guard.
+// A level is entered at its threshold and left only once the budget has risen past it by the hysteresis,
+// which WithLevelHysteresis sets: between the two the level is the one that was entered.
 const (
-	// LevelNormal means the budget of the last published sample is at or above the low threshold.
+	// LevelNormal means the budget of the last published sample is at or above the low threshold,
+	// and has reached that threshold plus the hysteresis since the level was last low or critical.
 	LevelNormal Level = iota
-	// LevelLow means that budget is under the low threshold: memory is running short.
+	// LevelLow means memory is running short: that budget fell under the low threshold,
+	// and has not reached the threshold plus the hysteresis since.
 	LevelLow
-	// LevelCritical means that budget is used up: it is at or under 0.
+	// LevelCritical means that budget was used up, at or under 0, and has not risen above the hysteresis since.
 	LevelCritical
 )
 

@@ -63,7 +63,9 @@ In scope, by the number of its gap:
   They go into the guide and into the design's table of decisions made in review.
   The specification's decision log gets its line when the owner has read them, with the pull request,
   and the steps of a release make that reading a condition of v1.0.0.
-  The option table of the guide says that a fraction which rounds to 1 is refused, which it leaves out today.
+  What is frozen has to be right first, in two places:
+  the Godoc of the three levels says when a level is entered and not that it is left past the hysteresis,
+  and the option table of the guide leaves out that a fraction which rounds to 1 is refused.
 - **A named error for an invalid setting (6)**, the owner's choice of 2026-12-06,
   which the specification's decision log records.
   `ErrInvalidConfig` means a setting the caller supplied to oomori, and nothing the kernel or the machine reports.
@@ -73,7 +75,7 @@ In scope, by the number of its gap:
   | a nil option, an option that refuses its value, a stale age under one interval, in `configure` | yes |
   | a value of `OOMORI_MEMORY_LIMIT` that is not a size, in `envBound`, for `New`, `TotalMemory` and `AvailableMemory` | yes, once |
   | `New` on a platform without a reader, with a bad option or a bad value | yes: the settings are checked first, as today |
-  | `TotalMemory` and `AvailableMemory` on a platform without a reader | no: `errors.ErrUnsupported`, and the variable is not read, as today |
+  | `TotalMemory` and `AvailableMemory` on a platform without a reader | no: `errors.ErrUnsupported`, and the value of the variable is not checked, as today |
   | a failed first sample: a file, a resolution, cgroup v1 with `memory.use_hierarchy` of 0, the machine | no |
   | `Unlimited` | never fails: it reads no variable |
 
@@ -99,7 +101,9 @@ In scope, by the number of its gap:
   the commit that is released and its workflow run;
   what changed since the last release, and what each kind of change owes before a release by the rules there are:
   a parser its fuzz target, the query path its benchmarks,
-  a rule of the guard 20 kill runs on each target kernel and the fixed set of cost runs, by the specification;
+  what a sample costs its benchmarks, and the cost runs where they rise,
+  a rule of the guard 20 kill runs on each target kernel and the cost runs, by the specification;
+  the cost runs are named by the report that last confirmed the cost;
   the changelog moved under the version and its date;
   an annotated tag on that commit, pushed, and read back from the remote before `make update-pkg-cache`.
   And what v1.0.0 waits for beyond those:
@@ -146,13 +150,13 @@ Out of scope, with the gap it leaves:
 
 ## Steps
 
-- [ ] `ErrInvalidConfig`, its tests, and the fallback in the README, the guide, the examples and the Godoc;
+- [x] `ErrInvalidConfig`, its tests, and the fallback in the README, the guide, the examples and the Godoc;
       the changelog, the specification's decision log, and the design's row on the named errors.
-- [ ] The compatibility section, the option table, and the design's table of decisions.
-- [ ] The environments as run, and what a bound is compared with, in the README and the guide.
-- [ ] `SECURITY.md`, and the steps of a release in the workflow rule.
+- [x] The compatibility section, the Godoc of the levels, the option table, and the design's table of decisions.
+- [x] The environments as run, and what a bound is compared with, in the README and the guide.
+- [x] `SECURITY.md`, and the steps of a release in the workflow rule.
 - [ ] The arm64 job, and the documents that say what the workflow runs.
-- [ ] The part `controller` of the guest script, its run on 6.8, the report and the design.
+- [x] The part `controller` of the guest script, its run on 6.8, the report and the design.
 
 ## Verification
 
@@ -164,13 +168,15 @@ Out of scope, with the gap it leaves:
   from `configure`, from a guard and from the two functions' reading of the terms;
   a bad value is wrapped once;
   a failed first sample and a failed read of the machine do not match it;
-  on a platform without a reader `New` matches it for a bad setting, and the two functions return `errors.ErrUnsupported`;
+  on a platform without a reader `New` matches it for a bad setting;
+  that the two functions return `errors.ErrUnsupported` there is read from the code, which no test on Linux reaches;
   `Unlimited` succeeds with a bad value in the environment.
 - The benchmarks of the query path allocate nothing, as before: no query path is touched.
 - Every job of the workflow passes on the commit that is pushed, `linux-arm64` among them;
   the run is read by its commit, not by its branch.
-- **The steps of a release** are read against four releases:
-  one of documents only, one with a parser corrected, one with a rule of the guard changed, and v1.0.0.
+- **The steps of a release** are read against five releases:
+  one of documents only, one with a parser corrected, one where a sample reads its files another way with no rule changed,
+  one with a rule of the guard changed, and v1.0.0.
   For each the steps name what is run, what was accepted and is not run again, and the commit that is tagged.
 - **The controller**, written before the run was read.
   The script prints, before it starts the probe, what the parent passes down and that the child has no `memory.max`,

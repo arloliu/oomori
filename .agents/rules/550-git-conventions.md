@@ -13,8 +13,9 @@ Apply these rules when crafting commits, branches, or pull-request titles and de
 - When a plan's status becomes done, stop and tell the owner the branch is ready,
   with a draft of the pull request's title and body.
   Do not start an unrelated plan on top of it before the owner has pushed it.
-- A pull request merges only once CI passes: lint, vet, the unit tests with the race detector,
-  and the build for Windows and macOS. The kernel tests need a guest and run outside CI, on the target kernels.
+- A pull request merges only once CI passes: lint, vet, the unit tests with the race detector on amd64 and on arm64,
+  the tests on macOS and on Windows, and the build for the other platforms.
+  The kernel tests need a guest and run outside CI, on the target kernels.
 - Merge by fast-forward: once CI passes, `git merge --ff-only` the branch into `main` locally and push `main`.
   No merge commit, no squash, and not the host's "Rebase and merge":
   research reports cite commit hashes, and a squash or the host's rebase rewrites them away from `main`.

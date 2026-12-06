@@ -73,14 +73,20 @@ defer g.Close()
 - **`New` takes one sample before it returns**, so no query runs before a first reading.
 - **`New` fails** on an invalid option, on a bound that is not a size, and when the first sample fails.
   cgroup v1 with `memory.use_hierarchy` of 0 is such a failure: oomori refuses it.
+  The first two match `ErrInvalidConfig` with `errors.Is`, and a failed sample never does.
 - **`New` and `Close` take no context.**
   A read of a kernel file cannot be interrupted;
   a caller who needs a deadline calls `New` in a goroutine of its own.
 
-A program that must start when `New` fails falls back to a guard that admits everything:
+A program that must start when `New` fails falls back to a guard that admits everything.
+It still stops on `ErrInvalidConfig`:
+a mistyped `OOMORI_MEMORY_LIMIT` would otherwise turn the guard off with one line in a log.
 
 ```go
 g, err := oomori.New()
+if errors.Is(err, oomori.ErrInvalidConfig) {
+    return err // a mistake to fix, not a machine that cannot be read
+}
 if err != nil {
     log.Printf("memory guard is off: %v", err)
     g = oomori.Unlimited()
@@ -185,6 +191,10 @@ With `WithLargeThreshold`, a `Reserve` of that size or more first waits for a fr
 | `ErrStale` | no sample has succeeded for the stale age | see [When the guard cannot sample](#when-the-guard-cannot-sample) |
 | `ErrClosed` | the guard was closed | stop asking |
 | `ErrInvalidSize` | a negative size | fix the caller |
+
+`ErrInvalidConfig` is not an error of a request.
+`New`, `TotalMemory` and `AvailableMemory` return it for an option or a value of `OOMORI_MEMORY_LIMIT` that is not valid.
+On a platform without a reader the two functions return `errors.ErrUnsupported` and do not check the variable.
 
 ## The pressure level
 
@@ -360,6 +370,18 @@ and `Stats().FreeCallsHelped` those that lowered what the Go runtime holds by a 
 
 oomori works however the process was started:
 on a host, as a systemd service, in a Docker or Podman container, or in a Kubernetes pod.
+It reads what the cgroup mount of the process shows, and assumes no layout of the hierarchy.
+
+What it reads was run in these environments,
+and the [design](design.md#what-is-visible-depends-on-the-deployment) has the reports:
+
+- a host and a systemd service;
+- a Kubernetes pod with containerd: v1.23 on Linux 5.4 with cgroup v1, and v1.31 on Linux 6.8 with cgroup v2;
+- Docker, under both cgroup drivers;
+- Podman on cgroup v2, as root and rootless.
+
+It was not run under rootless Docker, under a kubelet on Docker, or under Podman on cgroup v1.
+Nothing is known to differ there, and nothing was measured.
 
 What a process can see decides what oomori can read:
 
@@ -405,6 +427,17 @@ The value is a whole number of bytes, optionally with a unit, without regard to 
 `WithMemoryLimit` and `WithMemoryLimitString` give a guard a bound in code.
 The two functions do not see a bound given that way.
 An empty string given to `WithMemoryLimitString` is an error: an option that was passed never means no bound.
+
+**The bound is for a container.**
+The room under a bound is the bound less a usage, and that usage is not the memory of the process alone:
+
+- where the process's own cgroup gives a reading, the working set of that cgroup: everything charged to it;
+- where its own does not, the working set of the lowest level above it that gives one;
+- where no level gives one, as on Windows and macOS, the used memory of the whole machine.
+
+In a container the first is the program and little else.
+In a login session, or in a service that shares its cgroup, a bound under what that cgroup already uses leaves no room:
+the level reads critical and every request above 0 is refused.
 
 **The bound corrects the total, and nothing else.**
 The usage of the other cgroups under a level the process cannot see stays invisible,
@@ -513,6 +546,8 @@ a process moved to a cgroup that no mount shows, for one.
 | `WithoutFreeOSMemory()` | off | | the guard must never collect unasked |
 | `WithLargeThreshold(n)` | 0, off | 0 or more bytes | a `Reserve` of that size should be judged on a fresh sample |
 
+A fraction is rounded to the nearest part per million, and one that rounds to 1 is refused, as 1 is.
+
 The fractions are parts of the total and are rounded to the nearest part per million.
 
 ## Statistics
@@ -570,11 +605,39 @@ and the design has the others:
 - **A caller that asks again 10 ms after each refusal spends more than the guards do.**
   Shed on a refusal; do not spin on it.
 
+## Compatibility
+
+oomori follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+**Before v1.0.0 a minor release can break any of what follows**,
+and the [changelog](../CHANGELOG.md) says where it does.
+From v1.0.0:
+
+- **Kept until a new major version:**
+  - the exported names and their signatures;
+  - what the reference says a function, a method, an option, a constant or a field of the statistics means;
+  - that the named errors match with `errors.Is`;
+  - the name of `OOMORI_MEMORY_LIMIT`, and a value that is accepted stays accepted with the same meaning;
+  - the three levels and the states there are, by value and by the name `String` returns;
+  - the three values of `Tightest` that are not a path.
+- **Can be added in a minor release:**
+  a function, a method, an option, an error, a field of `MemoryStats`, `CgroupStats` or `Reclaimed`, and a state.
+  So write those structs with the names of their fields, and give a `switch` over a `State` a default.
+- **Can change in a minor release, and the changelog names it:**
+  a default, and what the guard does on its own between your calls:
+  when it samples, when it returns memory to the system and how long it waits between two such calls.
+- **Promised in no release:**
+  the text of an error, and the order and the timing in which `Stats` reads its values.
+- **A fix** of behaviour that differs from this guide or from the reference can come in any release.
+- **Go:** the minimum version is the `go` directive of `go.mod`, and it rises only in a minor release.
+- **Kernels:** the measurements behind the numbers of this guide are made on Linux 5.4 and 6.8,
+  and made again on both before a release that changes a rule of the guard.
+  [Platforms](#platforms) says what else is run.
+
 ## Platforms
 
 | Platform | Total | Available | Verified by |
 |---|---|---|---|
-| Linux | the machine and every visible cgroup level | the least room over them | unit tests on fixtures; runs on kernels 5.4 and 6.8 |
+| Linux | the machine and every visible cgroup level | the least room over them | unit tests on fixtures at every change, on amd64 and arm64; runs on kernels 5.4 and 6.8, on amd64 |
 | macOS | `hw.memsize` | the free, file-backed and purgeable pages | the tests run on macOS at every change, on arm64 |
 | Windows | `GlobalMemoryStatusEx` | the same call | the tests run on Windows at every change, on amd64 |
 | other | `errors.ErrUnsupported` | `errors.ErrUnsupported` | cross-compilation |
