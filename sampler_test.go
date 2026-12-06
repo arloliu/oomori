@@ -116,11 +116,22 @@ func TestNewTakesOneSampleBeforeItReturns(t *testing.T) {
 
 func TestNewFailsOnAFailedFirstSample(t *testing.T) {
 	t.Parallel()
-	h := newHarness(1000)
-	h.reads.hostErr = errRead
-	_, err := newGuard(h.seams(), "", nil)
-	require.ErrorIs(t, err, errRead)
-	require.NotErrorIs(t, err, ErrInvalidConfig, "a failed read is not a mistake in a setting")
+	// A failed read of the machine, of the cgroup levels or of the Go runtime is not a mistake in a setting.
+	fail := map[string]func(*fakeReads){
+		"the machine":    func(f *fakeReads) { f.hostErr = errRead },
+		"the levels":     func(f *fakeReads) { f.levelsErr = errRead },
+		"the Go runtime": func(f *fakeReads) { f.rtErr = errRead },
+	}
+	for name, set := range fail {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(1000)
+			set(h.reads)
+			_, err := newGuard(h.seams(), "", nil)
+			require.ErrorIs(t, err, errRead)
+			require.NotErrorIs(t, err, ErrInvalidConfig)
+		})
+	}
 }
 
 func TestNewDefaultsAndMargin(t *testing.T) {

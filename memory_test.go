@@ -2,6 +2,7 @@ package oomori
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -177,6 +178,7 @@ func TestHostTerms(t *testing.T) {
 
 	_, err = readTerms(noLevels, func() (uint64, uint64, error) { panic("read before the bound was checked") }, "0")
 	require.ErrorIs(t, err, ErrInvalidConfig)
+	assert.Equal(t, 1, strings.Count(err.Error(), ErrInvalidConfig.Error()), "wrapped once: %v", err)
 
 	errHost := errors.New("no reading")
 	_, err = readTerms(noLevels, func() (uint64, uint64, error) { return 0, 0, errHost }, "")

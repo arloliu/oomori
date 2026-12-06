@@ -50,7 +50,8 @@ func both(t *testing.T, src cgroup.Source, host hostmem.Reader, limit string) (t
 	return total, available
 }
 
-// bothFail checks that the two functions return an error for one fixture, and returns that of the first.
+// bothFail checks that the two functions return an error for one fixture, of one kind:
+// both a mistake in a setting or neither. It returns that of the first.
 func bothFail(t *testing.T, src cgroup.Source, host hostmem.Reader, limit string) error {
 	t.Helper()
 
@@ -58,6 +59,7 @@ func bothFail(t *testing.T, src cgroup.Source, host hostmem.Reader, limit string
 	require.Error(t, err)
 	_, err2 := availableFrom(src, host, limit)
 	require.Error(t, err2)
+	require.Equal(t, errors.Is(err, ErrInvalidConfig), errors.Is(err2, ErrInvalidConfig), "%v and %v", err, err2)
 
 	return err
 }
@@ -251,7 +253,7 @@ func TestMemoryErrors(t *testing.T) {
 
 		tr := v2Levels(t, "max", "209715200", "536870912", "104857600")
 		require.NoError(t, os.Remove(tr.Path("/cg/a/memory.current")))
-		_ = bothFail(t, tr, machine, "")
+		require.NotErrorIs(t, bothFail(t, tr, machine, ""), ErrInvalidConfig)
 	})
 
 	t.Run("memory.use_hierarchy of 0", func(t *testing.T) {
@@ -263,7 +265,9 @@ func TestMemoryErrors(t *testing.T) {
 			tr.V1Level("/cg", noLimit, "3221225472", stat).V1Level("/cg/a", "536870912", "419430400", stat).V1Level("/cg/a/b", noLimit, "104857600", stat)
 			tr.File(dir+"/memory.use_hierarchy", "0\n")
 
-			require.ErrorIs(t, bothFail(t, tr, machine, ""), cgroup.ErrNoHierarchy, dir)
+			err := bothFail(t, tr, machine, "")
+			require.ErrorIs(t, err, cgroup.ErrNoHierarchy, dir)
+			require.NotErrorIs(t, err, ErrInvalidConfig, dir)
 		}
 	})
 
@@ -272,13 +276,15 @@ func TestMemoryErrors(t *testing.T) {
 
 		broken := errors.New("no meminfo")
 		host := func() (uint64, uint64, error) { return 0, 0, broken }
-		require.ErrorIs(t, bothFail(t, v2Levels(t, "max", "1", "max", "1"), host, ""), broken)
+		err := bothFail(t, v2Levels(t, "max", "1", "max", "1"), host, "")
+		require.ErrorIs(t, err, broken)
+		require.NotErrorIs(t, err, ErrInvalidConfig)
 	})
 
 	t.Run("a path outside the cgroup namespace", func(t *testing.T) {
 		t.Parallel()
 
-		_ = bothFail(t, cgrouptest.New(t, "0::/../a\n", v2Mount), machine, "")
+		require.NotErrorIs(t, bothFail(t, cgrouptest.New(t, "0::/../a\n", v2Mount), machine, ""), ErrInvalidConfig)
 	})
 }
 
@@ -289,8 +295,10 @@ func TestExportedFunctionsReadTheVariable(t *testing.T) {
 
 	_, err := TotalMemory()
 	require.ErrorContains(t, err, "OOMORI_MEMORY_LIMIT")
+	require.ErrorIs(t, err, ErrInvalidConfig)
 	_, err = AvailableMemory()
 	require.ErrorContains(t, err, "OOMORI_MEMORY_LIMIT")
+	require.ErrorIs(t, err, ErrInvalidConfig)
 }
 
 // A call leaves no descriptor open, whether it succeeds or fails.

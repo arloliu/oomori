@@ -154,49 +154,61 @@ controller() {
 		echo "cgroup v1: a level has no controller to enable"
 		return
 	fi
-	local top=/sys/fs/cgroup/oomori-controller out=$dir/controller-watch.txt view start ready change
+	local top=/sys/fs/cgroup/oomori-controller out=$dir/controller-watch.txt view pid ready change failed=0
+	local -a run
 	# The time since boot in ms: the clock of date is set by the guest's time service while a run goes on.
 	now() { awk '{ printf "%d", $1 * 1000 }' /proc/uptime; }
+	# tidy ends what is left of a probe and removes the two cgroups; the trap runs it when a step fails.
 	tidy() {
+		# shellcheck disable=SC2016 # the inner shell expands $0
+		if sudo sh -c 'xargs -r kill <"$0/leaf/cgroup.procs"' "$top" 2>/dev/null; then sleep 0.2; fi
 		echo -memory | sudo tee "$top/cgroup.subtree_control" >/dev/null 2>&1 || true
 		sudo rmdir "$top/leaf" "$top" 2>/dev/null || true
 	}
+	trap tidy EXIT
 	for view in host namespace; do
 		echo "-- controller view=$view"
 		sudo mkdir -p "$top/leaf"
 		echo 402653184 | sudo tee "$top/memory.max" >/dev/null
 		echo "before: the parent passes down '$(cat "$top/cgroup.subtree_control")'," \
 			"and the leaf has $(find "$top/leaf" -name memory.max | wc -l) memory.max"
-		start="exec $probe -mode watch -duration 10s"
+		# timeout ends a probe that hangs before its own duration begins.
+		run=(timeout 20 "$probe" -mode watch -duration 10s)
 		if [ "$view" = namespace ]; then
 			# As a container engine does it: the mount of the host goes, and the namespace's own takes its place.
-			start="exec unshare --cgroup --mount sh -c 'umount -l /sys/fs/cgroup && mount -t cgroup2 none /sys/fs/cgroup &&
-				grep cgroup2 /proc/self/mountinfo && cat /proc/self/cgroup && $start'"
+			# shellcheck disable=SC2016 # the inner shell expands $@
+			run=(unshare --cgroup --mount sh -c 'umount -l /sys/fs/cgroup && mount -t cgroup2 none /sys/fs/cgroup &&
+				grep cgroup2 /proc/self/mountinfo && cat /proc/self/cgroup && exec "$@"' sh "${run[@]}")
 		fi
-		# shellcheck disable=SC2024 # the file is the user's, beside the script
-		sudo sh -c "echo \$\$ >$top/leaf/cgroup.procs && $start" >"$out" 2>&1 &
+		# shellcheck disable=SC2024,SC2016 # the file is the user's, beside the script; the inner shell expands $$, $0 and $@
+		sudo sh -c 'echo $$ >"$0/cgroup.procs" && exec "$@"' "$top/leaf" "${run[@]}" >"$out" 2>&1 &
+		pid=$!
 		for _ in $(seq 100); do
 			if grep -q READY "$out" 2>/dev/null; then break; fi
 			sleep 0.05
 		done
-		if ! grep -q READY "$out"; then
-			echo "the probe did not start:"
-			cat "$out"
-			wait
-			tidy
-			continue
+		if grep -q READY "$out"; then
+			ready=$(now)
+			sleep 3
+			change=$(now)
+			echo +memory | sudo tee "$top/cgroup.subtree_control" >/dev/null
+			echo 335544320 | sudo tee "$top/leaf/memory.max" >/dev/null
+			# The probe's clock starts as it prints READY, and READY is looked for every 50 ms,
+			# so the probe's clock is up to about that much ahead of this one.
+			echo "changed $((change - ready)) ms after READY was seen, in $(($(now) - change)) ms"
+		else
+			echo "the probe did not print READY within 5 s"
+			failed=1
 		fi
-		ready=$(now)
-		sleep 3
-		change=$(now)
-		echo +memory | sudo tee "$top/cgroup.subtree_control" >/dev/null
-		echo 335544320 | sudo tee "$top/leaf/memory.max" >/dev/null
-		# READY is looked for every 50 ms, so the probe's own clock is up to that much ahead of this one.
-		echo "changed $((change - ready)) ms after READY was seen, in $(($(now) - change)) ms"
-		wait
+		wait "$pid" || {
+			echo "the probe ended with status $?"
+			failed=1
+		}
 		cat "$out"
 		tidy
 	done
+	trap - EXIT
+	return "$failed"
 }
 
 # inquota N SPIN ARGS...: N probes with ARGS in one scope held to 30% of a processor,
