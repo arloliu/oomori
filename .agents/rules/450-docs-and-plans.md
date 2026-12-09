@@ -32,6 +32,16 @@ The program oomori was first written for is called "the first consumer" and is n
   its numbers are those of `docs/design.md` or of a research file, which it links for the evidence.
 - A statement the specification's decision log says the documentation makes is in the guide or in the README.
 
+## User site
+
+- `website/` is the source of the site that `mkdocs.yml` builds and `.github/workflows/docs.yml` publishes from `main`.
+  It is outside `docs/`, so the specification, the design, the plans and the research are not published as pages.
+- It is short and task-led: getting started, and best practices for one process, several processes and a small CPU limit.
+  The guide stays the full reference; the site links to it and does not copy it whole.
+- Its numbers are those of the guide or of a research file, copied exactly, and it says where nothing was measured.
+- Links out of `website/` are absolute GitHub URLs:
+  `make site` builds in strict mode, and a relative link out of it fails.
+
 ## Plans
 
 One plan is one deliverable that can be finished on its own, roughly one to a few pull requests.

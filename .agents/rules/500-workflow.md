@@ -14,7 +14,7 @@ Run it once per clone and after `mise.toml` changes.
 4. Touched the query fast path?
    Run its benchmarks before and after, and check the change against `600-perf-sec.md`.
 5. Changed exported API or documented behavior?
-   Update `README.md`, `docs/guide.md`, `doc.go` and `example_test.go`,
+   Update `README.md`, `docs/guide.md`, the pages under `website/`, `doc.go` and `example_test.go`,
    and add a line under `[Unreleased]` of `CHANGELOG.md`.
 6. Search the diff for sensitive data (`100-overview.md`, prime directive 2) before staging.
 7. Working from a plan?
@@ -96,6 +96,7 @@ make test    # all packages, -short, -race
 make bench   # every benchmark
 make ci      # check + test
 make plans   # every plan with its status
+make site    # the user site, strict (pip install -r requirements-docs.txt first)
 make update-pkg-cache  # after a release: the proxy fetches the newest v* tag
 ```
 

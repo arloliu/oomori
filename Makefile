@@ -14,7 +14,7 @@ LATEST_TAG   := $(shell git tag -l 'v*' --sort=-v:refname | head -n 1)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help lint fmt vet check test bench ci plans update-pkg-cache
+.PHONY: help lint fmt vet check test bench ci plans site update-pkg-cache
 
 ##@ General
 
@@ -52,6 +52,9 @@ ci: check test ## Run check + test
 
 plans: ## List every plan with its status
 	@grep -H '^- Status:' docs/plans/*.md
+
+site: ## Build the user site into site/ (pip install -r requirements-docs.txt first)
+	@python3 -m mkdocs build --strict
 
 ##@ Release
 

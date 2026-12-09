@@ -1,11 +1,12 @@
 # oomori 大盛り 🍚
 
 <p align="center">
-  <img src="docs/oomori-logo.png" alt="oomori logo: a Go gopher eating an extra-large bowl of rice while the memory gauge reads 97%" width="240">
+  <img src="website/assets/images/oomori-logo.png" alt="oomori logo: a Go gopher eating an extra-large bowl of rice while the memory gauge reads 97%" width="240">
 </p>
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/arloliu/oomori.svg)](https://pkg.go.dev/github.com/arloliu/oomori)
 [![ci](https://github.com/arloliu/oomori/actions/workflows/ci.yml/badge.svg)](https://github.com/arloliu/oomori/actions/workflows/ci.yml)
+[![docs](https://img.shields.io/badge/docs-oomori.allurio.dev-b5442c)](https://oomori.allurio.dev/)
 
 **大盛り** (*ōmori*) is how you order the large serving in Japan.
 A Go process orders its memory that way too, and the kernel's way to say "the bowl is full" is the OOM killer.
@@ -259,6 +260,7 @@ log.Printf("state=%s level=%s available=%d of %d, tightest=%s, rejections=%d",
 
 | Document | What it holds |
 |---|---|
+| [the site](https://oomori.allurio.dev/) | getting started, and best practices for one process, several processes and a small CPU limit |
 | [docs/guide.md](docs/guide.md) | how to use oomori: every call, every option, sizing and what to expect |
 | [CHANGELOG.md](CHANGELOG.md) | what each release added and changed |
 | [pkg.go.dev](https://pkg.go.dev/github.com/arloliu/oomori) | the reference of the API |

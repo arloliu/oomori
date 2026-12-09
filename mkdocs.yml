@@ -1,0 +1,51 @@
+site_name: oomori
+site_description: A cheap, early hint that a Go process is running short of memory.
+site_url: https://oomori.allurio.dev/
+repo_url: https://github.com/arloliu/oomori
+repo_name: arloliu/oomori
+# The site has its own source: docs/ holds the specification, the design, the plans and the research.
+docs_dir: website
+
+theme:
+  name: material
+  language: en
+  logo: assets/images/oomori-logo.png
+  favicon: assets/images/oomori-logo.png
+  features:
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+nav:
+  - Home: index.md
+  - Get started: getting-started.md
+  - Best practices:
+      - One process: best-practices/single-process.md
+      - Several processes in one container: best-practices/several-processes.md
+      - A small CPU limit: best-practices/small-cpu.md
+  - Reference:
+      - User guide: https://github.com/arloliu/oomori/blob/main/docs/guide.md
+      - API on pkg.go.dev: https://pkg.go.dev/github.com/arloliu/oomori
+      - Changelog: https://github.com/arloliu/oomori/blob/main/CHANGELOG.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.superfences
+
+extra_css:
+  - stylesheets/extra.css

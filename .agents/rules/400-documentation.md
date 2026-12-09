@@ -3,7 +3,7 @@
 - All exported symbols have Godoc.
   The first line starts with the symbol name and is a one-sentence summary.
 - Each public package has a `doc.go` with a package-level overview.
-- Keep `README.md` and `docs/guide.md` in sync with the current exported API.
+- Keep `README.md`, `docs/guide.md` and the site under `website/` in sync with the current exported API.
   `example_test.go` holds the calls the README shows, so that they are compiled with the tests.
 - `CHANGELOG.md` follows Keep a Changelog and Semantic Versioning.
   A change a user of the library can see goes under `[Unreleased]` in the commit that makes it;
